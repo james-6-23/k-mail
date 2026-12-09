@@ -20,8 +20,15 @@ import { useTheme } from '@/lib/theme'
 import { getText, type Lang } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui'
+import { AppearancePopover } from '@/components/AppearancePopover'
 import { authText } from '@/components/auth/texts'
-import { EmailField, fieldClass, fieldIconClass, fieldInputClass, toFullEmail } from '@/components/auth/fields'
+import {
+  EmailField,
+  fieldClass,
+  fieldIconClass,
+  fieldInputClass,
+  toFullEmail,
+} from '@/components/auth/fields'
 import { cvtR2Url, getEmailName, isEmail, isVerifyRequired } from '@/components/auth/verify'
 import { useTurnstileGate } from '@/components/auth/useTurnstileGate'
 import {
@@ -47,14 +54,23 @@ function errMessage(err: unknown): string {
   return err instanceof Error && err.message ? err.message : 'Auth failed'
 }
 
-export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: LoginScreenProps) {
+export function LoginScreen({
+  config,
+  lang,
+  onToggleLang,
+  onAuthenticated,
+}: LoginScreenProps) {
   const { isDark, toggleQuick } = useTheme()
   const t = (k: Parameters<typeof getText>[1]) => getText(lang, k)
-  const at = (k: Parameters<typeof authText>[1], v?: Record<string, string | number>) => authText(lang, k, v)
+  const at = (k: Parameters<typeof authText>[1], v?: Record<string, string | number>) =>
+    authText(lang, k, v)
 
-  // loginDomain = 1：隐藏域名选择，用户输入完整邮箱（未登录时后端也不返回 domainList）
   const hideDomain = config.loginDomain === 1
-  const domains = config.domainList?.length ? config.domainList : hideDomain ? [] : ['@example.com']
+  const domains = config.domainList?.length
+    ? config.domainList
+    : hideDomain
+      ? []
+      : ['@example.com']
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [prefix, setPrefix] = useState('')
   const [domain, setDomain] = useState(domains[0] || '')
@@ -75,7 +91,9 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
   const providers = getEnabledProviders(config)
   const backgroundUrl = cvtR2Url(config.background, config)
   const opacity = Math.min(1, Math.max(0, Number(config.loginOpacity ?? 0.88)))
-  const cardBg = isDark ? `rgba(22, 24, 29, ${opacity})` : `rgba(255, 255, 255, ${opacity})`
+  const cardBg = isDark
+    ? `rgba(22, 24, 38, ${opacity})`
+    : `rgba(255, 255, 255, ${opacity})`
 
   const submitRef = useRef<() => void>(() => {})
   const gate = useTurnstileGate({
@@ -86,15 +104,16 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
   const { clear: clearGate } = gate
 
   useEffect(() => {
-    setVerifyOpen({ login: !!config.loginVerifyOpen, register: !!config.regVerifyOpen })
+    setVerifyOpen({
+      login: !!config.loginVerifyOpen,
+      register: !!config.regVerifyOpen,
+    })
   }, [config.loginVerifyOpen, config.regVerifyOpen])
 
-  // 切换登录 / 注册时清除人机验证（对应 mail-vue watch(show, clearTurnstile)）
   useEffect(() => {
     clearGate()
   }, [mode, clearGate])
 
-  // OAuth 回调：/login?code=xxx&state=provider
   useEffect(() => {
     const cb = consumeOAuthCallback()
     if (!cb) return
@@ -114,6 +133,7 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
         setOAuthLoading(false)
         toast.error(errMessage(err))
       })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   async function submitLogin() {
@@ -185,7 +205,12 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
     const token = gate.token()
     setLoading(true)
     try {
-      const res = await api.register({ email, password, token, code: regCode.trim() || undefined })
+      const res = await api.register({
+        email,
+        password,
+        token,
+        code: regCode.trim() || undefined,
+      })
       setVerifyOpen((v) => ({ ...v, register: !!res?.regVerifyOpen }))
       toast.success(at('regSuccess'))
       setConfirmPwd('')
@@ -200,7 +225,6 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
       return
     }
 
-    // 注册成功后自动登录；登录需要人机验证时停留在登录页，由用户完成验证后再登录
     if (isVerifyRequired(config.loginVerify, verifyOpen.login)) {
       setLoading(false)
       return
@@ -210,7 +234,9 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
       onAuthenticated(res.token)
     } catch (err) {
       toast.error(errMessage(err))
-      if (err instanceof ApiError && err.code === 400) setVerifyOpen((v) => ({ ...v, login: true }))
+      if (err instanceof ApiError && err.code === 400) {
+        setVerifyOpen((v) => ({ ...v, login: true }))
+      }
     } finally {
       setLoading(false)
     }
@@ -228,9 +254,24 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
   }
 
   const features = [
-    { icon: Zap, title: t('feature1Title'), desc: t('feature1Desc'), tone: 'bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400' },
-    { icon: ShieldCheck, title: t('feature2Title'), desc: t('feature2Desc'), tone: 'bg-blue-100 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400' },
-    { icon: Clock, title: t('feature3Title'), desc: t('feature3Desc'), tone: 'bg-amber-100 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400' },
+    {
+      icon: Zap,
+      title: t('feature1Title'),
+      desc: t('feature1Desc'),
+      squircle: 'bg-gradient-to-b from-[#34D399] to-[#059669]',
+    },
+    {
+      icon: ShieldCheck,
+      title: t('feature2Title'),
+      desc: t('feature2Desc'),
+      squircle: 'bg-gradient-to-b from-[#7C7AFF] to-[#4F46E5]',
+    },
+    {
+      icon: Clock,
+      title: t('feature3Title'),
+      desc: t('feature3Desc'),
+      squircle: 'bg-gradient-to-b from-[#FBBF24] to-[#D97706]',
+    },
   ]
 
   const formBody = (
@@ -239,33 +280,21 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
         <div
           role="tablist"
           aria-label="Authentication mode"
-          className="mb-4 grid grid-cols-2 rounded-full bg-surface-3/70 p-1"
+          className="seg-track mb-4 grid w-full grid-cols-2"
         >
-          {(['login', 'register'] as const).map((tab) => {
-            const active = mode === tab
-            return (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setMode(tab)}
-                className={cn(
-                  'relative h-8 rounded-full text-[13px] font-medium transition-colors cursor-pointer select-none',
-                  active ? 'text-fg' : 'text-fg-3 hover:text-fg'
-                )}
-              >
-                {active && (
-                  <motion.div
-                    layoutId="login-auth-mode-pill"
-                    transition={{ type: 'spring', stiffness: 440, damping: 34 }}
-                    className="absolute inset-0 rounded-full bg-surface shadow-card"
-                  />
-                )}
-                <span className="relative z-10">{tab === 'login' ? t('signIn') : t('signUp')}</span>
-              </button>
-            )
-          })}
+          {(['login', 'register'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={mode === tab}
+              data-active={mode === tab}
+              onClick={() => setMode(tab)}
+              className="seg-item h-8 w-full text-[13px]"
+            >
+              {tab === 'login' ? t('signIn') : t('signUp')}
+            </button>
+          ))}
         </div>
       )}
 
@@ -337,7 +366,9 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
                     <input
                       value={regCode}
                       onChange={(e) => setRegCode(e.target.value)}
-                      placeholder={config.regKey === 0 ? at('regKey') : at('regKeyOptional')}
+                      placeholder={
+                        config.regKey === 0 ? at('regKey') : at('regKeyOptional')
+                      }
                       className={fieldInputClass}
                     />
                   </div>
@@ -371,19 +402,24 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
   )
 
   const toolbar = (
-    <div
-      className={cn(
-        'flex items-center gap-1',
-        backgroundUrl && 'rounded-full bg-surface/80 p-0.5 shadow-card backdrop-blur-md'
-      )}
-    >
-      <Button variant="ghost" size="sm" onClick={onToggleLang} className="gap-1.5">
-        <Languages className="h-4 w-4" />
+    <div className="glass-capsule inline-flex h-8.5 items-center gap-0.5 rounded-full px-1.5">
+      <AppearancePopover lang={lang} showNavOption={false} />
+      <button
+        type="button"
+        onClick={onToggleLang}
+        className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-fg-2 transition-colors hover:bg-surface-3/80 hover:text-fg cursor-pointer"
+      >
+        <Languages className="h-3.5 w-3.5" />
         <span>{lang === 'zh' ? 'English' : '中文'}</span>
-      </Button>
-      <Button variant="ghost" size="icon" onClick={toggleQuick} aria-label="Toggle theme">
-        {isDark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
-      </Button>
+      </button>
+      <button
+        type="button"
+        onClick={toggleQuick}
+        aria-label="Toggle theme"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-full text-fg-2 transition-colors hover:bg-surface-3/80 hover:text-fg cursor-pointer"
+      >
+        {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+      </button>
     </div>
   )
 
@@ -422,7 +458,7 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
           rel="noreferrer"
           aria-label={at('projectLink')}
           title={at('projectLink')}
-          className="fixed bottom-3 right-3 z-30 flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-accent shadow-card transition-colors hover:bg-surface-2"
+          className="glass-capsule fixed bottom-3.5 right-3.5 z-30 flex h-9 w-9 items-center justify-center rounded-full text-accent transition-transform hover:scale-105"
         >
           <GithubIcon className="h-[18px] w-[18px]" />
         </a>
@@ -430,29 +466,32 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
     </>
   )
 
-  /* ======================= 自定义背景：全屏背景 + 半透明毛玻璃卡片 ======================= */
   if (backgroundUrl) {
     return (
-      <div className="relative flex h-full w-full overflow-hidden bg-canvas">
+      <div className="app-frame relative flex h-full w-full overflow-hidden">
         <div
           className="absolute inset-0 bg-cover bg-center bg-no-repeat"
           style={{ backgroundImage: `url("${backgroundUrl}")` }}
         />
         <main className="relative z-10 flex min-w-0 flex-1 flex-col overflow-y-auto">
-          <div className="flex shrink-0 items-center justify-end px-5 py-4 sm:px-8">{toolbar}</div>
+          <div className="flex shrink-0 items-center justify-end px-5 py-4 sm:px-8">
+            {toolbar}
+          </div>
           <div className="flex flex-1 items-center justify-center px-5 pb-12 pt-4 sm:px-8 lg:justify-end lg:pr-[8vw]">
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
               style={{ backgroundColor: cardBg }}
-              className="w-full max-w-[420px] rounded-3xl border border-white/40 p-6 shadow-pop backdrop-blur-xl sm:p-7 dark:border-white/10"
+              className="w-full max-w-[420px] rounded-3xl border border-white/25 p-6 shadow-pop backdrop-blur-xl sm:p-7 dark:border-white/12"
             >
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.32),0_4px_12px_var(--c-accent-glow)]">
                   <Mail className="h-[18px] w-[18px]" />
                 </div>
-                <span className="truncate text-lg font-semibold tracking-tight text-fg">{title}</span>
+                <span className="truncate text-lg font-semibold tracking-tight text-fg">
+                  {title}
+                </span>
               </div>
               <p className="mb-5 mt-2 text-sm text-fg-2">{t('welcomeDesc')}</p>
               {formBody}
@@ -465,14 +504,16 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
   }
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-canvas">
-      {/* ======================= 左侧品牌展示区（桌面端） ======================= */}
-      <aside className="relative hidden w-[46%] max-w-[640px] shrink-0 flex-col justify-between overflow-hidden bg-gradient-to-br from-[#e6efff] via-[#f1f6ff] to-[#e3f2fd] p-12 lg:flex dark:from-[#151c2c] dark:via-[#12161f] dark:to-[#0f1115]">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-blue-300/30 blur-3xl dark:bg-blue-500/10" />
-        <div className="pointer-events-none absolute -bottom-32 -left-16 h-96 w-96 rounded-full bg-sky-200/40 blur-3xl dark:bg-sky-500/5" />
+    <div className="app-frame flex h-full w-full overflow-hidden">
+      {/* 左侧主题联动毛玻璃品牌展示栏 */}
+      <aside className="rc-vibrancy-sidebar relative hidden w-[46%] max-w-[640px] shrink-0 flex-col justify-between overflow-hidden p-12 lg:flex">
+        <div
+          className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full blur-3xl"
+          style={{ background: 'var(--c-accent-tint)' }}
+        />
 
         <div className="relative flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 text-white shadow-[0_4px_12px_rgba(37,99,235,0.35)]">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.32),0_4px_14px_-2px_var(--c-accent-glow)]">
             <Mail className="h-[18px] w-[18px]" />
           </div>
           <span className="text-lg font-semibold tracking-tight text-fg">{title}</span>
@@ -484,43 +525,52 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
           transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
           className="relative"
         >
-          <h2 className="text-[40px] font-bold leading-[1.15] tracking-tight text-fg">
+          <h2 className="text-[38px] font-bold leading-[1.16] tracking-tight text-fg">
             {t('heroTitle')}
           </h2>
-          <p className="mt-4 max-w-md text-[14px] leading-relaxed text-fg-2">{t('heroDesc')}</p>
+          <p className="mt-3.5 max-w-md text-[14px] leading-relaxed text-fg-2">
+            {t('heroDesc')}
+          </p>
 
-          {/* 示意邮件卡片 */}
-          <div className="relative mt-10 max-w-md">
-            <div className="absolute inset-x-6 -bottom-3 h-full rounded-2xl bg-white/50 shadow-card dark:bg-white/[0.03]" />
-            <div className="relative rounded-2xl bg-surface p-4 shadow-pop">
+          {/* ModelProbe 风格液态玻璃示意验证码卡片 */}
+          <div className="relative mt-9 max-w-md">
+            <div className="rc-frosted-popover relative rounded-2xl p-4">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-zinc-900 text-sm font-semibold text-white dark:bg-white dark:text-zinc-900">
+                <div className="flex h-9.5 w-9.5 items-center justify-center rounded-xl bg-zinc-900 text-sm font-bold text-white dark:bg-white dark:text-zinc-900">
                   G
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between">
-                    <span className="text-[13px] font-semibold text-fg">{t('mailPreviewSender')}</span>
-                    <span className="text-xs font-semibold text-accent">09:41</span>
+                    <span className="text-[13px] font-semibold text-fg">
+                      {t('mailPreviewSender')}
+                    </span>
+                    <span className="font-mono text-xs font-semibold text-accent">
+                      09:41
+                    </span>
                   </div>
-                  <div className="truncate text-[13px] text-fg-2">{t('mailPreviewSubject')}</div>
+                  <div className="truncate text-[12.5px] text-fg-2">
+                    {t('mailPreviewSubject')}
+                  </div>
                 </div>
               </div>
-              <div className="mt-3 flex items-center justify-between rounded-xl bg-accent-soft px-4 py-3">
+              <div className="mt-3 flex items-center justify-between rounded-xl border border-accent/25 bg-accent-soft px-4 py-2.5">
                 <span className="flex items-center gap-2 text-xs font-medium text-accent-ink">
-                  <KeyRound className="h-4 w-4" />
+                  <KeyRound className="h-3.5 w-3.5" />
                   {t('codeLabel')}
                 </span>
-                <span className="font-mono text-xl font-bold tracking-[0.2em] text-fg">482913</span>
+                <span className="font-mono text-xl font-bold tracking-[0.22em] text-fg">
+                  482913
+                </span>
               </div>
             </div>
           </div>
         </motion.div>
 
         <div className="relative grid grid-cols-3 gap-4">
-          {features.map(({ icon: Icon, title: ft, desc, tone }) => (
+          {features.map(({ icon: Icon, title: ft, desc, squircle }) => (
             <div key={ft}>
-              <span className={cn('flex h-9 w-9 items-center justify-center rounded-xl', tone)}>
-                <Icon className="h-[18px] w-[18px]" />
+              <span className={cn('rc-squircle h-8 w-8 rounded-[9px]', squircle)}>
+                <Icon className="h-4 w-4 text-white" />
               </span>
               <div className="mt-2.5 text-[13px] font-semibold text-fg">{ft}</div>
               <div className="mt-0.5 text-xs leading-relaxed text-fg-3">{desc}</div>
@@ -529,14 +579,16 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
         </div>
       </aside>
 
-      {/* ======================= 右侧表单区 ======================= */}
+      {/* 右侧表单画布 */}
       <main className="relative flex min-w-0 flex-1 flex-col overflow-y-auto">
         <div className="flex shrink-0 items-center justify-between px-5 py-4 sm:px-8">
           <div className="flex items-center gap-2.5 lg:invisible">
-            <div className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-gradient-to-br from-blue-500 to-blue-600 text-white">
+            <div className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-accent text-white shadow-[0_3px_10px_var(--c-accent-glow)]">
               <Mail className="h-4 w-4" />
             </div>
-            <span className="text-base font-semibold tracking-tight text-fg">{title}</span>
+            <span className="text-base font-semibold tracking-tight text-fg">
+              {title}
+            </span>
           </div>
           {toolbar}
         </div>
@@ -546,16 +598,16 @@ export function LoginScreen({ config, lang, onToggleLang, onAuthenticated }: Log
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
-            className="w-full max-w-[400px]"
+            className="w-full max-w-[408px]"
           >
-            <h1 className="text-[26px] font-semibold tracking-tight text-fg">
+            <h1 className="text-[25px] font-semibold tracking-tight text-fg">
               {t('welcomeTitle')} {title}
             </h1>
-            <p className="mt-1.5 text-sm text-fg-3">{t('welcomeDesc')}</p>
+            <p className="mt-1 text-sm text-fg-3">{t('welcomeDesc')}</p>
 
-            <div className="mt-7 rounded-2xl border border-line bg-surface p-6 shadow-card">{formBody}</div>
+            <div className="surface-card mt-6 p-6">{formBody}</div>
 
-            <p className="mt-8 text-center text-xs text-fg-3">{t('loginFooter')}</p>
+            <p className="mt-7 text-center text-xs text-fg-3">{t('loginFooter')}</p>
           </motion.div>
         </div>
       </main>

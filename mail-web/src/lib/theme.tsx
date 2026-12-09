@@ -1,4 +1,9 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import {
+  applyAppearanceAttributes,
+  selectColorTheme,
+  type ColorThemePref,
+} from '@/lib/preferences'
 
 export type ThemeMode = 'dark' | 'light' | 'system'
 
@@ -7,26 +12,33 @@ interface ThemeContextValue {
   isDark: boolean
   setMode: (mode: ThemeMode) => void
   toggleQuick: () => void
+  applyColorTheme: (themeId: ColorThemePref) => void
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  mode: 'light',
-  isDark: false,
+  mode: 'dark',
+  isDark: true,
   setMode: () => {},
   toggleQuick: () => {},
+  applyColorTheme: () => {},
 })
 
 function resolveDark(mode: ThemeMode): boolean {
   if (mode === 'dark') return true
   if (mode === 'light') return false
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
+  return window.matchMedia('(prefers-color-scheme: dark)').matches
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem('kmail_theme')
-    if (saved === 'dark' || saved === 'light' || saved === 'system') return saved
-    return 'light'
+    try {
+      const saved = localStorage.getItem('kmail_theme')
+      if (saved === 'dark' || saved === 'light' || saved === 'system') return saved
+    } catch {
+      /* ignore */
+    }
+    return 'dark'
   })
 
   const [isDark, setIsDark] = useState<boolean>(() => resolveDark(mode))
@@ -36,13 +48,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       const dark = resolveDark(nextMode)
       setIsDark(dark)
       document.documentElement.classList.toggle('dark', dark)
-      document
-        .getElementById('theme-color-meta')
-        ?.setAttribute('content', dark ? '#0f1115' : '#f4f6fa')
+      applyAppearanceAttributes()
     }
 
     apply(mode)
-    localStorage.setItem('kmail_theme', mode)
+    try {
+      localStorage.setItem('kmail_theme', mode)
+    } catch {
+      /* ignore */
+    }
 
     if (mode !== 'system' || !window.matchMedia) return
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
@@ -51,11 +65,39 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => mq.removeEventListener?.('change', listener)
   }, [mode])
 
-  const setMode = (next: ThemeMode) => setModeState(next)
-  const toggleQuick = () => setModeState(isDark ? 'light' : 'dark')
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== 'kmail_theme') return
+      const next = e.newValue
+      if (next === 'dark' || next === 'light' || next === 'system') {
+        setModeState(next)
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
+  const setMode = useCallback((next: ThemeMode) => setModeState(next), [])
+
+  const toggleQuick = useCallback(() => {
+    setModeState((prev) => (resolveDark(prev) ? 'light' : 'dark'))
+  }, [])
+
+  const applyColorTheme = useCallback((themeId: ColorThemePref) => {
+    const targetMode = selectColorTheme(themeId)
+    setModeState((prev) => {
+      // 若当前处于 system 且系统明暗恰好与所选主题一致，保持 system；否则切换到对应明暗模式以立即预览
+      if (prev === 'system' && resolveDark('system') === (targetMode === 'dark')) {
+        document.documentElement.classList.toggle('dark', targetMode === 'dark')
+        applyAppearanceAttributes()
+        return 'system'
+      }
+      return targetMode
+    })
+  }, [])
 
   return (
-    <ThemeContext.Provider value={{ mode, isDark, setMode, toggleQuick }}>
+    <ThemeContext.Provider value={{ mode, isDark, setMode, toggleQuick, applyColorTheme }}>
       {children}
     </ThemeContext.Provider>
   )

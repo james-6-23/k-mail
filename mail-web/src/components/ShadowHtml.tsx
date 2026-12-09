@@ -1,10 +1,32 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import DOMPurify from 'dompurify'
+import { useTheme } from '@/lib/theme'
+import { cn } from '@/lib/utils'
 
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:'])
 
-export function ShadowHtml({ html }: { html: string }) {
+/** 检测邮件是否自带复杂的固定背景色表格模板（如营销邮件），此类邮件在浅色信纸上可读性最佳 */
+function hasHardcodedTemplateBg(rawHtml: string): boolean {
+  return /\bbgcolor\s*=|background(?:-color)?\s*:\s*(?:#[0-9a-f]{3,8}|rgb|white)/i.test(rawHtml)
+}
+
+export function ShadowHtml({
+  html,
+  forcePaper,
+}: {
+  html: string
+  /** 'light' 强制白底信纸；'dark' 强制深色阅读；'auto' 智能判断 */
+  forcePaper?: 'auto' | 'light' | 'dark'
+}) {
   const hostRef = useRef<HTMLDivElement>(null)
+  const { isDark } = useTheme()
+
+  const useDarkSurface = useMemo(() => {
+    if (!isDark) return false
+    if (forcePaper === 'light') return false
+    if (forcePaper === 'dark') return true
+    return !hasHardcodedTemplateBg(html)
+  }, [html, isDark, forcePaper])
 
   useEffect(() => {
     const host = hostRef.current
@@ -17,15 +39,25 @@ export function ShadowHtml({ html }: { html: string }) {
       ADD_ATTR: ['target'],
     })
 
+    const fg = useDarkSurface ? '#e8ecf4' : '#18181b'
+    const heading = useDarkSurface ? '#f8fafc' : '#09090b'
+    const link = useDarkSurface ? '#7daeff' : '#2563eb'
+    const linkHover = useDarkSurface ? '#a5c7ff' : '#1d4ed8'
+    const hrColor = useDarkSurface ? 'rgba(255,255,255,0.1)' : '#e4e4e7'
+    const quoteBorder = useDarkSurface ? 'rgba(255,255,255,0.22)' : '#d4d4d8'
+    const quoteText = useDarkSurface ? '#a6b0c3' : '#52525b'
+    const preBg = useDarkSurface ? 'rgba(255,255,255,0.06)' : '#f4f4f5'
+    const preBorder = useDarkSurface ? 'rgba(255,255,255,0.1)' : '#e4e4e7'
+
     shadow.innerHTML = `
       <style>
         :host {
           display: block;
           width: 100%;
-          color: #18181b;
+          color: ${fg};
           font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
           font-size: 13.5px;
-          line-height: 1.68;
+          line-height: 1.7;
           word-break: break-word;
           overflow-wrap: anywhere;
           -webkit-font-smoothing: antialiased;
@@ -45,7 +77,7 @@ export function ShadowHtml({ html }: { html: string }) {
           margin-bottom: 0;
         }
         h1, h2, h3, h4 {
-          color: #09090b;
+          color: ${heading};
           letter-spacing: -0.015em;
           line-height: 1.32;
         }
@@ -55,34 +87,35 @@ export function ShadowHtml({ html }: { html: string }) {
         img, svg, video {
           max-width: 100%;
           height: auto;
+          border-radius: 6px;
         }
         a {
-          color: #2563eb;
+          color: ${link};
           text-decoration-thickness: 1px;
           text-underline-offset: 2px;
           transition: color 120ms ease;
         }
         a:hover {
-          color: #1d4ed8;
+          color: ${linkHover};
         }
         hr {
           border: 0;
-          border-top: 1px solid #e4e4e7;
+          border-top: 1px solid ${hrColor};
           margin: 1.25em 0;
         }
         blockquote {
           margin: 1em 0;
           padding: 0.25em 1em;
-          border-left: 3px solid #d4d4d8;
-          color: #52525b;
+          border-left: 3px solid ${quoteBorder};
+          color: ${quoteText};
         }
         pre {
-          background: #f4f4f5;
-          border: 1px solid #e4e4e7;
-          border-radius: 8px;
+          background: ${preBg};
+          border: 1px solid ${preBorder};
+          border-radius: 9px;
           padding: 12px 14px;
           overflow-x: auto;
-          font-size: 13px;
+          font-size: 12.5px;
           line-height: 1.55;
         }
         code {
@@ -103,7 +136,6 @@ export function ShadowHtml({ html }: { html: string }) {
       <div class="mail-body">${clean}</div>
     `
 
-    // 确保所有链接在新标签页安全打开，并拦截非法协议
     shadow.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((a) => {
       const rawHref = a.getAttribute('href')?.trim() || ''
       if (!rawHref || rawHref.startsWith('#')) return
@@ -115,19 +147,28 @@ export function ShadowHtml({ html }: { html: string }) {
         }
         a.setAttribute('target', '_blank')
         a.setAttribute('rel', 'noopener noreferrer nofollow')
-        if (!a.getAttribute('title') && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+        if (
+          !a.getAttribute('title') &&
+          (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+        ) {
           a.setAttribute('title', parsed.hostname)
         }
       } catch {
         a.removeAttribute('href')
       }
     })
-  }, [html])
+  }, [html, useDarkSurface])
 
   return (
-    // 邮件 HTML 通常假定白色背景：浅色主题下无缝融入，深色主题下放进白色卡片
-    <div className="overflow-hidden rounded-2xl bg-white text-zinc-900 dark:ring-1 dark:ring-white/10">
-      <div className="overflow-x-auto dark:p-6">
+    <div
+      className={cn(
+        'overflow-hidden rounded-[14px] transition-colors',
+        useDarkSurface
+          ? 'bg-transparent text-fg'
+          : 'bg-[#f8fafc] text-zinc-900 ring-1 ring-black/6 dark:bg-[#f4f6fb] dark:ring-white/12'
+      )}
+    >
+      <div className={cn('overflow-x-auto', useDarkSurface ? 'p-1' : 'p-4 sm:p-5')}>
         <div ref={hostRef} />
       </div>
     </div>

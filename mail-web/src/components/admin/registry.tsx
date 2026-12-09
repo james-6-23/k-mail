@@ -21,7 +21,7 @@ export const ADMIN_VIEWS: AdminViewDef[] = [
     id: 'account',
     group: 'personal',
     icon: UserCog,
-    label: { zh: '个人设置', en: 'Account' },
+    label: { zh: '外观与设置', en: 'Preferences' },
     Component: lazy(() => import('./AccountSettingsPage')),
   },
   {

@@ -17,17 +17,18 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         type={type}
         className={cn(
-          'relative inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition-colors duration-150 cursor-pointer select-none disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+          'relative inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition-all duration-150 cursor-pointer select-none active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/45',
           variant === 'primary' &&
-            'bg-accent text-white shadow-[0_1px_2px_rgba(37,99,235,0.25)] hover:bg-accent-hover',
+            'bg-accent text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_14px_-3px_var(--c-accent-glow)] hover:bg-accent-hover hover:brightness-[1.03]',
           variant === 'secondary' &&
-            'bg-surface text-fg border border-line-strong hover:bg-surface-2',
-          variant === 'soft' && 'bg-accent-soft text-accent-ink hover:bg-accent-tint',
+            'bg-surface text-fg border border-line-strong shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:bg-surface-2',
+          variant === 'soft' &&
+            'bg-accent-soft text-accent-ink border border-accent/20 hover:bg-accent-tint',
           variant === 'outline' &&
             'bg-transparent text-fg-2 border border-line-strong hover:bg-surface-2 hover:text-fg',
-          variant === 'ghost' && 'bg-transparent text-fg-2 hover:bg-surface-2 hover:text-fg',
+          variant === 'ghost' && 'bg-transparent text-fg-2 hover:bg-surface-2/80 hover:text-fg',
           variant === 'danger' &&
-            'bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20',
+            'bg-red-500/10 text-red-600 border border-red-500/20 hover:bg-red-500/18 dark:text-red-400',
           size === 'sm' && 'h-8 px-3 text-xs',
           size === 'md' && 'h-9 px-4 text-sm',
           size === 'lg' && 'h-11 px-5 text-sm',
@@ -46,7 +47,7 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
     <input
       ref={ref}
       className={cn(
-        'flex h-10 w-full rounded-xl border border-line-strong bg-surface px-3.5 text-sm text-fg placeholder:text-fg-3 transition-[border-color,box-shadow] duration-150 hover:border-fg-3/50 focus:outline-none focus:border-accent focus:ring-4 focus:ring-accent/12 disabled:opacity-50',
+        'flex h-10 w-full rounded-xl border border-line-strong bg-surface px-3.5 text-sm text-fg placeholder:text-fg-3 transition-[border-color,box-shadow,background-color] duration-150 hover:border-fg-3/50 focus:outline-none focus:border-accent focus:ring-3 focus:ring-accent/15 disabled:opacity-50',
         className
       )}
       {...props}
@@ -83,7 +84,7 @@ export function Modal({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.16, ease: 'easeOut' }}
-                className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-[3px] dark:bg-black/60"
+                className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-[4px] dark:bg-black/65"
               />
             </Dialog.Overlay>
             <Dialog.Content
@@ -98,12 +99,12 @@ export function Modal({
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.98, y: 4 }}
                 transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.85 }}
-                className="relative overflow-hidden rounded-3xl bg-surface p-5 shadow-pop"
+                className="rc-frosted-popover relative overflow-hidden rounded-[22px] p-5"
               >
                 <div className="mb-5 flex items-start justify-between gap-4">
                   <div className="flex min-w-0 items-start gap-3">
                     {icon && (
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-accent/20 bg-accent-soft text-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
                         {icon}
                       </div>
                     )}
@@ -151,13 +152,13 @@ export function DropdownContent({
 }) {
   return (
     <DropdownMenu.Portal>
-      <DropdownMenu.Content align={align} sideOffset={6} className="z-50 outline-none">
+      <DropdownMenu.Content align={align} sideOffset={6} collisionPadding={10} className="z-50 outline-none">
         <motion.div
           initial={{ opacity: 0, scale: 0.97, y: -4 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ type: 'spring', stiffness: 540, damping: 34, mass: 0.7 }}
           className={cn(
-            'min-w-[184px] overflow-hidden rounded-2xl border border-line bg-surface p-1.5 text-sm shadow-pop',
+            'rc-frosted-popover min-w-[188px] overflow-hidden rounded-2xl p-1.5 text-sm',
             className
           )}
         >
@@ -185,8 +186,8 @@ export function DropdownItem({
       className={cn(
         'flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] outline-none cursor-pointer transition-colors duration-100 select-none',
         danger
-          ? 'text-red-600 focus:bg-red-50 dark:text-red-400 dark:focus:bg-red-500/10'
-          : 'text-fg focus:bg-surface-2',
+          ? 'text-red-600 focus:bg-red-500/12 dark:text-red-400'
+          : 'text-fg focus:bg-surface-3/80',
         className
       )}
     >
@@ -211,7 +212,7 @@ export function Kbd({ children, className }: { children: React.ReactNode; classN
   return (
     <kbd
       className={cn(
-        'inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-line-strong bg-surface px-1.5 font-mono text-[10px] font-medium text-fg-2',
+        'inline-flex h-5 min-w-5 items-center justify-center rounded-[6px] border border-line-strong bg-surface px-1.5 font-mono text-[10.5px] font-medium text-fg-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_2px_rgba(0,0,0,0.08)]',
         className
       )}
     >
@@ -250,16 +251,13 @@ export function Select<V extends string | number>({
   value: V | '' | null | undefined
   onChange: (value: V) => void
   options: Array<SelectOption<V>>
-  /** 触发按钮样式（可覆盖边框、圆角、高度等） */
   className?: string
   contentClassName?: string
   disabled?: boolean
   placeholder?: string
-  /** 是否显示搜索框；默认选项超过 8 个时自动开启 */
   searchable?: boolean
   searchPlaceholder?: string
   emptyText?: string
-  /** 下拉列表顶部的小标题 */
   label?: string
   align?: 'start' | 'center' | 'end'
 }) {
@@ -274,7 +272,9 @@ export function Select<V extends string | number>({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return options
-    return options.filter((o) => o.label.toLowerCase().includes(q) || String(o.value).toLowerCase().includes(q))
+    return options.filter(
+      (o) => o.label.toLowerCase().includes(q) || String(o.value).toLowerCase().includes(q)
+    )
   }, [options, query])
 
   useEffect(() => {
@@ -287,7 +287,6 @@ export function Select<V extends string | number>({
     return () => window.cancelAnimationFrame(id)
   }, [open, showSearch])
 
-  // 打开时把当前选中项滚动到可见区域
   useEffect(() => {
     if (!open) return
     const id = window.requestAnimationFrame(() => {
@@ -307,11 +306,13 @@ export function Select<V extends string | number>({
         <button
           type="button"
           className={cn(
-            'group inline-flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl border border-line-strong bg-surface pl-3 pr-2.5 text-left text-[13px] text-fg transition-[border-color,box-shadow] hover:border-fg-3/50 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/12 data-[state=open]:border-accent data-[state=open]:ring-4 data-[state=open]:ring-accent/12 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
+            'group inline-flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl border border-line-strong bg-surface pl-3 pr-2.5 text-left text-[13px] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[border-color,box-shadow] hover:border-fg-3/50 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/15 data-[state=open]:border-accent data-[state=open]:ring-3 data-[state=open]:ring-accent/15 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
             className
           )}
         >
-          <span className={cn('truncate', !current && 'text-fg-3')}>{current?.label ?? placeholder ?? ''}</span>
+          <span className={cn('truncate', !current && 'text-fg-3')}>
+            {current?.label ?? placeholder ?? ''}
+          </span>
           <ChevronDown className="h-4 w-4 shrink-0 text-fg-3 transition-transform duration-150 group-data-[state=open]:rotate-180" />
         </button>
       </DropdownMenu.Trigger>
@@ -327,7 +328,10 @@ export function Select<V extends string | number>({
             initial={{ opacity: 0, scale: 0.97, y: -4 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ type: 'spring', stiffness: 540, damping: 34, mass: 0.7 }}
-            className={cn('flex max-h-80 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop', contentClassName)}
+            className={cn(
+              'rc-frosted-popover flex max-h-80 flex-col overflow-hidden rounded-2xl',
+              contentClassName
+            )}
           >
             {label && (
               <div className="px-4.5 pb-0.5 pt-2.5 text-[11px] font-medium text-fg-3">{label}</div>
@@ -341,7 +345,6 @@ export function Select<V extends string | number>({
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={searchPlaceholder ?? (uiLang() === 'en' ? 'Search…' : '搜索…')}
                   onKeyDown={(e) => {
-                    // 避免菜单的首字母跳转抢走输入；方向键 / 回车单独处理
                     if (e.key === 'Escape' || e.key === 'Tab') return
                     e.stopPropagation()
                     if (e.key === 'ArrowDown') {
@@ -358,7 +361,9 @@ export function Select<V extends string | number>({
             )}
             <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-1.5">
               {filtered.length === 0 ? (
-                <div className="px-3 py-4 text-center text-xs text-fg-3">{emptyText ?? (uiLang() === 'en' ? 'No results' : '无匹配项')}</div>
+                <div className="px-3 py-4 text-center text-xs text-fg-3">
+                  {emptyText ?? (uiLang() === 'en' ? 'No results' : '无匹配项')}
+                </div>
               ) : (
                 filtered.map((o) => {
                   const active = current !== undefined && String(o.value) === String(current.value)
@@ -368,8 +373,8 @@ export function Select<V extends string | number>({
                       data-selected={active}
                       onSelect={() => pick(o.value)}
                       className={cn(
-                        'flex cursor-pointer select-none items-center justify-between gap-3 rounded-xl px-3 py-2 text-[13px] outline-none transition-colors duration-100 focus:bg-surface-2',
-                        active ? 'font-medium text-accent-ink' : 'text-fg'
+                        'flex cursor-pointer select-none items-center justify-between gap-3 rounded-xl px-3 py-2 text-[13px] outline-none transition-colors duration-100 focus:bg-surface-3/80',
+                        active ? 'bg-accent-soft font-medium text-accent-ink' : 'text-fg'
                       )}
                     >
                       <span className="truncate">{o.label}</span>

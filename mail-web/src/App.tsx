@@ -67,7 +67,6 @@ function AppShell() {
     void bootstrap()
   }, [bootstrap])
 
-  // 登录成功后弹出站点公告（与 mail-vue 一致：仅在登录时弹出，刷新页面不弹）
   const noticePendingRef = useRef(false)
   useEffect(() => {
     if (!noticePendingRef.current || !user || !config) return
@@ -75,7 +74,6 @@ function AppShell() {
     showSiteNotice(config)
   }, [user, config])
 
-  // 已登录状态下打开了 OAuth 回调地址：丢弃回调参数
   useEffect(() => {
     if (!booting && user) discardOAuthCallback()
   }, [booting, user])
@@ -99,22 +97,18 @@ function AppShell() {
   return (
     <>
       <Toaster
-        position="top-right"
-        offset={{ top: 64, right: 16 }}
-        mobileOffset={{ top: 60, right: 12, left: 12 }}
+        position="top-center"
+        offset={{ top: 58 }}
+        mobileOffset={{ top: 56, right: 12, left: 12 }}
         theme={isDark ? 'dark' : 'light'}
+        className="app-toaster"
+        closeButton
         richColors
-        toastOptions={{
-          style: {
-            borderRadius: '14px',
-            fontSize: '13px',
-          },
-        }}
       />
       <SiteNoticeHost lang={lang} />
 
       {booting || !config ? (
-        <div className="flex h-full w-full items-center justify-center bg-canvas">
+        <div className="app-frame flex h-full w-full items-center justify-center">
           <Loader2 className="h-6 w-6 animate-spin text-accent" />
         </div>
       ) : user ? (
