@@ -1,0 +1,387 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { AnimatePresence, motion } from 'motion/react'
+import { Check, ChevronDown, Search, X } from 'lucide-react'
+import { cn } from '@/lib/utils'
+
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: 'primary' | 'secondary' | 'soft' | 'ghost' | 'danger' | 'outline'
+  size?: 'sm' | 'md' | 'lg' | 'icon'
+}
+
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ className, variant = 'secondary', size = 'md', type = 'button', ...props }, ref) => {
+    return (
+      <button
+        ref={ref}
+        type={type}
+        className={cn(
+          'relative inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition-colors duration-150 cursor-pointer select-none disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+          variant === 'primary' &&
+            'bg-accent text-white shadow-[0_1px_2px_rgba(37,99,235,0.25)] hover:bg-accent-hover',
+          variant === 'secondary' &&
+            'bg-surface text-fg border border-line-strong hover:bg-surface-2',
+          variant === 'soft' && 'bg-accent-soft text-accent-ink hover:bg-accent-tint',
+          variant === 'outline' &&
+            'bg-transparent text-fg-2 border border-line-strong hover:bg-surface-2 hover:text-fg',
+          variant === 'ghost' && 'bg-transparent text-fg-2 hover:bg-surface-2 hover:text-fg',
+          variant === 'danger' &&
+            'bg-red-50 text-red-600 hover:bg-red-100 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20',
+          size === 'sm' && 'h-8 px-3 text-xs',
+          size === 'md' && 'h-9 px-4 text-sm',
+          size === 'lg' && 'h-11 px-5 text-sm',
+          size === 'icon' && 'h-9 w-9 p-0',
+          className
+        )}
+        {...props}
+      />
+    )
+  }
+)
+Button.displayName = 'Button'
+
+export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
+  ({ className, ...props }, ref) => (
+    <input
+      ref={ref}
+      className={cn(
+        'flex h-10 w-full rounded-xl border border-line-strong bg-surface px-3.5 text-sm text-fg placeholder:text-fg-3 transition-[border-color,box-shadow] duration-150 hover:border-fg-3/50 focus:outline-none focus:border-accent focus:ring-4 focus:ring-accent/12 disabled:opacity-50',
+        className
+      )}
+      {...props}
+    />
+  )
+)
+Input.displayName = 'Input'
+
+export function Modal({
+  open,
+  onOpenChange,
+  title,
+  description,
+  icon,
+  children,
+  maxWidth = 'max-w-md',
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: string
+  description?: string
+  icon?: React.ReactNode
+  children: React.ReactNode
+  maxWidth?: string
+}) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <AnimatePresence>
+        {open && (
+          <Dialog.Portal forceMount>
+            <Dialog.Overlay asChild forceMount>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16, ease: 'easeOut' }}
+                className="fixed inset-0 z-50 bg-slate-900/30 backdrop-blur-[3px] dark:bg-black/60"
+              />
+            </Dialog.Overlay>
+            <Dialog.Content
+              forceMount
+              className={cn(
+                'fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 focus:outline-none',
+                maxWidth
+              )}
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.97, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.98, y: 4 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.85 }}
+                className="relative overflow-hidden rounded-3xl bg-surface p-5 shadow-pop"
+              >
+                <div className="mb-5 flex items-start justify-between gap-4">
+                  <div className="flex min-w-0 items-start gap-3">
+                    {icon && (
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+                        {icon}
+                      </div>
+                    )}
+                    <div className="min-w-0 pt-0.5">
+                      <Dialog.Title className="text-[16px] font-semibold tracking-tight text-fg">
+                        {title}
+                      </Dialog.Title>
+                      {description && (
+                        <Dialog.Description className="mt-1 text-[13px] leading-relaxed text-fg-3">
+                          {description}
+                        </Dialog.Description>
+                      )}
+                    </div>
+                  </div>
+                  <Dialog.Close asChild>
+                    <button
+                      type="button"
+                      className="-mr-1.5 -mt-1 shrink-0 rounded-full p-2 text-fg-3 transition-colors hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </Dialog.Close>
+                </div>
+                {children}
+              </motion.div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        )}
+      </AnimatePresence>
+    </Dialog.Root>
+  )
+}
+
+export const Dropdown = DropdownMenu.Root
+export const DropdownTrigger = DropdownMenu.Trigger
+
+export function DropdownContent({
+  children,
+  align = 'end',
+  className,
+}: {
+  children: React.ReactNode
+  align?: 'start' | 'center' | 'end'
+  className?: string
+}) {
+  return (
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content align={align} sideOffset={6} className="z-50 outline-none">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.97, y: -4 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ type: 'spring', stiffness: 540, damping: 34, mass: 0.7 }}
+          className={cn(
+            'min-w-[184px] overflow-hidden rounded-2xl border border-line bg-surface p-1.5 text-sm shadow-pop',
+            className
+          )}
+        >
+          {children}
+        </motion.div>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  )
+}
+
+export function DropdownItem({
+  children,
+  onSelect,
+  danger,
+  className,
+}: {
+  children: React.ReactNode
+  onSelect?: () => void
+  danger?: boolean
+  className?: string
+}) {
+  return (
+    <DropdownMenu.Item
+      onSelect={onSelect}
+      className={cn(
+        'flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] outline-none cursor-pointer transition-colors duration-100 select-none',
+        danger
+          ? 'text-red-600 focus:bg-red-50 dark:text-red-400 dark:focus:bg-red-500/10'
+          : 'text-fg focus:bg-surface-2',
+        className
+      )}
+    >
+      {children}
+    </DropdownMenu.Item>
+  )
+}
+
+export function DropdownLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <DropdownMenu.Label className="px-3 pb-1 pt-1.5 text-[11px] font-medium text-fg-3">
+      {children}
+    </DropdownMenu.Label>
+  )
+}
+
+export function DropdownSeparator() {
+  return <DropdownMenu.Separator className="mx-1 my-1 h-px bg-line" />
+}
+
+export function Kbd({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <kbd
+      className={cn(
+        'inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-line-strong bg-surface px-1.5 font-mono text-[10px] font-medium text-fg-2',
+        className
+      )}
+    >
+      {children}
+    </kbd>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* Select：项目统一下拉选择，选项较多时自动带搜索                        */
+/* ------------------------------------------------------------------ */
+
+function uiLang(): 'zh' | 'en' {
+  return localStorage.getItem('kmail_lang') === 'en' ? 'en' : 'zh'
+}
+
+export interface SelectOption<V extends string | number> {
+  value: V
+  label: string
+}
+
+export function Select<V extends string | number>({
+  value,
+  onChange,
+  options,
+  className,
+  contentClassName,
+  disabled,
+  placeholder,
+  searchable,
+  searchPlaceholder,
+  emptyText,
+  label,
+  align = 'start',
+}: {
+  value: V | '' | null | undefined
+  onChange: (value: V) => void
+  options: Array<SelectOption<V>>
+  /** 触发按钮样式（可覆盖边框、圆角、高度等） */
+  className?: string
+  contentClassName?: string
+  disabled?: boolean
+  placeholder?: string
+  /** 是否显示搜索框；默认选项超过 8 个时自动开启 */
+  searchable?: boolean
+  searchPlaceholder?: string
+  emptyText?: string
+  /** 下拉列表顶部的小标题 */
+  label?: string
+  align?: 'start' | 'center' | 'end'
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  const current = options.find((o) => String(o.value) === String(value ?? ''))
+  const showSearch = searchable ?? options.length > 8
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return options
+    return options.filter((o) => o.label.toLowerCase().includes(q) || String(o.value).toLowerCase().includes(q))
+  }, [options, query])
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('')
+      return
+    }
+    if (!showSearch) return
+    const id = window.requestAnimationFrame(() => searchRef.current?.focus())
+    return () => window.cancelAnimationFrame(id)
+  }, [open, showSearch])
+
+  // 打开时把当前选中项滚动到可见区域
+  useEffect(() => {
+    if (!open) return
+    const id = window.requestAnimationFrame(() => {
+      listRef.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => window.cancelAnimationFrame(id)
+  }, [open])
+
+  const pick = (next: V) => {
+    onChange(next)
+    setOpen(false)
+  }
+
+  return (
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger asChild disabled={disabled}>
+        <button
+          type="button"
+          className={cn(
+            'group inline-flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl border border-line-strong bg-surface pl-3 pr-2.5 text-left text-[13px] text-fg transition-[border-color,box-shadow] hover:border-fg-3/50 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/12 data-[state=open]:border-accent data-[state=open]:ring-4 data-[state=open]:ring-accent/12 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
+            className
+          )}
+        >
+          <span className={cn('truncate', !current && 'text-fg-3')}>{current?.label ?? placeholder ?? ''}</span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-fg-3 transition-transform duration-150 group-data-[state=open]:rotate-180" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align={align}
+          sideOffset={6}
+          collisionPadding={8}
+          className="z-[60] outline-none"
+          style={{ minWidth: 'var(--radix-dropdown-menu-trigger-width)' }}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.97, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ type: 'spring', stiffness: 540, damping: 34, mass: 0.7 }}
+            className={cn('flex max-h-80 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop', contentClassName)}
+          >
+            {label && (
+              <div className="px-4.5 pb-0.5 pt-2.5 text-[11px] font-medium text-fg-3">{label}</div>
+            )}
+            {showSearch && (
+              <div className="relative shrink-0 p-1.5 pb-0">
+                <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-[calc(50%-3px)] text-fg-3" />
+                <input
+                  ref={searchRef}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={searchPlaceholder ?? (uiLang() === 'en' ? 'Search…' : '搜索…')}
+                  onKeyDown={(e) => {
+                    // 避免菜单的首字母跳转抢走输入；方向键 / 回车单独处理
+                    if (e.key === 'Escape' || e.key === 'Tab') return
+                    e.stopPropagation()
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault()
+                      listRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault()
+                      if (filtered[0]) pick(filtered[0].value)
+                    }
+                  }}
+                  className="h-8 w-full rounded-lg bg-surface-2 pl-8 pr-2.5 text-[12.5px] text-fg placeholder:text-fg-3 focus:outline-none"
+                />
+              </div>
+            )}
+            <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-1.5">
+              {filtered.length === 0 ? (
+                <div className="px-3 py-4 text-center text-xs text-fg-3">{emptyText ?? (uiLang() === 'en' ? 'No results' : '无匹配项')}</div>
+              ) : (
+                filtered.map((o) => {
+                  const active = current !== undefined && String(o.value) === String(current.value)
+                  return (
+                    <DropdownMenu.Item
+                      key={String(o.value)}
+                      data-selected={active}
+                      onSelect={() => pick(o.value)}
+                      className={cn(
+                        'flex cursor-pointer select-none items-center justify-between gap-3 rounded-xl px-3 py-2 text-[13px] outline-none transition-colors duration-100 focus:bg-surface-2',
+                        active ? 'font-medium text-accent-ink' : 'text-fg'
+                      )}
+                    >
+                      <span className="truncate">{o.label}</span>
+                      {active && <Check className="h-4 w-4 shrink-0 text-accent" />}
+                    </DropdownMenu.Item>
+                  )
+                })
+              )}
+            </div>
+          </motion.div>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}

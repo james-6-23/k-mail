@@ -1,0 +1,15 @@
+{
+  "name": "k-mail",
+  "version": "1.0.0",
+  "private": true,
+  "description": "K-Mail — 基于 Cloudflare Workers 的高性能临时邮箱系统",
+  "scripts": {
+    "dev:worker": "pnpm --filter mail-worker run dev",
+    "dev:web": "pnpm --filter mail-web run dev",
+    "dev:vue": "pnpm --filter mail-vue run dev",
+    "build:web": "pnpm --filter mail-web run build",
+    "build": "pnpm run build:web",
+    "test": "pnpm --filter mail-worker run test:unit",
+    "deploy": "pnpm run build:web && pnpm --filter mail-worker run deploy"
+  }
+}

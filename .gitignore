@@ -1,0 +1,36 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Cloudflare Workers 本地状态
+.wrangler/
+.dev.vars
+
+# 日志
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 编辑器与系统
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# 本地工具缓存
+.gstack/
+
+# 本地参考仓库（不纳入主仓库）
+cloud-mail/
+cloudflare_temp_email/
+wrangler.local.toml

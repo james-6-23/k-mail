@@ -1,0 +1,200 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: var(--dark-border) transparent;
+}
+
+html, body {
+    width: 100%;
+    height: 100%;
+}
+
+#app {
+    width: 100%;
+    height: 100%;
+}
+
+:deep(.el-input__inner:focus) {
+    background-color: transparent !important;
+    border-color: #dcdfe6 !important;
+}
+
+.el-table thead th {
+    font-weight: bold !important;
+}
+
+body {
+    font-family: Inter, "Helvetica Neue", Helvetica, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "微软雅黑", Arial, sans-serif;
+    line-height: 1.5;
+    color: var(--el-text-color-primary);
+    font-size: 14px;
+}
+
+html, body {
+    background: var(--el-bg-color);
+}
+
+ul, ol {
+    list-style: none;
+}
+
+img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+}
+
+button, input, select, textarea {
+    font-family: inherit;
+    font-size: inherit;
+    outline: none;
+    border: none;
+    background: none;
+}
+
+*:focus {
+    outline: none;
+}
+
+.el-message {
+    white-space: nowrap !important;
+}
+
+.message-bottom {
+    top: auto !important;
+    bottom: 20px !important;
+
+    .el-icon {
+        display: none !important;
+    }
+}
+
+.el-input-group__append, .el-input-group__prepend {
+    color: var(--el-text-color-primary) !important;
+}
+
+.tox .tox-dialog__iframe.tox-dialog__iframe--opaque {
+    background-color: var(--el-bg-color) !important;
+}
+
+.tox .tox-dialog--width-lg {
+    height: 850px !important;
+    @media (max-width: 1024px) {
+        height: calc(100% - 40px) !important;
+    }
+}
+
+.tox .tox-dialog__body-content {
+    overflow: initial !important;
+    max-height: min(850px, calc(100vh - 110px)) !important;
+    @media (max-width: 1024px) {
+        box-sizing: initial !important;
+        max-height: min(850px, calc(100% - 40px)) !important;
+    }
+}
+
+.tox-dialog__body-content {
+    height: auto !important;
+    flex-basis: auto !important;
+}
+
+.tox .tox-collection--grid .tox-collection__group {
+    max-height: 220px !important;
+}
+
+:root {
+    --el-color-primary: #2563eb;
+    --el-color-primary-dark-2: #1d4ed8;
+    --el-color-primary-light-3: #60a5fa;
+    --el-color-primary-light-5: #93c5fd;
+    --el-color-primary-light-7: #bfdbfe;
+    --el-color-primary-light-9: #eff6ff;
+
+    --kmail-surface-subtle: #f8fafc;
+    --extra-light-fill: #FAFCFF;
+    --settings-page-background: #f8fafc;
+    --light-ill: #f1f5f9;
+    --light-border: #e2e8f0;
+    --header-actions-border: inset 0 -1px 0 0 var(--el-border-color-lighter);
+    --aside-backgound: #111827;
+    --aside-menu-active-background: #1f2937;
+    --loadding-background: rgba(255, 255, 255, 0.82);
+    --dark-border: #cbd5e1;
+    --base-fill: #f1f5f9;
+    --regular-text-color: #475569;
+    --light-border-color: #e2e8f0;
+    --aside-right-border: 1px 0 0 rgba(15, 23, 42, 0.08);
+    --choose-account-background: var(--el-color-primary-light-9);
+    --el-text-color-regular: var(--el-text-color-primary);
+    --email-scroll-content-color: rgba(15, 23, 42, 0.48);
+    --search-hit-background: #fef08a;
+    --email-hover-background: #f8fafc;
+    --email-right-click-background: #fffbeb;
+    --login-border: none;
+    --form-desc-color: #64748b;
+    --login-switch-color: #2563eb;
+    --scrollbar-track-color: #94a3b8;
+    --base-border-color: #e2e8f0;
+    --secondary-text-color: #64748b;
+    --message-block-color: rgba(0, 0, 0, 0);
+    --loading-hide-transition: all 200ms;
+}
+
+.dark {
+    --el-bg-color: #111318;
+    --el-bg-color-overlay: #181b22;
+    --el-fill-color-blank: #14171f;
+    --kmail-surface-subtle: #161922;
+    --extra-light-fill: #161922;
+    --settings-page-background: #111318;
+    --light-ill: #1e222d;
+    --light-border: #2a2f3a;
+    --aside-backgound: #0b0d12;
+    --aside-menu-active-background: rgba(255, 255, 255, 0.08);
+    --header-actions-border: inset 0 -1px 0 0 var(--el-border-color-lighter);
+    --loadding-background: rgba(11, 13, 18, 0.55);
+    --dark-border: #3a4150;
+    --base-fill: #1e222d;
+    --regular-text-color: #cbd5e1;
+    --light-border-color: #2a2f3a;
+    --aside-right-border: 1px 0 0 #232834;
+    --choose-account-background: rgba(37, 99, 235, 0.22);
+    --email-scroll-content-color: rgba(226, 232, 240, 0.45);
+    --search-hit-background: #854d0e;
+    --email-hover-background: #191d27;
+    --email-right-click-background: var(--email-hover-background);
+    --login-border: none;
+    --form-desc-color: #94a3b8;
+    --login-switch-color: #60a5fa;
+    --scrollbar-track-color: #64748b;
+    --base-border-color: #2a2f3a;
+    --secondary-text-color: #94a3b8;
+    --message-block-color: rgba(17, 19, 24, 0.16);
+    --el-border-color: #2a2f3a !important;
+    --el-border-color-lighter: #222631 !important;
+}
+
+.theme-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    margin-right: 6px;
+    border-radius: 9px;
+    color: var(--el-text-color-regular);
+    cursor: pointer;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.theme-toggle-btn:hover {
+    background-color: var(--light-ill);
+    color: var(--el-color-primary);
+}
+
+.el-input {
+    --el-input-text-color: var(--el-text-color-primary) !important;
+}

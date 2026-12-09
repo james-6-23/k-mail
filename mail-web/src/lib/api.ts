@@ -1,0 +1,308 @@
+const BASE_URL = import.meta.env.VITE_BASE_URL || '/api'
+
+export interface WebsiteConfig {
+  register: number
+  title: string
+  manyEmail: number
+  addEmail: number
+  autoRefresh: number
+  send: number
+  domainList: string[]
+  regKey: number
+  minEmailPrefix?: number
+  r2Domain?: string
+  addEmailVerify?: number
+  registerVerify?: number
+  loginVerify?: number
+  regVerifyOpen?: boolean
+  addVerifyOpen?: boolean
+  loginVerifyOpen?: boolean
+  siteKey?: string | null
+  background?: string | null
+  loginOpacity?: number
+  loginDomain?: number
+  notice?: number
+  noticeTitle?: string
+  noticeContent?: string
+  noticeType?: string
+  noticeDuration?: number
+  noticePosition?: string
+  noticeWidth?: number
+  noticeOffset?: number
+  linuxdoClientId?: string
+  linuxdoSwitch?: number
+  githubClientId?: string
+  githubSwitch?: number
+  googleClientId?: string
+  googleSwitch?: number
+  projectLink?: boolean
+}
+
+export interface AccountItem {
+  accountId: number
+  email: string
+  name: string
+  allReceive: number
+  sort: number
+  expireTime?: string | null
+  isTemp?: number
+  createTime?: string
+}
+
+export interface UserInfo {
+  userId: number
+  email: string
+  name: string
+  account: AccountItem
+  role: { name: string; roleId: number }
+  permKeys: string[]
+}
+
+export interface AttachmentItem {
+  attId: number
+  filename: string
+  key: string
+  size: number
+}
+
+export interface EmailItem {
+  emailId: number
+  sendEmail: string
+  name: string
+  senderEmail?: string
+  accountId: number
+  userId: number
+  subject: string
+  code: string
+  text: string
+  content: string
+  recipient: string
+  toEmail: string
+  toName?: string
+  type: number
+  status: number
+  unread: number
+  isStar?: number
+  createTime: string
+  attList?: AttachmentItem[]
+}
+
+export class ApiError extends Error {
+  code: number
+  constructor(message: string, code = 500) {
+    super(message)
+    this.code = code
+  }
+}
+
+let onUnauthorized: (() => void) | null = null
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn
+}
+
+async function request<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+    params?: Record<string, string | number | boolean | undefined | null>
+    body?: unknown
+    silent?: boolean
+  } = {}
+): Promise<T> {
+  const { method = 'GET', params, body, silent = false } = options
+  const url = new URL(`${BASE_URL}${path}`, window.location.origin)
+
+  if (params) {
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') {
+        url.searchParams.set(k, String(v))
+      }
+    })
+  }
+
+  const token = localStorage.getItem('token') || ''
+  const lang = localStorage.getItem('kmail_lang') || 'zh'
+  const headers: Record<string, string> = {
+    'accept-language': lang,
+  }
+  if (token) {
+    headers.Authorization = token
+  }
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  const resp = await fetch(url.toString(), {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+
+  if (!resp.ok) {
+    throw new ApiError(`HTTP ${resp.status}`, resp.status)
+  }
+
+  const json = await resp.json()
+  if (json.code === 401) {
+    localStorage.removeItem('token')
+    if (!silent && onUnauthorized) onUnauthorized()
+    throw new ApiError(json.message || 'Unauthorized', 401)
+  }
+
+  if (json.code !== 200) {
+    throw new ApiError(json.message || 'Request failed', json.code)
+  }
+
+  return json.data as T
+}
+
+export const api = {
+  getWebsiteConfig: () => request<WebsiteConfig>('/setting/websiteConfig'),
+
+  login: (email: string, password: string, token?: string) =>
+    request<{ token: string }>('/login', {
+      method: 'POST',
+      body: { email, password, token },
+    }),
+
+  register: (form: { email: string; password: string; code?: string; token?: string }) =>
+    request<{ regVerifyOpen?: boolean } | undefined>('/register', {
+      method: 'POST',
+      body: form,
+    }),
+
+  logout: () => request('/logout', { method: 'DELETE', silent: true }),
+
+  getUserInfo: () => request<UserInfo>('/my/loginUserInfo'),
+
+  getAccounts: (accountId = 0, size = 30, lastSort = 9999999999) =>
+    request<AccountItem[]>('/account/list', {
+      params: { accountId, size, lastSort },
+    }),
+
+  addAccount: (email: string, ttlMinutes = 0, token?: string) =>
+    request<AccountItem & { addVerifyOpen?: boolean }>('/account/add', {
+      method: 'POST',
+      body: { email, ttlMinutes, token },
+    }),
+
+  addRandomAccount: (params?: {
+    domain?: string
+    ttlMinutes?: number
+    style?: 'readable' | 'random'
+    token?: string
+  }) =>
+    request<AccountItem & { addVerifyOpen?: boolean }>('/account/random', {
+      method: 'POST',
+      body: params || {},
+    }),
+
+  extendAccount: (accountId: number, ttlMinutes: number) =>
+    request<AccountItem>('/account/extend', {
+      method: 'PUT',
+      body: { accountId, ttlMinutes },
+    }),
+
+  deleteAccount: (accountId: number) =>
+    request('/account/delete', {
+      method: 'DELETE',
+      params: { accountId },
+    }),
+
+  getEmails: (params: {
+    accountId: number
+    allReceive?: number
+    emailId?: number
+    size?: number
+    type?: number
+    searchType?: string
+    text?: string
+  }) =>
+    request<{ list: EmailItem[]; total: number; latestEmail?: EmailItem }>('/email/list', {
+      params: {
+        accountId: params.accountId,
+        allReceive: params.allReceive ?? 0,
+        emailId: params.emailId ?? 0,
+        timeSort: 0,
+        size: params.size ?? 30,
+        type: params.type ?? 0,
+        full: 1,
+        searchType: params.searchType,
+        text: params.text,
+      },
+    }),
+
+  getLatestEmails: (emailId: number, accountId: number, allReceive = 0) =>
+    request<EmailItem[]>('/email/latest', {
+      params: { emailId, accountId, allReceive },
+      silent: true,
+    }),
+
+  markRead: (emailIds: number[]) =>
+    request('/email/read', {
+      method: 'PUT',
+      body: { emailIds },
+      silent: true,
+    }),
+
+  deleteEmails: (emailIds: number[]) =>
+    request('/email/delete', {
+      method: 'DELETE',
+      params: { emailIds: emailIds.join(',') },
+    }),
+
+  sendEmail: (payload: {
+    accountId: number
+    name?: string
+    receiveEmail: string[]
+    subject: string
+    content: string
+    text: string
+  }) =>
+    request('/email/send', {
+      method: 'POST',
+      body: {
+        ...payload,
+        manyType: null,
+        attachments: [],
+      },
+    }),
+
+  getStarredEmails: (emailId = 0, size = 30) =>
+    request<{ list: EmailItem[]; total: number }>('/star/list', {
+      params: { emailId, size },
+    }),
+
+  addStar: (emailId: number) =>
+    request('/star/add', { method: 'POST', body: { emailId } }),
+
+  cancelStar: (emailId: number) =>
+    request('/star/cancel', { method: 'DELETE', params: { emailId } }),
+
+  /** 第三方登录：用回调 code 换取登录态；token 为空表示首次登录，需要绑定邮箱 */
+  oauthLogin: (provider: 'linuxdo' | 'github' | 'google', code: string, redirectUri: string) =>
+    request<{ token: string | null; userInfo: { oauthUserId: string; [key: string]: unknown } }>(
+      `/oauth/${provider === 'linuxdo' ? 'linuxDo' : provider}/login`,
+      { method: 'POST', body: { code, redirectUri } }
+    ),
+
+  oauthBindUser: (form: { email: string; oauthUserId: string; code?: string }) =>
+    request<{ token: string }>('/oauth/bindUser', { method: 'PUT', body: form }),
+}
+
+type Params = Record<string, string | number | boolean | undefined | null>
+
+/** 通用请求封装，供管理后台等页面直接调用后端接口 */
+export const http = {
+  get: <T = unknown>(path: string, params?: Params) => request<T>(path, { params }),
+  post: <T = unknown>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body: body ?? {} }),
+  put: <T = unknown>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body: body ?? {} }),
+  delete: <T = unknown>(path: string, params?: Params) => request<T>(path, { method: 'DELETE', params }),
+}
+
+export function getAssetUrl(key: string): string {
+  if (!key) return ''
+  if (key.startsWith('http://') || key.startsWith('https://')) return key
+  const base = BASE_URL.replace(/\/api\/?$/, '')
+  return `${base}/oss/${key.replace(/^\/+/, '')}`
+}

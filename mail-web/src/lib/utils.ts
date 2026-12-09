@@ -1,0 +1,197 @@
+import { clsx, type ClassValue } from 'clsx'
+import { twMerge } from 'tailwind-merge'
+import dayjs from 'dayjs'
+import utc from 'dayjs/plugin/utc'
+import relativeTime from 'dayjs/plugin/relativeTime'
+import 'dayjs/locale/zh-cn'
+
+dayjs.extend(utc)
+dayjs.extend(relativeTime)
+
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs))
+}
+
+export const TTL_PRESETS = [
+  { minutes: 10, zh: '10 分钟', en: '10 min' },
+  { minutes: 60, zh: '1 小时', en: '1 hour' },
+  { minutes: 1440, zh: '24 小时', en: '24 hours' },
+  { minutes: 10080, zh: '7 天', en: '7 days' },
+  { minutes: 0, zh: '永久', en: 'Permanent' },
+] as const
+
+export function formatRemainingTime(expireTime?: string | null, lang: 'zh' | 'en' = 'zh'): string {
+  if (!expireTime) return ''
+  const exp = dayjs.utc(expireTime)
+  if (!exp.isValid()) return ''
+  const diffSec = exp.diff(dayjs.utc(), 'second')
+  if (diffSec <= 0) return lang === 'zh' ? '已过期' : 'Expired'
+  const days = Math.floor(diffSec / 86400)
+  const hours = Math.floor((diffSec % 86400) / 3600)
+  const mins = Math.floor((diffSec % 3600) / 60)
+  if (days > 0) return `${days}d ${hours}h`
+  if (hours > 0) return `${hours}h ${mins}m`
+  return `${Math.max(1, mins)}m`
+}
+
+export function isExpired(expireTime?: string | null): boolean {
+  if (!expireTime) return false
+  const exp = dayjs.utc(expireTime)
+  if (!exp.isValid()) return false
+  return exp.diff(dayjs.utc(), 'second') <= 0
+}
+
+export function formatEmailTime(dateStr?: string | null, lang: 'zh' | 'en' = 'zh'): string {
+  if (!dateStr) return ''
+  const d = dayjs.utc(dateStr).local()
+  if (!d.isValid()) return ''
+  const now = dayjs()
+  if (d.isSame(now, 'day')) return d.format('HH:mm')
+  if (d.isSame(now, 'year')) return d.format(lang === 'zh' ? 'M月D日' : 'MMM D')
+  return d.format('YYYY/MM/DD')
+}
+
+export function formatFullDate(dateStr?: string | null): string {
+  if (!dateStr) return ''
+  const d = dayjs.utc(dateStr).local()
+  return d.isValid() ? d.format('YYYY-MM-DD HH:mm:ss') : ''
+}
+
+export function getInitials(name?: string | null, email?: string | null): string {
+  const src = (name || email || '?').trim()
+  if (!src) return '?'
+  const first = src[0]
+  return first.toUpperCase()
+}
+
+const AVATAR_PALETTES = [
+  'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300',
+  'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+  'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300',
+  'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
+  'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+  'bg-cyan-100 text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-300',
+]
+
+export function getAvatarTone(seed?: string | null): string {
+  const str = seed || 'k'
+  let hash = 0
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) | 0
+  }
+  return AVATAR_PALETTES[Math.abs(hash) % AVATAR_PALETTES.length]
+}
+
+export function stripHtmlSummary(html?: string | null, text?: string | null): string {
+  if (text && text.trim()) {
+    return text.replace(/\s+/g, ' ').trim().slice(0, 140)
+  }
+  if (!html) return ''
+  return html
+    .replace(/<(style|script|title|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140)
+}
+
+const VERIFY_LINK_KEYWORDS = /(verify|confirm|activate|activation|validate|magic|signin|sign-in|login|auth|token|reset|invite|accept)/i
+const EXCLUDE_LINK_KEYWORDS = /(unsubscribe|privacy|terms|twitter\.com|x\.com|facebook\.com|instagram\.com|linkedin\.com|youtube\.com|mailto:|javascript:|\.(png|jpg|jpeg|gif|svg|webp|ico|css|js)(\?|$))/i
+
+export function extractVerifyLink(html?: string | null, text?: string | null): string {
+  const candidates: Array<{ url: string; score: number }> = []
+  if (html) {
+    const anchorRegex = /<a\b[^>]*href=["'](https?:\/\/[^"'\s<>]+)["'][^>]*>([\s\S]*?)<\/a>/gi
+    let match: RegExpExecArray | null
+    while ((match = anchorRegex.exec(html)) !== null) {
+      const url = match[1].replace(/&amp;/g, '&')
+      const label = match[2].replace(/<[^>]+>/g, '').trim()
+      if (EXCLUDE_LINK_KEYWORDS.test(url)) continue
+      let score = 0
+      if (VERIFY_LINK_KEYWORDS.test(url)) score += 3
+      if (/(验证|确认|激活|登录|点击|verify|confirm|activate|sign in|log in|continue|accept)/i.test(label)) score += 4
+      if (url.length > 40) score += 1
+      if (score >= 3) candidates.push({ url, score })
+    }
+  }
+  if (candidates.length === 0 && text) {
+    const urlRegex = /https?:\/\/[^\s<>"')]+/gi
+    let match: RegExpExecArray | null
+    while ((match = urlRegex.exec(text)) !== null) {
+      const url = match[0].replace(/[.,;!?]+$/, '')
+      if (EXCLUDE_LINK_KEYWORDS.test(url)) continue
+      if (VERIFY_LINK_KEYWORDS.test(url)) candidates.push({ url, score: 3 })
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score)
+  return candidates[0]?.url || ''
+}
+
+export async function copyToClipboard(text: string): Promise<boolean> {
+  if (!text) return false
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    try {
+      const el = document.createElement('textarea')
+      el.value = text
+      el.style.position = 'fixed'
+      el.style.opacity = '0'
+      document.body.appendChild(el)
+      el.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(el)
+      return ok
+    } catch {
+      return false
+    }
+  }
+}
+
+/**
+ * 模糊匹配：先按空格拆分关键词，每个词都需命中。
+ * 单个词优先连续子串匹配（越靠前得分越高），否则退化为按顺序的跳字匹配（如 "sf127" 命中 "sunny-fox-127"）。
+ * 返回命中的字符下标与得分；不匹配返回 null。
+ */
+export function fuzzyMatch(text: string, query: string): { indices: number[]; score: number } | null {
+  const source = text.toLowerCase()
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return { indices: [], score: 0 }
+
+  const hits = new Set<number>()
+  let score = 0
+
+  for (const token of tokens) {
+    const at = source.indexOf(token)
+    if (at !== -1) {
+      for (let i = 0; i < token.length; i++) hits.add(at + i)
+      score += 100 - Math.min(at, 50) + (at === 0 ? 20 : 0)
+      continue
+    }
+
+    // 跳字匹配：字符按顺序出现即可
+    const found: number[] = []
+    let from = 0
+    for (const ch of token) {
+      const idx = source.indexOf(ch, from)
+      if (idx === -1) return null
+      found.push(idx)
+      from = idx + 1
+    }
+    found.forEach((i) => hits.add(i))
+    const span = found[found.length - 1] - found[0] + 1
+    score += Math.max(1, 40 - (span - token.length))
+  }
+
+  return { indices: [...hits].sort((a, b) => a - b), score }
+}
+
+export function formatBytes(bytes: number): string {
+  if (!bytes) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+  return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
+}

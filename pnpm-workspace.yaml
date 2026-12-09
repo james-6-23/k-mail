@@ -1,0 +1,10 @@
+packages:
+  - "mail-worker"
+  - "mail-web"
+  - "mail-vue"
+allowBuilds:
+  "@parcel/watcher": true
+  esbuild: true
+  sharp: true
+  vue-demi: true
+  workerd: true

@@ -1,0 +1,411 @@
+import BizError from '../error/biz-error';
+import verifyUtils from '../utils/verify-utils';
+import emailUtils from '../utils/email-utils';
+import userService from './user-service';
+import emailService from './email-service';
+import orm from '../entity/orm';
+import account from '../entity/account';
+import { and, asc, eq, gt, inArray, count, sql, ne, or, lt, desc, isNotNull, lte } from 'drizzle-orm';
+import {accountConst, isDel, settingConst} from '../const/entity-const';
+import settingService from './setting-service';
+import turnstileService from './turnstile-service';
+import roleService from './role-service';
+import { t } from '../i18n/i18n';
+import verifyRecordService from './verify-record-service';
+import tempMailUtils from '../utils/temp-mail-utils';
+
+const accountService = {
+
+	async add(c, params, userId) {
+
+		const { addEmailVerify , addEmail, manyEmail, addVerifyCount, minEmailPrefix, emailPrefixFilter } = await settingService.query(c);
+
+		let { email, token, ttlMinutes, isTemp } = params;
+
+
+		if (!(addEmail === settingConst.addEmail.OPEN && manyEmail === settingConst.manyEmail.OPEN)) {
+			throw new BizError(t('addAccountDisabled'));
+		}
+
+
+		if (!email) {
+			throw new BizError(t('emptyEmail'));
+		}
+
+		if (!verifyUtils.isEmail(email)) {
+			throw new BizError(t('notEmail'));
+		}
+
+		if (!c.env.domain.includes(emailUtils.getDomain(email))) {
+			throw new BizError(t('notExistDomain'));
+		}
+
+		if (emailUtils.getName(email).length < minEmailPrefix) {
+			throw new BizError(t('minEmailPrefix', { msg: minEmailPrefix } ));
+		}
+
+		if (emailPrefixFilter.some(content => emailUtils.getName(email).includes(content))) {
+			throw new BizError(t('banEmailPrefix'));
+		}
+
+		let accountRow = await this.selectByEmailIncludeDel(c, email);
+
+		if (accountRow && accountRow.isDel === isDel.DELETE) {
+			throw new BizError(t('isDelAccount'));
+		}
+
+		if (accountRow) {
+			throw new BizError(t('isRegAccount'));
+		}
+
+		if (email.includes('+')) {
+			const baseEmail = emailUtils.getBaseEmail(email);
+			const baseAccount = await this.selectByEmailIncludeDel(c, baseEmail);
+			if (!baseAccount || baseAccount.userId !== userId) {
+				throw new BizError(t('notOwner'));
+			}
+		}
+
+		const userRow = await userService.selectById(c, userId);
+		const roleRow = await roleService.selectById(c, userRow.type);
+
+		if (userRow.email !== c.env.admin) {
+
+			if (roleRow.accountCount > 0) {
+				const userAccountCount = await accountService.countUserAccount(c, userId)
+				if(userAccountCount >= roleRow.accountCount) throw new BizError(t('accountLimit'), 403);
+			}
+
+			if(!roleService.hasAvailDomainPerm(roleRow.availDomain, email)) {
+				throw new BizError(t('noDomainPermAdd'),403)
+			}
+
+		}
+
+		let addVerifyOpen = false
+
+		if (addEmailVerify === settingConst.addEmailVerify.OPEN) {
+			addVerifyOpen = true
+			await turnstileService.verify(c, token);
+		}
+
+		if (addEmailVerify === settingConst.addEmailVerify.COUNT) {
+			addVerifyOpen = await verifyRecordService.isOpenAddVerify(c, addVerifyCount);
+			if (addVerifyOpen) {
+				await turnstileService.verify(c,token)
+			}
+		}
+
+
+		const expireTime = ttlMinutes !== undefined && ttlMinutes !== null
+			? tempMailUtils.calcExpireTime(ttlMinutes)
+			: null;
+		const tempFlag = isTemp || expireTime ? accountConst.isTemp.YES : accountConst.isTemp.NO;
+
+		accountRow = await orm(c).insert(account).values({
+			email: email,
+			userId: userId,
+			name: emailUtils.getName(email),
+			expireTime,
+			isTemp: tempFlag
+		}).returning().get();
+
+		if (addEmailVerify === settingConst.addEmailVerify.COUNT && !addVerifyOpen) {
+			const row = await verifyRecordService.increaseAddCount(c);
+			addVerifyOpen = row.count >= addVerifyCount
+		}
+
+		accountRow.addVerifyOpen = addVerifyOpen
+		return accountRow;
+	},
+
+	selectByEmailIncludeDel(c, email) {
+		return orm(c).select().from(account).where(sql`${account.email} COLLATE NOCASE = ${email}`).get();
+	},
+
+	list(c, params, userId) {
+
+		let { accountId, size, lastSort } = params;
+
+		accountId = Number(accountId);
+		size = Number(size);
+		lastSort = Number(lastSort);
+
+		if (size > 30) {
+			size = 30;
+		}
+
+		if (!accountId) {
+			accountId = 0;
+		}
+
+		if(Number.isNaN(lastSort)) {
+			lastSort = 9999999999;
+		}
+
+		return orm(c).select().from(account).where(
+			and(
+				eq(account.userId, userId),
+				eq(account.isDel, isDel.NORMAL),
+					or(
+						lt(account.sort, lastSort),
+						and(
+							eq(account.sort, lastSort),
+							gt(account.accountId, accountId)
+						)
+					))
+				)
+			.orderBy(desc(account.sort), asc(account.accountId))
+			.limit(size)
+			.all();
+	},
+
+	async delete(c, params, userId) {
+
+		let { accountId } = params;
+
+		const user = await userService.selectById(c, userId);
+		const accountRow = await this.selectById(c, accountId);
+
+		if (accountRow.email === user.email) {
+			throw new BizError(t('delMyAccount'));
+		}
+
+		if (accountRow.userId !== user.userId) {
+			throw new BizError(t('noUserAccount'));
+		}
+
+		const { syncDelete } = await settingService.query(c);
+		if (syncDelete === settingConst.syncDelete.OPEN) {
+			await this.physicsDelete(c, { accountId });
+			return;
+		}
+
+		await orm(c).update(account).set({ isDel: isDel.DELETE }).where(
+			and(eq(account.userId, userId),
+				eq(account.accountId, accountId)))
+			.run();
+	},
+
+	selectById(c, accountId) {
+		return orm(c).select().from(account).where(
+			and(eq(account.accountId, accountId),
+				eq(account.isDel, isDel.NORMAL)))
+			.get();
+	},
+
+	async insert(c, params) {
+		await orm(c).insert(account).values({ ...params }).returning();
+	},
+
+	async insertList(c, list) {
+		await orm(c).insert(account).values(list).run();
+	},
+
+	async physicsDeleteByUserIds(c, userIds) {
+		await emailService.physicsDeleteUserIds(c, userIds);
+		await orm(c).delete(account).where(inArray(account.userId,userIds)).run();
+	},
+
+	async selectUserAccountCountList(c, userIds, del = isDel.NORMAL) {
+		const result = await orm(c)
+			.select({
+				userId: account.userId,
+				count: count(account.accountId)
+			})
+			.from(account)
+			.where(and(
+				inArray(account.userId, userIds),
+				eq(account.isDel, del)
+			))
+			.groupBy(account.userId)
+		return result;
+	},
+
+	async countUserAccount(c, userId) {
+		const { num } = await orm(c).select({num: count()}).from(account).where(and(eq(account.userId, userId),eq(account.isDel, isDel.NORMAL))).get();
+		return num;
+	},
+
+	async restoreByEmail(c, email) {
+		await orm(c).update(account).set({isDel: isDel.NORMAL}).where(sql`${account.email} COLLATE NOCASE = ${email}`).run();
+	},
+
+	async restoreByUserId(c, userId) {
+		await orm(c).update(account).set({isDel: isDel.NORMAL}).where(eq(account.userId, userId)).run();
+	},
+
+	async setName(c, params, userId) {
+		const { name, accountId } = params
+		if (name.length > 30) {
+			throw new BizError(t('usernameLengthLimit'));
+		}
+		await orm(c).update(account).set({name}).where(and(eq(account.userId, userId),eq(account.accountId, accountId))).run();
+	},
+
+	async allAccount(c, params) {
+
+		let { userId, num, size } = params
+
+		userId = Number(userId)
+
+		num = Number(num)
+		size = Number(size)
+
+		if (size > 30) {
+			size = 30;
+		}
+
+		num = (num - 1) * size;
+
+		const userRow = await userService.selectByIdIncludeDel(c, userId);
+
+		const list = await orm(c).select().from(account).where(and(eq(account.userId, userId),ne(account.email,userRow.email))).limit(size).offset(num);
+		const { total } = await orm(c).select({ total: count() }).from(account).where(eq(account.userId, userId)).get();
+
+		return { list, total }
+	},
+
+	async physicsDelete(c, params) {
+		const { accountId } = params
+		await emailService.physicsDeleteByAccountId(c, accountId)
+		await orm(c).delete(account).where(eq(account.accountId, accountId)).run();
+	},
+
+	async setAllReceive(c, params, userId) {
+		let a = null
+		const { accountId } = params;
+		const accountRow = await this.selectById(c, accountId);
+		if (accountRow.userId !== userId) {
+			return;
+		}
+		await orm(c).update(account).set({ allReceive: accountConst.allReceive.CLOSE }).where(eq(account.userId, userId)).run();
+		await orm(c).update(account).set({ allReceive: accountRow.allReceive ? 0 : 1 }).where(eq(account.accountId, accountId)).run();
+	},
+
+	async setAsTop(c, params, userId) {
+		const { accountId } = params;
+		const userRow = await userService.selectById(c, userId);
+		const mainAccountRow = await accountService.selectByEmailIncludeDel(c, userRow.email);
+		let mainSort = mainAccountRow.sort === 0 ? 2 : mainAccountRow.sort + 1;
+		await orm(c).update(account).set({ sort: mainSort }).where(eq(account.accountId, mainAccountRow.accountId)).run();
+		await orm(c).update(account).set({ sort: mainSort - 1 }).where(and(eq(account.accountId, accountId),eq(account.userId,userId))).run();
+	},
+
+	async addRandom(c, params = {}, userId) {
+		const { minEmailPrefix, emailPrefixFilter } = await settingService.query(c);
+		const envDomains = tempMailUtils.parseEnvDomains(c.env.domain);
+		if (envDomains.length === 0) {
+			throw new BizError(t('noDomainVariable'));
+		}
+
+		const userRow = await userService.selectById(c, userId);
+		const roleRow = await roleService.selectById(c, userRow.type);
+		const allowedDomains = userRow.email === c.env.admin
+			? envDomains
+			: envDomains.filter(d => roleService.hasAvailDomainPerm(roleRow.availDomain, `a@${d}`));
+
+		if (allowedDomains.length === 0) {
+			throw new BizError(t('noDomainPermAdd'), 403);
+		}
+
+		const requestedDomain = typeof params.domain === 'string' ? params.domain.replace(/^@/, '').trim() : '';
+		const targetDomain = requestedDomain && allowedDomains.includes(requestedDomain)
+			? requestedDomain
+			: allowedDomains[0];
+
+		const style = params.style === 'random' ? 'random' : 'readable';
+		const ttlMinutes = tempMailUtils.normalizeTtlMinutes(params.ttlMinutes, 1440);
+
+		for (let i = 0; i < 5; i++) {
+			const prefix = tempMailUtils.generatePrefix({
+				style,
+				minLength: minEmailPrefix,
+				forbidden: emailPrefixFilter
+			});
+			const candidateEmail = `${prefix}@${targetDomain}`;
+			const existing = await this.selectByEmailIncludeDel(c, candidateEmail);
+			if (!existing) {
+				return await this.add(c, {
+					email: candidateEmail,
+					token: params.token,
+					ttlMinutes,
+					isTemp: accountConst.isTemp.YES
+				}, userId);
+			}
+		}
+
+		throw new BizError(t('isRegAccount'));
+	},
+
+	async extend(c, params, userId) {
+		const { accountId, ttlMinutes } = params;
+		const accountRow = await this.selectById(c, Number(accountId));
+		if (!accountRow || accountRow.userId !== userId) {
+			throw new BizError(t('noUserAccount'));
+		}
+
+		const expireTime = tempMailUtils.calcExpireTime(ttlMinutes);
+		const updated = await orm(c)
+			.update(account)
+			.set({
+				expireTime,
+				isTemp: expireTime ? accountConst.isTemp.YES : accountConst.isTemp.NO
+			})
+			.where(and(eq(account.accountId, accountRow.accountId), eq(account.userId, userId)))
+			.returning()
+			.get();
+
+		return updated;
+	},
+
+	async cleanExpired(c) {
+		try {
+			const nowUtc = tempMailUtils.calcExpireTime(0) || new Date().toISOString().replace('T', ' ').slice(0, 19);
+			const expiredList = await orm(c)
+				.select()
+				.from(account)
+				.where(and(
+					isNotNull(account.expireTime),
+					lte(account.expireTime, nowUtc)
+				))
+				.limit(100)
+				.all();
+
+			if (!expiredList || expiredList.length === 0) {
+				return 0;
+			}
+
+			const affectedUserIds = new Set();
+			for (const row of expiredList) {
+				try {
+					await this.physicsDelete(c, { accountId: row.accountId });
+					affectedUserIds.add(row.userId);
+				} catch (e) {
+					console.error(`清理过期临时邮箱 ${row.email} 失败:`, e);
+				}
+			}
+
+			// 若临时访客用户的全部邮箱都已过期清理，顺带清理该访客账号
+			for (const uid of affectedUserIds) {
+				try {
+					const userRow = await userService.selectByIdIncludeDel(c, uid);
+					if (!userRow || userRow.email === c.env.admin) continue;
+					const remaining = await this.countUserAccount(c, uid);
+					if (remaining === 0 && userRow.email.startsWith('guest-')) {
+						await userService.physicsDeleteByUserIds(c, [uid]);
+					}
+				} catch (e) {
+					console.warn(`清理过期访客用户 ${uid} 跳过:`, e.message);
+				}
+			}
+
+			return expiredList.length;
+		} catch (e) {
+			console.warn('清理过期临时邮箱跳过:', e.message);
+			return 0;
+		}
+	}
+};
+
+export default accountService;
