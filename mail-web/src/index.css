@@ -822,6 +822,11 @@ html[data-style='crispStudio'] .topbar-nav-indicator {
   border-radius: 8px;
 }
 
+/* 外框圆角 = 指示器圆角 8px + 内边距 3px + 边框 1px，两层圆角同心，左右两端才不会出现月牙形缝隙 */
+html[data-style='crispStudio'] .topbar-nav {
+  border-radius: 12px;
+}
+
 .topbar-nav-indicator[data-animated='true'] {
   transition:
     transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -1116,7 +1121,8 @@ html[data-style='crispStudio'] .rc-frosted-popover {
 }
 
 html[data-style='crispStudio'] .seg-track {
-  border-radius: 8px;
+  /* 选项圆角 6px + 内边距 3px + 边框 1px */
+  border-radius: 10px;
 }
 
 /* 空间不够时横向滑动，而不是把文字挤成竖排 */

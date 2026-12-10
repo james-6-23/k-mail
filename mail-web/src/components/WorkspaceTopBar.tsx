@@ -177,7 +177,7 @@ export function WorkspaceTopBar({
       <nav
         ref={navRef}
         aria-label="Primary"
-        className="glass-capsule relative hidden shrink-0 items-center gap-0.5 justify-self-center rounded-full p-[3px] md:inline-flex"
+        className="topbar-nav glass-capsule relative hidden shrink-0 items-center gap-0.5 justify-self-center rounded-full p-[3px] md:inline-flex"
       >
         {indicator.ready && (
           <span
