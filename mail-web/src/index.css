@@ -1416,3 +1416,21 @@ html[data-style='crispStudio'] .mailbox-card[data-active='true'] {
     transition: none !important;
   }
 }
+
+/* 随机邮箱骰子：生成中持续翻滚 */
+@keyframes dice-roll {
+  0% { transform: rotate(0deg) scale(1); }
+  35% { transform: rotate(150deg) scale(0.86); }
+  70% { transform: rotate(300deg) scale(1.08); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+.dice-rolling {
+  animation: dice-roll 0.8s cubic-bezier(0.45, 0.05, 0.35, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dice-rolling {
+    animation: none;
+  }
+}

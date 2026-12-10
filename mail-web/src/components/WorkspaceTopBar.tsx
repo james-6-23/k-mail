@@ -3,14 +3,12 @@ import {
   BarChart3,
   Inbox,
   Languages,
-  Loader2,
   LogOut,
   Menu,
   Moon,
   Palette,
   PenSquare,
   Settings,
-  Sparkles,
   Sun,
   UserCog,
 } from 'lucide-react'
@@ -28,6 +26,7 @@ import {
 } from '@/components/ui'
 import { AppearancePopover } from '@/components/AppearancePopover'
 import { BrandLogo } from '@/components/BrandLogo'
+import { DiceIcon } from '@/components/DiceIcon'
 
 export type TopNavDest = 'mail' | 'admin' | 'account'
 
@@ -242,13 +241,9 @@ export function WorkspaceTopBar({
             size="sm"
             disabled={generatingRandom}
             onClick={onQuickRandom}
-            className="h-8 shrink-0 gap-1.5 whitespace-nowrap px-3 text-[12px]"
+            className="group h-8 shrink-0 gap-1.5 whitespace-nowrap px-3 text-[12px]"
           >
-            {generatingRandom ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
+            <DiceIcon className="h-4 w-4" rolling={generatingRandom} />
             <span className="hidden sm:inline">{t('newMailbox')}</span>
           </Button>
         ) : null}

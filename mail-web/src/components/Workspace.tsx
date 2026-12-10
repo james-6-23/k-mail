@@ -13,6 +13,7 @@ import {
   Check,
   CheckCheck,
   CheckSquare,
+  FileText,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -22,7 +23,6 @@ import {
   Layers,
   LayoutList,
   Link2,
-  Loader2,
   Moon,
   MoreHorizontal,
   Palette,
@@ -36,7 +36,6 @@ import {
   Send,
   Settings,
   ShieldCheck,
-  Sparkles,
   Star,
   Sun,
   Trash2,
@@ -91,8 +90,12 @@ import {
   MailListSkeleton,
   MailTable,
 } from '@/components/MailTable'
-import { ComposeModal, CreateMailboxModal } from '@/components/Modals'
+import { CreateMailboxModal } from '@/components/Modals'
+import { ComposeModal } from '@/components/ComposeModal'
+import { DraftsPanel } from '@/components/DraftsPanel'
+import { useDrafts, type MailDraft } from '@/lib/drafts'
 import { ShareInboxModal } from '@/components/ShareInboxModal'
+import { DiceIcon } from '@/components/DiceIcon'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
 import { Checkbox, LoadingBlock } from '@/components/admin/kit'
@@ -103,7 +106,7 @@ import {
   type SysSettingSectionId,
 } from '@/components/admin/sys-settings/sections'
 
-type NavTab = 'inbox' | 'all' | 'starred' | 'sent'
+type NavTab = 'inbox' | 'all' | 'starred' | 'sent' | 'drafts'
 type WorkspaceView = 'mail' | AdminView
 type MailQuickFilter = 'all' | 'unread' | 'code' | 'attachment'
 type MailboxKindFilter = 'all' | 'temp' | 'perm'
@@ -240,6 +243,12 @@ export function Workspace({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [composeOpen, setComposeOpen] = useState(false)
+  const [composeDraft, setComposeDraft] = useState<MailDraft | null>(null)
+  const drafts = useDrafts(user.userId)
+  const openCompose = useCallback((draft: MailDraft | null = null) => {
+    setComposeDraft(draft)
+    setComposeOpen(true)
+  }, [])
   const [shareOpen, setShareOpen] = useState(false)
   const [shareAccount, setShareAccount] = useState<AccountItem | null>(null)
   const [view, setView] = useState<WorkspaceView>(readViewFromHash)
@@ -578,6 +587,11 @@ export function Workspace({
   // 看过的范围先用缓存即时显示再静默刷新；没看过的保留旧内容并淡化，新数据到达后一次性替换
   useEffect(() => {
     setBatchIds(new Set())
+    // 草稿箱是本地数据，不请求邮件列表
+    if (tab === 'drafts') {
+      setListPending(false)
+      return
+    }
     const scopeChanged = lastScopeIdRef.current !== listScopeId
     lastScopeIdRef.current = listScopeId
 
@@ -625,7 +639,9 @@ export function Workspace({
     accountId: tab === 'all' ? user.account.accountId : activeAccount.accountId,
     mergeIntoList: tab === 'inbox' || tab === 'all',
     lang,
-    reload: () => void loadEmails({ silent: true }),
+    reload: () => {
+      if (tab !== 'drafts') void loadEmails({ silent: true })
+    },
   }
   const liveScopeRef = useRef(liveScope)
   liveScopeRef.current = liveScope
@@ -1093,6 +1109,13 @@ export function Workspace({
             Icon: Send,
             squircle: 'bg-gradient-to-b from-[#34D399] to-[#0D9488]',
           },
+          {
+            id: 'drafts' as NavTab,
+            label: t('drafts'),
+            Icon: FileText,
+            squircle: 'bg-gradient-to-b from-[#94A3B8] to-[#64748B]',
+            badge: drafts.length,
+          },
         ]
       : []),
   ]
@@ -1172,13 +1195,9 @@ export function Workspace({
                   disabled={generatingRandom}
                   onClick={() => handleQuickRandom(1440)}
                   title={t('randomMailbox')}
-                  className="inline-flex h-6.5 items-center gap-1 rounded-lg border border-accent/25 bg-accent-soft px-2 text-[11px] font-semibold text-accent-ink shadow-2xs transition-all hover:border-accent/55 hover:bg-accent hover:text-white active:scale-[0.97] cursor-pointer disabled:opacity-50"
+                  className="group inline-flex h-6.5 items-center gap-1 rounded-lg border border-accent/25 bg-accent-soft px-2 text-[11px] font-semibold text-accent-ink shadow-2xs transition-all hover:border-accent/55 hover:bg-accent hover:text-white active:scale-[0.97] cursor-pointer disabled:opacity-50"
                 >
-                  {generatingRandom ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3 w-3" />
-                  )}
+                  <DiceIcon className="h-3.5 w-3.5" rolling={generatingRandom} />
                   <span>{t('randomMailbox')}</span>
                 </button>
                 <button
@@ -2096,7 +2115,7 @@ export function Workspace({
             generatingRandom={generatingRandom}
             onSelectDest={handleSelectTopDest}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
-            onCompose={() => setComposeOpen(true)}
+            onCompose={() => openCompose()}
             onQuickRandom={() => void handleQuickRandom(1440)}
             onChangeLang={onChangeLang}
             onOpenAccountTab={openAccountTab}
@@ -2283,13 +2302,9 @@ export function Workspace({
                             type="button"
                             disabled={generatingRandom}
                             onClick={() => handleQuickRandom(1440)}
-                            className="inline-flex items-center gap-1 pl-2.5 pr-2 text-[11.5px] font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg cursor-pointer disabled:opacity-50"
+                            className="group inline-flex items-center gap-1 pl-2.5 pr-2 text-[11.5px] font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg cursor-pointer disabled:opacity-50"
                           >
-                            {generatingRandom ? (
-                              <Loader2 className="h-3 w-3 animate-spin text-accent" />
-                            ) : (
-                              <Sparkles className="h-3 w-3 text-accent" />
-                            )}
+                            <DiceIcon className="h-3.5 w-3.5 text-accent" rolling={generatingRandom} />
                             <span>{t('randomMailbox')}</span>
                           </button>
                           <Dropdown>
@@ -2312,7 +2327,11 @@ export function Workspace({
                                   key={p.minutes}
                                   onSelect={() => handleQuickRandom(p.minutes)}
                                 >
-                                  <Sparkles className="h-4 w-4 text-accent" />
+                                  {p.minutes === 0 ? (
+                                    <InfinityIcon className="h-4 w-4 text-fg-3" />
+                                  ) : (
+                                    <Clock className="h-4 w-4 text-fg-3" />
+                                  )}
                                   <span>{lang === 'zh' ? p.zh : p.en}</span>
                                 </DropdownItem>
                               ))}
@@ -2385,7 +2404,8 @@ export function Workspace({
                         ))}
                       </div>
 
-                      {/* 全部 / 仅未读 / 验证码 / 含附件 快速过滤胶囊 */}
+                      {/* 全部 / 仅未读 / 验证码 / 含附件 快速过滤胶囊（草稿箱不需要） */}
+                      {tab !== 'drafts' && (
                       <div className="seg-track hidden sm:inline-flex">
                         {(
                           [
@@ -2400,16 +2420,29 @@ export function Workspace({
                             type="button"
                             data-active={quickFilter === f.id}
                             onClick={() => setQuickFilter(f.id)}
-                            className="seg-item h-[24px] px-2.5 text-[11.5px]"
+                            className="seg-item relative h-[24px] px-2.5 text-[11.5px]"
                           >
                             {f.label}
+                            {/* 仅未读：右上角红色数字角标 */}
+                            {f.id === 'unread' && unreadCount > 0 && (
+                              <motion.span
+                                key={unreadCount}
+                                initial={{ scale: 0.6, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                transition={{ type: 'spring', stiffness: 600, damping: 22 }}
+                                className="pointer-events-none absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[9.5px] font-bold leading-none tabular-nums text-white shadow-[0_0_0_2px_var(--c-surface-solid),0_2px_6px_rgba(244,63,94,0.45)]"
+                              >
+                                {unreadCount > 99 ? '99+' : unreadCount}
+                              </motion.span>
+                            )}
                           </button>
                         ))}
                       </div>
+                      )}
                     </div>
 
                     {/* 多选批量操作 & 刷新按钮 */}
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className={cn('flex shrink-0 items-center gap-1.5', tab === 'drafts' && '!hidden')}>
                       {batchMode && (
                         <>
                           <button
@@ -2508,8 +2541,17 @@ export function Workspace({
                       </>
                     )}
 
-                    {/* 邮件列表与阅读详情区 */}
-                    {tableMode ? (
+                    {/* 邮件列表与阅读详情区；草稿箱单独展示本地草稿 */}
+                    {tab === 'drafts' ? (
+                      <DraftsPanel
+                        drafts={drafts}
+                        userId={user.userId}
+                        lang={lang}
+                        searchQuery={searchQuery}
+                        onOpen={(d) => openCompose(d)}
+                        onCompose={() => openCompose()}
+                      />
+                    ) : tableMode ? (
                       /* 全部收件：宽幅表格 + 右侧毛玻璃抽屉详情 */
                       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
                         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -2719,6 +2761,10 @@ export function Workspace({
         open={composeOpen}
         onOpenChange={setComposeOpen}
         fromAccount={activeAccount}
+        accounts={accounts}
+        primaryEmail={user.email}
+        userId={user.userId}
+        draft={composeDraft}
         lang={lang}
       />
 
