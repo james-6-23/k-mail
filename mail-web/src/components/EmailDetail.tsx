@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowLeft,
@@ -14,9 +14,7 @@ import {
   MailOpen,
   Moon,
   Paperclip,
-  Star,
   Sun,
-  Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { getAssetUrl, type EmailItem } from '@/lib/api'
@@ -35,6 +33,89 @@ import {
 } from '@/lib/utils'
 import { Button } from '@/components/ui'
 import { ShadowHtml } from '@/components/ShadowHtml'
+
+const ROUNDED_STAR_PATH =
+  'M11.48 3.12 A0.58 0.58 0 0 1 12.52 3.12 L14.62 7.56 A1.75 1.75 0 0 0 15.98 8.55 L20.86 9.17 A0.58 0.58 0 0 1 21.18 10.17 L17.6 13.53 A1.75 1.75 0 0 0 17.08 15.14 L18 19.96 A0.58 0.58 0 0 1 17.15 20.58 L12.84 18.21 A1.75 1.75 0 0 0 11.16 18.21 L6.85 20.58 A0.58 0.58 0 0 1 6 19.96 L6.92 15.14 A1.75 1.75 0 0 0 6.4 13.53 L2.82 10.17 A0.58 0.58 0 0 1 3.14 9.17 L8.02 8.55 A1.75 1.75 0 0 0 9.38 7.56 Z'
+
+function MailStarIcon({ starred, gradientId }: { starred: boolean; gradientId: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={cn(
+        'h-[15.5px] w-[15.5px] shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none',
+        starred
+          ? 'scale-[1.03] drop-shadow-[0_1px_2px_rgba(245,158,11,0.3)]'
+          : 'group-hover:scale-[1.08]'
+      )}
+    >
+      <defs>
+        <linearGradient
+          id={gradientId}
+          x1="12"
+          y1="2.8"
+          x2="12"
+          y2="20.6"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor="#FDE047" />
+          <stop offset="45%" stopColor="#FBBF24" />
+          <stop offset="100%" stopColor="#F59E0B" />
+        </linearGradient>
+      </defs>
+      <path
+        d={ROUNDED_STAR_PATH}
+        fill={starred ? `url(#${gradientId})` : 'none'}
+        stroke="currentColor"
+        strokeWidth={starred ? 1.55 : 1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={cn(
+          !starred &&
+            'fill-transparent transition-colors duration-150 group-hover:fill-amber-400/20'
+        )}
+      />
+    </svg>
+  )
+}
+
+function MailTrashIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="h-[15.5px] w-[15.5px] shrink-0"
+    >
+      <path
+        d="M6.35 6.25l.76 11.65a2.25 2.25 0 0 0 2.24 2.1h5.3a2.25 2.25 0 0 0 2.24-2.1l.76-11.65"
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="fill-transparent transition-colors duration-150 group-hover:fill-rose-500/14 dark:group-hover:fill-rose-400/16"
+      />
+      <g className="[transform-box:view-box] origin-[5px_6px] transition-transform duration-200 ease-out group-hover:-translate-y-[0.35px] group-hover:-rotate-[5.5deg] motion-reduce:transform-none">
+        <path d="M4.5 6h15" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" />
+        <path
+          d="M9.35 6V4.35A1.45 1.45 0 0 1 10.8 2.9h2.4a1.45 1.45 0 0 1 1.45 1.45V6"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>
+      <path
+        d="M10.2 10.15l.22 5.55M13.8 10.15l-.22 5.55"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        className="opacity-85 transition-opacity duration-150 group-hover:opacity-100"
+      />
+    </svg>
+  )
+}
 
 export interface EmailDetailProps {
   email: EmailItem | null
@@ -60,6 +141,8 @@ export function EmailDetail({
   const t = (k: Parameters<typeof getText>[1]) => getText(lang, k)
   const { isDark } = useTheme()
   const uiPrefs = useUiPreferences()
+  const rawStarId = useId()
+  const starGradientId = `mail-star-grad-${rawStarId.replace(/[^a-zA-Z0-9_-]/g, '')}`
 
   const [viewMode, setViewMode] = useState<'html' | 'text'>('html')
   const [paperOverride, setPaperOverride] = useState<'auto' | 'light' | 'dark' | null>(null)
@@ -219,14 +302,17 @@ export function EmailDetail({
                   type="button"
                   onClick={handleCopyBody}
                   title={t('copyBody')}
-                  className="rc-pill-btn h-8 px-2.5 text-xs"
+                  className="group rc-pill-btn h-8 w-8 p-0 text-xs sm:w-auto sm:px-3 sm:text-[12.5px]"
                 >
                   {copiedBody ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    <Check className="h-[14.5px] w-[14.5px] text-emerald-500" strokeWidth={2} />
                   ) : (
-                    <ClipboardCopy className="h-3.5 w-3.5 opacity-75" />
+                    <ClipboardCopy
+                      className="h-[14.5px] w-[14.5px] text-fg-2 transition-colors duration-150 group-hover:text-fg"
+                      strokeWidth={1.8}
+                    />
                   )}
-                  <span className="hidden sm:inline">
+                  <span className="sr-only sm:not-sr-only">
                     {copiedBody ? t('copied') : t('copyBody')}
                   </span>
                 </button>
@@ -236,17 +322,16 @@ export function EmailDetail({
                     type="button"
                     onClick={() => onToggleStar(email)}
                     title={t('starred')}
+                    aria-label={t('starred')}
+                    aria-pressed={Boolean(email.isStar)}
                     className={cn(
-                      'rc-pill-btn h-8 w-8 p-0',
-                      Boolean(email.isStar) && 'border-amber-400/40 text-amber-400'
+                      'group rc-pill-btn h-8 w-8 p-0',
+                      Boolean(email.isStar)
+                        ? 'border-amber-400/60 bg-amber-500/[0.11] text-amber-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1px_4px_rgba(245,158,11,0.18)] hover:border-amber-500/65 hover:bg-amber-500/[0.16] dark:border-amber-400/40 dark:bg-amber-400/[0.14] dark:text-amber-300 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_2px_8px_-2px_rgba(251,191,36,0.28)] dark:hover:border-amber-300/55 dark:hover:bg-amber-400/[0.2]'
+                        : 'text-fg-2 hover:border-amber-400/50 hover:bg-amber-500/[0.08] hover:text-amber-600 dark:hover:border-amber-400/35 dark:hover:bg-amber-400/[0.12] dark:hover:text-amber-300'
                     )}
                   >
-                    <Star
-                      className={cn(
-                        'h-3.5 w-3.5',
-                        Boolean(email.isStar) && 'fill-amber-400 text-amber-400'
-                      )}
-                    />
+                    <MailStarIcon starred={Boolean(email.isStar)} gradientId={starGradientId} />
                   </button>
                 )}
 
@@ -255,9 +340,10 @@ export function EmailDetail({
                     type="button"
                     onClick={() => onDelete(email)}
                     title={t('delete')}
-                    className="rc-pill-btn h-8 w-8 p-0 text-fg-2 hover:border-red-500/40 hover:bg-red-500/12 hover:text-red-500"
+                    aria-label={t('delete')}
+                    className="group rc-pill-btn h-8 w-8 p-0 text-fg-2 hover:border-rose-500/40 hover:bg-rose-500/[0.09] hover:text-rose-600 dark:hover:border-rose-400/35 dark:hover:bg-rose-500/[0.14] dark:hover:text-rose-400"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <MailTrashIcon />
                   </button>
                 )}
               </div>
