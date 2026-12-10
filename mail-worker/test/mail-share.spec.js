@@ -81,6 +81,7 @@ describe('mailbox share links', () => {
 
 		const data = await mailShareService.read(c, { token: link.token });
 		expect(data.email).toBe('box@example.com');
+		expect(data.createdAt).toBe(link.createdAt);
 		expect(data.list.map(item => item.emailId)).toEqual([4, 2]);
 		expect(data.list[0].listText).toBe('PRIVATE BODY');
 		expect(data.list[1].listText).toBe('Preview text');

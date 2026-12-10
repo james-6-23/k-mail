@@ -146,7 +146,7 @@ function ShareShell() {
 
   return (
     <>
-      <Toaster position="top-center" theme={isDark ? 'dark' : 'light'} className="app-toaster" closeButton richColors />
+      <Toaster position="bottom-right" theme={isDark ? 'dark' : 'light'} className="app-toaster" closeButton richColors />
       <SharedInboxPage lang={lang} onToggleLang={() => setLang(lang === 'zh' ? 'en' : 'zh')} />
     </>
   )

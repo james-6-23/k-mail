@@ -1,21 +1,28 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  ArrowRight,
   Check,
   Clock,
   Copy,
+  Eye,
   Inbox,
-  KeyRound,
   Languages,
   Link2Off,
   Loader2,
+  MailOpen,
   Moon,
   RefreshCw,
   ShieldAlert,
   Sun,
-  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -29,18 +36,36 @@ import {
 } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
-import { cn, copyToClipboard, formatEmailTime, getAvatarTone, getInitials } from '@/lib/utils'
+import { extractActionLink } from '@/lib/mail-insight'
+import {
+  cn,
+  copyToClipboard,
+  formatEmailTime,
+  getAvatarTone,
+  getInitials,
+  getMailDayGroup,
+  getMailboxMonogram,
+  getMailboxSquircleTone,
+} from '@/lib/utils'
 import { BrandLogo } from '@/components/BrandLogo'
 import { Button } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
+import { CodeChip, LinkChip, MailListFooter, MailListSkeleton } from '@/components/MailTable'
 
 const TOKEN_RE = /^[a-f0-9]{64}$/
 const POLL_MS = 10_000
+// 双栏断点：与下方 md: 前缀保持一致
+const WIDE_QUERY = '(min-width: 768px)'
 
 type Status = 'loading' | 'ready' | 'invalid' | 'error'
+type T = (k: Parameters<typeof getText>[1]) => string
 
 function readToken() {
   return window.location.hash.replace(/^#/, '')
+}
+
+function isWide() {
+  return window.matchMedia(WIDE_QUERY).matches
 }
 
 function toEmailItem(mail: SharedMailContent): EmailItem {
@@ -66,8 +91,13 @@ function formatCountdown(ms: number) {
   return days > 0 ? `${days}d ${hms}` : hms
 }
 
+function splitAddress(address: string) {
+  const at = address.indexOf('@')
+  return at === -1 ? { local: address, domain: '' } : { local: address.slice(0, at), domain: address.slice(at) }
+}
+
 export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLang: () => void }) {
-  const t = useCallback((k: Parameters<typeof getText>[1]) => getText(lang, k), [lang])
+  const t = useCallback<T>((k) => getText(lang, k), [lang])
   const { isDark, toggleQuick } = useTheme()
 
   const [token, setToken] = useState(readToken)
@@ -81,7 +111,8 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
   const [freshIds, setFreshIds] = useState<Set<number>>(() => new Set())
   const [siteTitle, setSiteTitle] = useState('K-Mail')
 
-  const [readerOpen, setReaderOpen] = useState(false)
+  const [wide, setWide] = useState(isWide)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
   const [reading, setReading] = useState<EmailItem | null>(null)
   const [readerLoading, setReaderLoading] = useState(false)
 
@@ -89,12 +120,25 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
   const epochRef = useRef(0)
   const busyRef = useRef(false)
   const contentCache = useRef(new Map<number, EmailItem>())
+  // 正在看最新一封时，新邮件到达后自动切过去；手动点了更早的邮件就不打扰
+  const followLatestRef = useRef(true)
+  const selectedRef = useRef<number | null>(null)
+  const hiddenNewRef = useRef(0)
+  const listRef = useRef<HTMLDivElement>(null)
   dataRef.current = data
+  selectedRef.current = selectedId
 
   useEffect(() => {
     const onHash = () => setToken(readToken())
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  useEffect(() => {
+    const query = window.matchMedia(WIDE_QUERY)
+    const onChange = () => setWide(query.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
   }, [])
 
   useEffect(() => {
@@ -106,18 +150,47 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
       .catch(() => {})
   }, [])
 
+  const baseTitle = `${t('shareInbox')} · ${siteTitle}`
   useEffect(() => {
-    document.title = `${t('shareInbox')} · ${siteTitle}`
-  }, [siteTitle, t])
-
-  const fail = useCallback((err: unknown, initial: boolean) => {
-    if (err instanceof ApiError && err.code === 404) {
-      setStatus('invalid')
-      setData(null)
-      setReaderOpen(false)
-      return
+    document.title = baseTitle
+    const onVisible = () => {
+      if (!document.hidden) {
+        hiddenNewRef.current = 0
+        document.title = baseTitle
+      }
     }
-    if (initial) setStatus('error')
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [baseTitle])
+
+  const invalidate = useCallback(() => {
+    setStatus('invalid')
+    setData(null)
+    setSelectedId(null)
+    setReading(null)
+  }, [])
+
+  const fail = useCallback(
+    (err: unknown, initial: boolean) => {
+      if (err instanceof ApiError && err.code === 404) {
+        invalidate()
+        return
+      }
+      if (initial) setStatus('error')
+    },
+    [invalidate]
+  )
+
+  const selectMail = useCallback((id: number | null, byUser = false) => {
+    setSelectedId(id)
+    if (id == null) return
+    if (byUser) followLatestRef.current = dataRef.current?.list[0]?.emailId === id
+    setFreshIds((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
   }, [])
 
   const loadFirstPage = useCallback(async () => {
@@ -128,63 +201,73 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
       setData(next)
       setStatus('ready')
       setUpdatedAt(Date.now())
+      const current = selectedRef.current
+      if (current == null || !next.list.some((m) => m.emailId === current)) {
+        followLatestRef.current = true
+        selectMail(isWide() ? (next.list[0]?.emailId ?? null) : null)
+      }
     } catch (err) {
       if (epoch === epochRef.current) fail(err, true)
     }
-  }, [token, fail])
+  }, [token, fail, selectMail])
 
-  // 只拉比当前最新一封更新的邮件；一次到达超过一页时整页重载。
+  // 只拉比当前最新一封更新的邮件；一次到达超过一页时整页重载
   const poll = useCallback(async () => {
-    const current = dataRef.current
     if (busyRef.current) return
-    if (!current || current.list.length === 0) {
-      busyRef.current = true
-      setRefreshing(true)
-      try {
-        await loadFirstPage()
-      } finally {
-        busyRef.current = false
-        setRefreshing(false)
-      }
-      return
-    }
-
     busyRef.current = true
     setRefreshing(true)
-    const epoch = epochRef.current
     try {
-      const newest = current.list[0].emailId
-      const next = await shareApi.read(token, { after: newest })
+      const current = dataRef.current
+      if (!current || current.list.length === 0) {
+        await loadFirstPage()
+        return
+      }
+
+      const epoch = epochRef.current
+      const next = await shareApi.read(token, { after: current.list[0].emailId })
       if (epoch !== epochRef.current) return
       if (next.hasMore) {
         await loadFirstPage()
         return
       }
-      setData((prev) => {
-        if (!prev) return prev
-        const known = new Set(prev.list.map((m) => m.emailId))
-        const added = next.list.filter((m) => !known.has(m.emailId))
-        return { ...prev, email: next.email, expiresAt: next.expiresAt, list: [...added, ...prev.list] }
-      })
-      if (next.list.length > 0) {
-        setFreshIds((prev) => new Set([...prev, ...next.list.map((m) => m.emailId)]))
-        const first = next.list[0]
-        toast.success(first.subject || t('noSubject'), {
-          description: first.name || first.sendEmail,
-        })
-      }
-      setStatus('ready')
+
+      const known = new Set(current.list.map((m) => m.emailId))
+      const added = next.list.filter((m) => !known.has(m.emailId))
+      setData((prev) =>
+        prev ? { ...prev, email: next.email, expiresAt: next.expiresAt, list: [...added, ...prev.list] } : prev
+      )
       setUpdatedAt(Date.now())
+
+      if (added.length > 0) {
+        const newest = added[0]
+        const autoOpen = followLatestRef.current && (isWide() || selectedRef.current != null)
+        if (autoOpen) {
+          selectMail(newest.emailId)
+          setFreshIds((prev) => new Set([...prev, ...added.slice(1).map((m) => m.emailId)]))
+        } else {
+          setFreshIds((prev) => new Set([...prev, ...added.map((m) => m.emailId)]))
+          toast(t('shareNewMail'), {
+            description: newest.subject || t('noSubject'),
+            action: { label: t('shareView'), onClick: () => selectMail(newest.emailId, true) },
+          })
+        }
+        if (document.hidden) {
+          hiddenNewRef.current += added.length
+          document.title = `(${hiddenNewRef.current}) ${baseTitle}`
+        }
+      }
     } catch (err) {
-      if (epoch === epochRef.current) fail(err, false)
+      fail(err, false)
     } finally {
       busyRef.current = false
       setRefreshing(false)
     }
-  }, [token, loadFirstPage, fail, t])
+  }, [token, loadFirstPage, fail, selectMail, t, baseTitle])
 
   useEffect(() => {
     setData(null)
+    setSelectedId(null)
+    setReading(null)
     setFreshIds(new Set())
     contentCache.current.clear()
     if (!TOKEN_RE.test(token)) {
@@ -216,12 +299,65 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
   }, [])
 
   useEffect(() => {
-    if (data && status === 'ready' && now >= data.expiresAt) {
-      setStatus('invalid')
-      setData(null)
-      setReaderOpen(false)
+    if (data && status === 'ready' && now >= data.expiresAt) invalidate()
+  }, [now, data, status, invalidate])
+
+  // 选中邮件后拉正文，已读过的直接用缓存
+  useEffect(() => {
+    if (selectedId == null) {
+      setReading(null)
+      return
     }
-  }, [now, data, status])
+    const cached = contentCache.current.get(selectedId)
+    if (cached) {
+      setReading(cached)
+      setReaderLoading(false)
+      return
+    }
+    let cancelled = false
+    setReading(null)
+    setReaderLoading(true)
+    shareApi
+      .content(token, selectedId)
+      .then((mail) => {
+        const item = toEmailItem(mail)
+        contentCache.current.set(item.emailId, item)
+        if (!cancelled) setReading(item)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        fail(err, false)
+        if (!(err instanceof ApiError && err.code === 404)) toast.error(t('shareTryAgain'))
+      })
+      .finally(() => {
+        if (!cancelled) setReaderLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedId, token, fail, t])
+
+  // ↑ ↓ / j k 切换邮件
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
+      const list = dataRef.current?.list
+      if (!list?.length) return
+      const step = e.key === 'ArrowDown' || e.key === 'j' ? 1 : e.key === 'ArrowUp' || e.key === 'k' ? -1 : 0
+      if (!step) return
+      e.preventDefault()
+      const index = list.findIndex((m) => m.emailId === selectedRef.current)
+      const next = list[Math.min(list.length - 1, Math.max(0, index < 0 ? 0 : index + step))]
+      selectMail(next.emailId, true)
+      listRef.current
+        ?.querySelector(`[data-email-id="${next.emailId}"]`)
+        ?.scrollIntoView({ block: 'nearest' })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectMail])
 
   const loadMore = async () => {
     const current = dataRef.current
@@ -249,35 +385,6 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
     }
   }
 
-  const openMail = async (item: SharedMailSummary) => {
-    setFreshIds((prev) => {
-      if (!prev.has(item.emailId)) return prev
-      const next = new Set(prev)
-      next.delete(item.emailId)
-      return next
-    })
-    const cached = contentCache.current.get(item.emailId)
-    setReaderOpen(true)
-    if (cached) {
-      setReading(cached)
-      setReaderLoading(false)
-      return
-    }
-    setReading(null)
-    setReaderLoading(true)
-    try {
-      const mail = toEmailItem(await shareApi.content(token, item.emailId))
-      contentCache.current.set(item.emailId, mail)
-      setReading(mail)
-    } catch (err) {
-      fail(err, false)
-      if (!(err instanceof ApiError && err.code === 404)) toast.error(t('shareTryAgain'))
-      setReaderOpen(false)
-    } finally {
-      setReaderLoading(false)
-    }
-  }
-
   const copy = async (value: string, key: string) => {
     if (!(await copyToClipboard(value))) return
     setCopied(key)
@@ -286,28 +393,25 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
   }
 
   const remaining = data ? data.expiresAt - now : 0
-  const pill =
-    status === 'ready'
-      ? { cls: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400', label: t('liveConnected') }
-      : status === 'loading'
-        ? { cls: 'border-line bg-surface-2 text-fg-3', label: t('liveConnecting') }
-        : { cls: 'border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-400', label: t('shareUnavailableTitle') }
+  const updatedLabel = useMemo(() => {
+    if (!updatedAt) return '—'
+    const sec = Math.max(0, Math.floor((now - updatedAt) / 1000))
+    if (sec < 5) return t('shareJustNow')
+    if (sec < 60) return t('shareSecondsAgo').replace('{n}', String(sec))
+    return new Date(updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }, [now, updatedAt, t])
 
   return (
     <div className="app-frame flex h-full w-full flex-col overflow-hidden">
       <header className="app-topbar shrink-0">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="flex h-13 items-center justify-between gap-3 px-3 sm:px-4">
           <div className="flex min-w-0 items-center gap-2.5">
             <BrandLogo className="h-7 w-7 rounded-lg" />
-            <span className="truncate text-[15px] font-semibold text-fg">{siteTitle}</span>
+            <span className="truncate text-[14.5px] font-semibold text-fg">{siteTitle}</span>
             <span className="hidden h-4 w-px bg-line-strong sm:block" />
             <span className="hidden text-[12.5px] text-fg-3 sm:block">{t('shareInbox')}</span>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className={cn('hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium sm:inline-flex', pill.cls)}>
-              <span className="h-1.5 w-1.5 rounded-full bg-current" />
-              {pill.label}
-            </span>
+          <div className="flex shrink-0 items-center gap-1">
             <Button variant="ghost" size="icon" onClick={onToggleLang} title={lang === 'zh' ? 'English' : '中文'} className="h-8 w-8">
               <Languages className="h-4 w-4" />
             </Button>
@@ -318,14 +422,17 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
         </div>
       </header>
 
-      <main className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-5xl px-4 pb-10 pt-6 sm:px-6 sm:pt-10">
+      <main className="flex min-h-0 flex-1 overflow-hidden px-2 pb-2 pt-1.5 sm:px-2.5 sm:pb-2.5">
+        <div className="glass-island flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {status === 'loading' && (
-            <StateCard icon={<Loader2 className="h-7 w-7 animate-spin" />} title={t('shareLoading')} />
+            <div className="flex min-h-0 flex-1 flex-col">
+              <MailListSkeleton variant="cards" />
+            </div>
           )}
 
           {status === 'invalid' && (
             <StateCard
+              tone="danger"
               icon={<Link2Off className="h-7 w-7" />}
               title={t('shareUnavailableTitle')}
               desc={t('shareUnavailableHint')}
@@ -350,168 +457,422 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
 
           {status === 'ready' && data && (
             <>
-              <section className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
-                <div className="min-w-0">
-                  <div className="text-[11.5px] font-medium uppercase tracking-wider text-fg-3">{t('shareMailboxLabel')}</div>
-                  <div className="mt-1.5 flex items-center gap-2">
-                    <h1 className="min-w-0 break-all font-mono text-[22px] font-semibold tracking-tight text-fg sm:text-[26px]">
-                      {data.email}
-                    </h1>
-                    <button
-                      type="button"
-                      onClick={() => copy(data.email, 'address')}
-                      title={t('copyAddress')}
-                      className="rc-pill-btn h-8 w-8 shrink-0 p-0"
-                    >
-                      {copied === 'address' ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                    </button>
-                  </div>
-                  <p className="mt-1.5 max-w-xl text-[12.5px] leading-relaxed text-fg-3">{t('shareMailboxHint')}</p>
-                </div>
-                <Button variant="secondary" onClick={() => void poll()} disabled={refreshing} className="shrink-0 self-start sm:self-end">
-                  <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
-                  <span>{t('refresh')}</span>
-                </Button>
-              </section>
+              <ShareHeader
+                data={data}
+                t={t}
+                remaining={remaining}
+                updatedLabel={updatedLabel}
+                refreshing={refreshing}
+                copied={copied === 'address'}
+                onCopy={() => copy(data.email, 'address')}
+                onRefresh={() => void poll()}
+                hiddenOnMobile={selectedId != null}
+              />
 
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_260px]">
-                <section className="min-w-0">
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <h2 className="flex items-center gap-2 text-[13.5px] font-semibold text-fg">
-                      <Inbox className="h-4 w-4 text-accent" />
+              <div className="flex min-h-0 flex-1 overflow-hidden">
+                <section
+                  className={cn(
+                    'flex w-full min-w-0 shrink-0 flex-col overflow-hidden md:w-[320px] md:border-r md:border-line lg:w-[360px] xl:w-[400px]',
+                    selectedId != null && 'hidden md:flex'
+                  )}
+                >
+                  <div className="flex shrink-0 items-center justify-between gap-2 px-4 pb-1 pt-3">
+                    <span className="flex items-center gap-2 text-[12.5px] font-semibold text-fg">
+                      <span className="flex h-5.5 w-5.5 items-center justify-center rounded-md bg-accent-soft text-accent">
+                        <Inbox className="h-3.5 w-3.5" />
+                      </span>
                       {t('inbox')}
-                      <span className="rounded-md bg-surface-2 px-1.5 font-mono text-[11px] font-medium text-fg-3">
+                      <span className="rounded-full border border-line bg-surface/70 px-1.5 font-mono text-[10.5px] font-medium leading-4 text-fg-2">
                         {data.list.length}
                       </span>
-                    </h2>
-                    <span className="text-[11.5px] text-fg-3">
-                      {t('shareUpdatedAt')} {updatedAt ? new Date(updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—'}
                     </span>
+                    {data.list.length > 1 && (
+                      <span className="hidden items-center gap-1 text-[10.5px] text-fg-3 md:inline-flex">
+                        <kbd className="rounded border border-line bg-surface/70 px-1 font-mono text-[10px] leading-4">↑</kbd>
+                        <kbd className="rounded border border-line bg-surface/70 px-1 font-mono text-[10px] leading-4">↓</kbd>
+                        <span>{t('shareKeyHint').replace(/^[↑↓\s]+/, '')}</span>
+                      </span>
+                    )}
                   </div>
 
                   {data.list.length === 0 ? (
-                    <div className="surface-card flex min-h-[280px] flex-col items-center justify-center px-6 py-10 text-center">
-                      <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent">
-                        <Inbox className="h-6 w-6" />
-                      </span>
-                      <h3 className="text-[15px] font-semibold text-fg">{t('shareWaiting')}</h3>
-                      <p className="mt-1 text-[12.5px] text-fg-3">{t('shareWaitingHint')}</p>
-                      <span className="mt-5 inline-flex items-center gap-1.5 text-[11.5px] text-fg-3">
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                        {t('shareAutoRefresh')}
-                      </span>
-                    </div>
+                    <WaitingState t={t} />
                   ) : (
-                    <div className="space-y-2.5">
-                      {data.list.map((item, index) => (
-                        <div key={item.emailId}>
-                          {index === 1 && (
-                            <div className="mb-2 mt-4 text-[11.5px] font-medium text-fg-3">{t('shareEarlier')}</div>
-                          )}
-                          <MailCard
-                            item={item}
-                            latest={index === 0}
-                            fresh={freshIds.has(item.emailId)}
-                            copied={copied === `code-${item.emailId}`}
-                            lang={lang}
-                            t={t}
-                            onOpen={() => openMail(item)}
-                            onCopyCode={() => copy(item.code, `code-${item.emailId}`)}
-                          />
-                        </div>
-                      ))}
-                      {data.hasMore && (
-                        <Button variant="secondary" onClick={loadMore} disabled={loadingMore} className="mt-2 w-full">
-                          {loadingMore && <Loader2 className="h-4 w-4 animate-spin" />}
-                          <span>{loadingMore ? t('loadingMore') : t('loadMore')}</span>
-                        </Button>
-                      )}
+                    <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+                      <div className="space-y-1.5">
+                        <AnimatePresence initial={false}>
+                          {data.list.map((item, index) => {
+                            const day = getMailDayGroup(item.createTime, lang)
+                            const prevDay = index > 0 ? getMailDayGroup(data.list[index - 1].createTime, lang) : null
+                            return (
+                            <Fragment key={item.emailId}>
+                            {day.key !== prevDay?.key && (
+                              <div className="flex items-center gap-2 px-2 pb-0.5 pt-2 text-[10.5px] font-semibold uppercase tracking-wider text-fg-3">
+                                <span>{day.label}</span>
+                                <span className="h-px flex-1 bg-line" />
+                              </div>
+                            )}
+                            <MailRow
+                              item={item}
+                              lang={lang}
+                              t={t}
+                              latest={index === 0}
+                              selected={item.emailId === selectedId}
+                              fresh={freshIds.has(item.emailId)}
+                              copied={copied === `code-${item.emailId}`}
+                              onSelect={() => selectMail(item.emailId, true)}
+                              onCopyCode={(e) => {
+                                e.stopPropagation()
+                                void copy(item.code, `code-${item.emailId}`)
+                              }}
+                            />
+                            </Fragment>
+                            )
+                          })}
+                        </AnimatePresence>
+                      </div>
+                      <MailListFooter
+                        lang={lang}
+                        shown={data.list.length}
+                        total={null}
+                        hasMore={data.hasMore}
+                        loading={loadingMore}
+                        onLoadMore={() => void loadMore()}
+                      />
                     </div>
                   )}
+
+                  <div className="flex shrink-0 items-start gap-2 border-t border-line bg-surface-2/30 px-4 py-2.5 text-[11px] leading-relaxed text-fg-3">
+                    <span className="mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded bg-amber-500/12 text-amber-600 dark:text-amber-400">
+                      <ShieldAlert className="h-3 w-3" />
+                    </span>
+                    <span>{t('shareHolderNote')}</span>
+                  </div>
                 </section>
 
-                <aside className="surface-card h-fit overflow-hidden lg:mt-9">
-                  <div className="p-4">
-                    <div className="flex items-center gap-1.5 text-[12px] font-medium text-fg-3">
-                      <Clock className="h-3.5 w-3.5" />
-                      {t('shareTimeLeft')}
+                <div className={cn('flex min-h-0 min-w-0 flex-1 overflow-hidden', selectedId == null && 'hidden md:flex')}>
+                  {readerLoading ? (
+                    <div className="flex flex-1 items-center justify-center">
+                      <Loader2 className="h-6 w-6 animate-spin text-accent" />
                     </div>
-                    <div className="mt-2 font-mono text-[26px] font-semibold tabular-nums tracking-tight text-fg">
-                      {formatCountdown(remaining)}
-                    </div>
-                    <div className="mt-1 text-[11.5px] text-fg-3">
-                      {t('shareExpiresAt')} {new Date(data.expiresAt).toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="space-y-2.5 border-t border-line p-4 text-[12px] leading-relaxed text-fg-3">
-                    <div className="flex items-center gap-1.5">
-                      <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-                      {t('shareAutoRefresh')}
-                    </div>
-                    <div className="flex items-start gap-1.5">
-                      <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      {t('shareHolderNote')}
-                    </div>
-                  </div>
-                </aside>
+                  ) : reading ? (
+                    <EmailDetail
+                      email={reading}
+                      lang={lang}
+                      canDelete={false}
+                      onDelete={() => {}}
+                      alwaysShowBack={!wide}
+                      onBack={wide ? undefined : () => setSelectedId(null)}
+                    />
+                  ) : (
+                    <ReaderPlaceholder t={t} empty={data.list.length === 0} />
+                  )}
+                </div>
               </div>
             </>
           )}
         </div>
       </main>
+    </div>
+  )
+}
 
-      <Dialog.Root open={readerOpen} onOpenChange={setReaderOpen}>
-        <AnimatePresence>
-          {readerOpen && (
-            <Dialog.Portal forceMount>
-              <Dialog.Overlay asChild forceMount>
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.16, ease: 'easeOut' }}
-                  className="fixed inset-0 z-50 bg-slate-900/25 backdrop-blur-[2px] dark:bg-black/55"
-                />
-              </Dialog.Overlay>
-              <Dialog.Content
-                forceMount
-                aria-describedby={undefined}
-                className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[920px] focus:outline-none sm:p-2"
+function ShareHeader({
+  data,
+  t,
+  remaining,
+  updatedLabel,
+  refreshing,
+  copied,
+  onCopy,
+  onRefresh,
+  hiddenOnMobile,
+}: {
+  data: SharedInboxData
+  t: T
+  remaining: number
+  updatedLabel: string
+  refreshing: boolean
+  copied: boolean
+  onCopy: () => void
+  onRefresh: () => void
+  hiddenOnMobile: boolean
+}) {
+  const { local, domain } = splitAddress(data.email)
+  const soon = remaining < 10 * 60_000
+  const critical = remaining < 60_000
+  const total = Math.max(1, data.expiresAt - data.createdAt)
+  const percent = Math.min(100, Math.max(0, (remaining / total) * 100))
+
+  return (
+    <div className={cn('relative shrink-0 overflow-hidden border-b border-line', hiddenOnMobile && 'hidden md:block')}>
+      {/* 左上角柔和的主题色光晕 */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -left-24 -top-32 h-72 w-72 rounded-full bg-accent/20 blur-3xl"
+      />
+
+      <div className="relative flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <span className="relative shrink-0">
+            <span
+              className={cn(
+                'flex h-12 w-12 items-center justify-center rounded-2xl text-[13px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_6px_18px_-6px_var(--c-accent-glow)] ring-1 ring-white/15',
+                getMailboxSquircleTone(data.email)
+              )}
+            >
+              {getMailboxMonogram(local)}
+            </span>
+            <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--c-surface-solid)]">
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              </span>
+            </span>
+          </span>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-fg-3">{t('shareMailboxLabel')}</span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-line bg-surface/70 px-1.5 text-[10px] font-medium leading-4 text-fg-2">
+                <Eye className="h-2.5 w-2.5" />
+                {t('shareReadOnly')}
+              </span>
+            </div>
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+              <span className="truncate font-mono text-[16px] font-semibold tracking-tight sm:text-[18px]">
+                <span className="text-fg">{local}</span>
+                <span className="text-fg-3">{domain}</span>
+              </span>
+              <button
+                type="button"
+                onClick={onCopy}
+                title={t('copyAddress')}
+                aria-label={t('copyAddress')}
+                className={cn(
+                  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-all active:scale-95 cursor-pointer',
+                  copied
+                    ? 'border-emerald-400/40 bg-emerald-500/12 text-emerald-500'
+                    : 'border-line bg-surface/70 text-fg-3 hover:border-accent/40 hover:text-accent'
+                )}
               >
-                <motion.div
-                  initial={{ x: 48, opacity: 0 }}
-                  animate={{ x: 0, opacity: 1 }}
-                  exit={{ x: 32, opacity: 0 }}
-                  transition={{ type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }}
-                  className="flex min-w-0 flex-1 flex-col overflow-hidden bg-surface shadow-pop sm:rounded-2xl"
-                >
-                  <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-2/60 px-4 py-2.5 sm:px-5">
-                    <Dialog.Title className="text-[13px] font-semibold text-fg">{t('shareReadMail')}</Dialog.Title>
-                    <Dialog.Close asChild>
-                      <button
-                        type="button"
-                        title={t('close')}
-                        className="-mr-1 shrink-0 rounded-full p-2 text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </Dialog.Close>
-                  </div>
-                  <div className="flex min-h-0 flex-1 flex-col">
-                    {readerLoading || !reading ? (
-                      <div className="flex flex-1 items-center justify-center">
-                        <Loader2 className="h-6 w-6 animate-spin text-accent" />
-                      </div>
-                    ) : (
-                      <EmailDetail email={reading} lang={lang} canDelete={false} onDelete={() => {}} />
-                    )}
-                  </div>
-                </motion.div>
-              </Dialog.Content>
-            </Dialog.Portal>
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 状态胶囊组：实时 · 剩余时间 · 刷新 */}
+        <div className="flex items-center rounded-full border border-line bg-surface/60 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur">
+          <span className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">
+            <span className="relative flex h-1.5 w-1.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-current opacity-60" />
+              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-current" />
+            </span>
+            <span className="hidden sm:inline">{t('liveConnected')}</span>
+            <span className="font-normal text-fg-3">{updatedLabel}</span>
+          </span>
+
+          <span className="h-4 w-px bg-line" />
+
+          <span
+            title={`${t('shareExpiresAt')} ${new Date(data.expiresAt).toLocaleString()}`}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium',
+              critical ? 'animate-pulse text-red-500' : soon ? 'text-amber-600 dark:text-amber-400' : 'text-fg-2'
+            )}
+          >
+            <Clock className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{soon ? t('shareExpiringSoon') : t('remaining')}</span>
+            <span className="font-mono tabular-nums">{formatCountdown(remaining)}</span>
+          </span>
+
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={refreshing}
+            title={`${t('refresh')} · ${t('shareAutoRefresh')}`}
+            aria-label={t('refresh')}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-accent text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_4px_12px_-4px_var(--c-accent-glow)] transition-all hover:bg-accent-hover active:scale-95 disabled:opacity-70 cursor-pointer"
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
+          </button>
+        </div>
+      </div>
+
+      {/* 底边有效期进度条 */}
+      <div className="absolute inset-x-0 bottom-0 h-[2px] bg-line/60">
+        <div
+          style={{ width: `${percent}%` }}
+          className={cn(
+            'h-full rounded-r-full transition-[width] duration-1000 ease-linear',
+            critical
+              ? 'bg-red-500'
+              : soon
+                ? 'bg-amber-500'
+                : 'bg-[linear-gradient(90deg,var(--c-accent),#34d399)] shadow-[0_0_8px_var(--c-accent-glow)]'
           )}
-        </AnimatePresence>
-      </Dialog.Root>
+        />
+      </div>
+    </div>
+  )
+}
+
+function MailRow({
+  item,
+  lang,
+  t,
+  latest,
+  selected,
+  fresh,
+  copied,
+  onSelect,
+  onCopyCode,
+}: {
+  item: SharedMailSummary
+  lang: Lang
+  t: T
+  latest: boolean
+  selected: boolean
+  fresh: boolean
+  copied: boolean
+  onSelect: () => void
+  onCopyCode: (e: ReactMouseEvent) => void
+}) {
+  const link = useMemo(() => extractActionLink(null, item.listText, item.subject), [item.listText, item.subject])
+
+  return (
+    <motion.div
+      data-email-id={item.emailId}
+      initial={{ opacity: 0, y: -6, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+      role="button"
+      tabIndex={0}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
+      className={cn(
+        'group relative cursor-pointer select-none overflow-hidden rounded-xl border px-3 py-2.5 outline-none transition-all duration-150 focus-visible:ring-2 focus-visible:ring-accent/40',
+        selected
+          ? 'border-accent/40 bg-accent-soft shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_4px_14px_-6px_var(--c-accent-glow)]'
+          : fresh
+            ? 'border-emerald-400/35 bg-emerald-500/[0.06] hover:bg-emerald-500/[0.09]'
+            : 'border-line/60 bg-surface/45 hover:-translate-y-px hover:border-line-strong hover:bg-surface-2/75 hover:shadow-[0_6px_16px_-10px_rgba(15,23,42,0.35)]'
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute left-[4px] top-1/2 w-[2.5px] -translate-y-1/2 rounded-full transition-all duration-200',
+          selected
+            ? 'h-6 bg-accent opacity-100 shadow-[0_0_8px_var(--c-accent)]'
+            : fresh
+              ? 'h-3.5 bg-emerald-400 opacity-95 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
+              : 'h-3.5 bg-fg-3/35 opacity-0 group-hover:opacity-70'
+        )}
+      />
+
+      <div className="flex items-start gap-2.5 pl-1">
+        <div
+          className={cn(
+            'flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-[11px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]',
+            getAvatarTone(item.sendEmail)
+          )}
+        >
+          {getInitials(item.name, item.sendEmail)}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className={cn('truncate text-[12.5px] leading-4.5', fresh ? 'font-semibold text-fg' : 'font-medium text-fg-2')}>
+              {item.name || item.sendEmail}
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              {latest && (
+                <span className="rounded-full bg-accent/12 px-1.5 text-[9.5px] font-semibold leading-4 text-accent">
+                  {t('shareNewest')}
+                </span>
+              )}
+              <span className={cn('font-mono text-[10.5px] tabular-nums', fresh ? 'font-semibold text-emerald-500' : 'text-fg-3')}>
+                {formatEmailTime(item.createTime, lang)}
+              </span>
+            </span>
+          </div>
+
+          <div className={cn('mt-0.5 truncate text-[12.5px] leading-4.5', fresh ? 'font-semibold text-fg' : 'text-fg/90')}>
+            {item.subject || t('noSubject')}
+          </div>
+
+          {item.listText && (
+            <p className="mt-0.5 line-clamp-1 text-[11.5px] leading-4 text-fg-3">{item.listText}</p>
+          )}
+
+          {(item.code || link) && (
+            <div className="mt-2 flex min-w-0 items-center gap-1.5">
+              {item.code && (
+                <CodeChip code={item.code} copied={copied} title={t('copyCode')} onCopy={onCopyCode} />
+              )}
+              {link && <LinkChip link={link} lang={lang} />}
+            </div>
+          )}
+        </div>
+      </div>
+    </motion.div>
+  )
+}
+
+/** 雷达式的等待动画：几圈光环向外扩散 */
+function Radar({ children }: { children: ReactNode }) {
+  return (
+    <span className="relative mb-5 flex h-20 w-20 items-center justify-center">
+      {[0, 0.8, 1.6].map((delay) => (
+        <span
+          key={delay}
+          style={{ animationDelay: `${delay}s`, animationDuration: '2.4s' }}
+          className="absolute inset-0 animate-ping rounded-full border border-accent/40 bg-accent/5"
+        />
+      ))}
+      <span className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_8px_22px_-8px_var(--c-accent-glow)] ring-1 ring-accent/20">
+        {children}
+      </span>
+    </span>
+  )
+}
+
+function ReaderPlaceholder({ t, empty }: { t: T; empty: boolean }) {
+  return (
+    <div className="flex flex-1 select-none flex-col items-center justify-center px-8 text-center">
+      <div className="relative mb-5">
+        <div className="absolute -left-3 top-2.5 h-12 w-15 -rotate-6 rounded-2xl bg-accent-tint blur-[1px]" />
+        <div className="surface-card relative flex h-14 w-16 items-center justify-center rounded-2xl">
+          <MailOpen className="h-6 w-6 text-accent" strokeWidth={1.7} />
+        </div>
+      </div>
+      <h3 className="text-[14px] font-semibold text-fg">{empty ? t('shareListening') : t('selectEmailHint')}</h3>
+      <p className="mt-1 max-w-xs text-[12px] leading-relaxed text-fg-3">
+        {empty ? t('shareWaitingHint') : t('selectEmailSub')}
+      </p>
+    </div>
+  )
+}
+
+function WaitingState({ t }: { t: T }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10 text-center">
+      <Radar>
+        <Inbox className="h-6 w-6" />
+      </Radar>
+      <h3 className="text-[14px] font-semibold text-fg">{t('shareWaiting')}</h3>
+      <p className="mt-1 text-[12px] text-fg-3">{t('shareWaitingHint')}</p>
+      <span className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/60 px-2.5 py-1 text-[11px] text-fg-3">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+        {t('shareAutoRefresh')}
+      </span>
     </div>
   )
 }
@@ -520,133 +881,44 @@ function StateCard({
   icon,
   title,
   desc,
+  tone = 'neutral',
   children,
 }: {
   icon: ReactNode
   title: string
   desc?: string
+  tone?: 'neutral' | 'danger'
   children?: ReactNode
 }) {
   return (
-    <div className="surface-card mx-auto mt-6 flex max-w-lg flex-col items-center px-8 py-12 text-center sm:mt-12">
-      <span className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-line bg-surface-2 text-fg-3">
-        {icon}
-      </span>
-      <h1 className="text-[18px] font-semibold text-fg">{title}</h1>
-      {desc && <p className="mt-2 max-w-sm text-[13px] leading-relaxed text-fg-3">{desc}</p>}
-      {children}
+    <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-6">
+      <div
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute left-1/2 top-1/2 h-80 w-80 -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl',
+          tone === 'danger' ? 'bg-rose-500/10' : 'bg-accent/10'
+        )}
+      />
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+        className="surface-card relative flex max-w-md flex-col items-center px-8 py-10 text-center"
+      >
+        <span
+          className={cn(
+            'mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]',
+            tone === 'danger'
+              ? 'border-rose-500/25 bg-rose-500/10 text-rose-500'
+              : 'border-line bg-surface-2 text-fg-3'
+          )}
+        >
+          {icon}
+        </span>
+        <h1 className="text-[18px] font-semibold text-fg">{title}</h1>
+        {desc && <p className="mt-2 text-[13px] leading-relaxed text-fg-3">{desc}</p>}
+        {children}
+      </motion.div>
     </div>
-  )
-}
-
-function MailCard({
-  item,
-  latest,
-  fresh,
-  copied,
-  lang,
-  t,
-  onOpen,
-  onCopyCode,
-}: {
-  item: SharedMailSummary
-  latest: boolean
-  fresh: boolean
-  copied: boolean
-  lang: Lang
-  t: (k: Parameters<typeof getText>[1]) => string
-  onOpen: () => void
-  onCopyCode: () => void
-}) {
-  return (
-    <motion.article
-      initial={fresh ? { opacity: 0, y: -6 } : false}
-      animate={{ opacity: 1, y: 0 }}
-      className={cn(
-        'surface-card p-4 transition-colors',
-        latest && 'border-accent/30',
-        fresh && 'ring-2 ring-accent/25'
-      )}
-    >
-      {latest && (
-        <div className="mb-3 flex items-center gap-1.5 text-[11.5px] font-medium text-accent">
-          <span className="h-1.5 w-1.5 rounded-full bg-current" />
-          {t('shareLatest')}
-        </div>
-      )}
-      <div className="flex items-start gap-3">
-        <div
-          className={cn(
-            'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[11px] font-bold',
-            getAvatarTone(item.sendEmail)
-          )}
-        >
-          {getInitials(item.name, item.sendEmail)}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="truncate text-[13px] font-semibold text-fg">{item.name || item.sendEmail}</span>
-            <span className="shrink-0 font-mono text-[11px] tabular-nums text-fg-3">
-              {formatEmailTime(item.createTime, lang)}
-            </span>
-          </div>
-          {item.name && <div className="truncate font-mono text-[11px] text-fg-3">{item.sendEmail}</div>}
-          <button
-            type="button"
-            onClick={onOpen}
-            className="mt-1.5 block max-w-full text-left text-[13.5px] font-medium text-fg transition-colors hover:text-accent cursor-pointer"
-          >
-            {item.subject || t('noSubject')}
-          </button>
-          {!item.code && item.listText && (
-            <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-fg-3">{item.listText}</p>
-          )}
-        </div>
-      </div>
-
-      {item.code && (
-        <button
-          type="button"
-          onClick={onCopyCode}
-          className={cn(
-            'mt-3 flex w-full items-center justify-between gap-3 rounded-xl border px-4 transition-colors cursor-pointer',
-            latest ? 'border-transparent bg-accent-soft py-3.5' : 'border-line bg-surface-2/50 py-2.5',
-            copied ? 'border-emerald-400/50' : 'hover:border-accent/40'
-          )}
-        >
-          <span className="flex min-w-0 items-center gap-2.5">
-            <KeyRound className={cn('shrink-0 text-accent', latest ? 'h-4.5 w-4.5' : 'h-4 w-4')} />
-            <span
-              className={cn(
-                'truncate font-mono font-bold tabular-nums tracking-[0.2em] text-fg',
-                latest ? 'text-[26px] sm:text-[30px]' : 'text-[17px]'
-              )}
-            >
-              {item.code}
-            </span>
-          </span>
-          <span
-            className={cn(
-              'inline-flex shrink-0 items-center gap-1 text-[12px] font-medium',
-              copied ? 'text-emerald-500' : 'text-fg-3'
-            )}
-          >
-            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">{copied ? t('copied') : t('copyCode')}</span>
-          </span>
-        </button>
-      )}
-
-      <div className="mt-2 flex justify-end">
-        <button
-          type="button"
-          onClick={onOpen}
-          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg cursor-pointer"
-        >
-          {t('shareReadMail')}
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    </motion.article>
   )
 }

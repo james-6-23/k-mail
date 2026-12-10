@@ -144,7 +144,7 @@ const mailShareService = {
 
 		const digest = await hashToken(token);
 		const link = await c.env.db.prepare(`SELECT a.email, a.expire_time AS accountExpireTime, u.email AS ownerEmail,
-			s.user_id AS userId, s.expires_at AS expiresAt
+			s.user_id AS userId, s.created_at AS createdAt, s.expires_at AS expiresAt
 			${JOINS} WHERE s.token_hash = ? AND ${ACTIVE}`).bind(digest, Date.now()).first();
 		if (!link) throw unavailable();
 
@@ -160,12 +160,12 @@ const mailShareService = {
 			if (Number.isFinite(accountExpireAt)) expiresAt = Math.min(expiresAt, accountExpireAt);
 		}
 
-		return { digest, email: link.email, expiresAt };
+		return { digest, email: link.email, createdAt: link.createdAt, expiresAt };
 	},
 
 	async read(c, params) {
 		const { token, before, after } = params || {};
-		const { digest, email, expiresAt } = await this.authorize(c, token);
+		const { digest, email, createdAt, expiresAt } = await this.authorize(c, token);
 
 		if (before != null && !isId(before)) throw unavailable();
 		if (after != null && after !== 0 && !isId(after)) throw unavailable();
@@ -196,6 +196,7 @@ const mailShareService = {
 
 		return {
 			email,
+			createdAt,
 			expiresAt,
 			list: results,
 			hasMore,

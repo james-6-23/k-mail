@@ -106,6 +106,7 @@ export interface SharedMailSummary {
 
 export interface SharedInboxData {
   email: string
+  createdAt: number
   expiresAt: number
   list: SharedMailSummary[]
   hasMore: boolean
