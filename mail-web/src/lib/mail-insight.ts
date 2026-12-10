@@ -44,7 +44,11 @@ const KIND_URL: Record<ActionLinkKind, RegExp> = {
 }
 
 const NEGATIVE_LABEL =
-  /unsubscribe|opt[\s-]?out|退订|退訂|取消订阅|取消訂閱|manage\s+(?:your\s+)?(?:preferences|notifications|subscription)|privacy|terms|\bhelp\b|support|contact|faq|view\s+(?:in|this|it)\s+(?:in\s+)?(?:your\s+)?(?:browser|email|online)|在浏览器中|download|app\s+store|google\s+play|learn\s+more|了解更多|report|举报|舉報|didn['’]?t\s+(?:request|sign|create|make|ask)|wasn['’]?t\s+(?:you|me)|not\s+you|secure\s+your\s+account|不是您|非本人|block|disable|deactivate|cancel|revoke|decline|reject|拒绝|拒絕/i
+  /unsubscribe|opt[\s-]?out|退订|退訂|取消订阅|取消訂閱|manage\s+(?:your\s+)?(?:preferences|notifications|subscription)|privacy|terms|\bhelp\b|support|contact|faq|view\s+(?:in|this|it)\s+(?:in\s+)?(?:your\s+)?(?:browser|email|online)|在浏览器中|download|app\s+store|google\s+play|learn\s+more|了解更多|report|举报|舉報|didn['’]?t\s+(?:request|sign|create|make|ask)|wasn['’]?t\s+(?:you|me)|not\s+you|secure\s+your\s+account|不是您|非本人|block|disable|deactivate|cancel|revoke|decline|reject|拒绝|拒絕|sign[\s-]?out|log[\s-]?out|登出|退出登录|退出登錄/i
+
+/** 真正的邀请邮件会说明“谁邀请了你加入什么”；营销邮件里的 “Accept the invite”、问卷里的“诚挚邀请你”不算 */
+const INVITE_EVIDENCE =
+  /invited\s+you|invites?\s+you\s+to|you['’]?(?:ve|\s+have)\s+been\s+invited|you['’]?re\s+invited|you\s+are\s+invited|has\s+invited|invitation\s+to\s+(?:join|collaborate)|邀请(?:你|您)(?:加入|成为|协作|協作)|邀請(?:你|您)(?:加入|成為)|招待されました|초대(?:했|되었)/i
 
 const GENERIC_CTA =
   /click\s+here|tap\s+here|\bcontinue\b|get\s+started|\bhere\b|\bgo\b|\bopen\b|this\s+link|点击这里|點擊這裡|点此|點此|继续|繼續|立即|开始|開始|こちら|여기/i
@@ -167,10 +171,11 @@ function headlineText(doc: Document): string {
   return squash(body.textContent).slice(0, 160)
 }
 
-function fromAnchors(html: string, subjectKind: ActionLinkKind | null): ActionLink | null {
+function fromAnchors(html: string, subject: string, subjectKind: ActionLinkKind | null): ActionLink | null {
   if (!/<a\s/i.test(html)) return null
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const headlineKind = matchKind(KIND_WORDING, headlineText(doc))
+  const inviteEvident = INVITE_EVIDENCE.test(`${subject} ${squash(doc.body.textContent).slice(0, 2000)}`)
   const candidates: Scored[] = []
 
   for (const anchor of Array.from(doc.querySelectorAll('a[href]'))) {
@@ -193,6 +198,7 @@ function fromAnchors(html: string, subjectKind: ActionLinkKind | null): ActionLi
     const contextKind = matchKind(KIND_WORDING, context)
     const kind = labelKind || signals.kind || contextKind
     if (!kind) continue
+    if (kind === 'invite' && !inviteEvident) continue
     // 仅凭上文判断意图时，上文必须明确在引导点击，否则验证码邮件里的任何链接都会被误认
     if (!labelKind && !signals.kind && !CONTEXT_CTA.test(context)) continue
 
@@ -225,7 +231,8 @@ function fromAnchors(html: string, subjectKind: ActionLinkKind | null): ActionLi
   return pickBest(candidates, ACCEPT_HTML)
 }
 
-function fromPlainText(text: string, subjectKind: ActionLinkKind | null): ActionLink | null {
+function fromPlainText(text: string, subject: string, subjectKind: ActionLinkKind | null): ActionLink | null {
+  const inviteEvident = INVITE_EVIDENCE.test(`${subject} ${text.slice(0, 2000)}`)
   const candidates: Scored[] = []
   for (const match of text.matchAll(/https?:\/\/[^\s<>"'）】]+/gi)) {
     const url = parseHttpUrl(match[0].replace(/[.,;:!?)\]}>。，；！？]+$/, ''))
@@ -236,6 +243,7 @@ function fromPlainText(text: string, subjectKind: ActionLinkKind | null): Action
     const contextKind = matchKind(KIND_WORDING, context)
     const kind = signals.kind || contextKind
     if (!kind) continue
+    if (kind === 'invite' && !inviteEvident) continue
     if (!signals.kind && !CONTEXT_CTA.test(context)) continue
 
     let score = 0
@@ -260,10 +268,10 @@ export function extractActionLink(
 ): ActionLink | null {
   const subjectKind = matchKind(KIND_WORDING, subject || '')
   if (html) {
-    const found = fromAnchors(html, subjectKind)
+    const found = fromAnchors(html, subject || '', subjectKind)
     if (found) return found
   }
-  return text ? fromPlainText(text, subjectKind) : null
+  return text ? fromPlainText(text, subject || '', subjectKind) : null
 }
 
 const INSIGHT_CACHE_LIMIT = 800
