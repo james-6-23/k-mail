@@ -14,13 +14,13 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ApiError, http } from '@/lib/api'
-import { Button, Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger, Input } from '@/components/ui'
+import { Button, Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from '@/components/ui'
 import { cn, copyToClipboard, formatEmailTime, formatFullDate } from '@/lib/utils'
 import {
   Checkbox,
   IconAction,
+  LoadingBlock,
   PageShell,
-  SearchInput,
   Select,
   TBody,
   TD,
@@ -484,7 +484,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
 
   /* ---------------------------- 筛选 ---------------------------- */
 
-  // SearchInput 的清除按钮会在同一事件里先 onChange('') 再 onSubmit()，用 ref 读取最新输入
+  // 清除按钮会在同一事件里先清空再提交，用 ref 读取最新输入
   const textDraftRef = useRef(textDraft)
   const changeTextDraft = (value: string) => {
     textDraftRef.current = value
@@ -716,42 +716,45 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
 
   const toolbar = (
     <>
-      <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
-        <Select<SearchType> value={typeDraft} onChange={changeSearchType} options={searchOptions} className="w-32 shrink-0" />
-        <SearchInput
-          value={textDraft}
-          onChange={changeTextDraft}
-          onSubmit={applyText}
-          placeholder={tt('searchBy').replace('{field}', fieldLabel)}
-          className="min-w-0 flex-1 sm:w-64"
+      <div className="flex h-9 w-full min-w-0 items-center rounded-xl border border-line-strong bg-surface transition-[border-color,box-shadow] hover:border-fg-3/50 focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/15 sm:w-[22rem]">
+        <Select<SearchType>
+          value={typeDraft}
+          onChange={changeSearchType}
+          options={searchOptions}
+          className="h-full w-[6.75rem] shrink-0 rounded-l-xl rounded-r-none border-0 bg-transparent shadow-none hover:bg-surface-2/70 focus-visible:ring-0 data-[state=open]:ring-0"
         />
+        <span className="h-4 w-px shrink-0 bg-line-strong" />
+        <div className="relative h-full min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-3" />
+          <input
+            value={textDraft}
+            onChange={(e) => changeTextDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') applyText()
+            }}
+            placeholder={tt('searchBy').replace('{field}', fieldLabel)}
+            className="h-full w-full rounded-r-xl bg-transparent pl-8 pr-8 text-[13px] text-fg placeholder:text-fg-3 focus:outline-none"
+          />
+          {textDraft && (
+            <button
+              type="button"
+              onClick={() => {
+                changeTextDraft('')
+                applyText()
+              }}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-fg-3 hover:bg-surface-3 hover:text-fg cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
       <Select<MailStatus>
         value={search.status}
         onChange={(status) => setSearch((s) => ({ ...s, status }))}
         options={statusOptions}
-        className="w-32"
+        className="w-[calc(50%-4px)] shrink-0 sm:w-32"
       />
-      <div className="flex items-center gap-1.5">
-        <Input
-          type="date"
-          value={startLocal}
-          onChange={(e) => changeStart(e.target.value)}
-          title={tt('dateFrom')}
-          aria-label={tt('dateFrom')}
-          className="h-9 w-[9.5rem] px-3 text-[13px]"
-        />
-        <span className="text-xs text-fg-3">{tt('rangeTo')}</span>
-        <Input
-          type="date"
-          value={endLocal}
-          min={startLocal || undefined}
-          onChange={(e) => changeEnd(e.target.value)}
-          title={tt('dateTo')}
-          aria-label={tt('dateTo')}
-          className="h-9 w-[9.5rem] px-3 text-[13px]"
-        />
-      </div>
       <Select<'0' | '1'>
         value={String(timeSort) as '0' | '1'}
         onChange={(v) => setTimeSort(v === '1' ? 1 : 0)}
@@ -759,8 +762,28 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
           { value: '0', label: tt('sortDesc') },
           { value: '1', label: tt('sortAsc') },
         ]}
-        className="w-32"
+        className="w-[calc(50%-4px)] shrink-0 sm:w-32"
       />
+      <div className="flex h-9 w-full shrink-0 items-center rounded-xl border border-line-strong bg-surface sm:w-auto transition-[border-color,box-shadow] hover:border-fg-3/50 focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/15">
+        <input
+          type="date"
+          value={startLocal}
+          onChange={(e) => changeStart(e.target.value)}
+          title={tt('dateFrom')}
+          aria-label={tt('dateFrom')}
+          className="h-full min-w-0 flex-1 bg-transparent px-3 text-[13px] sm:w-[8.5rem] sm:flex-none text-fg tabular-nums focus:outline-none"
+        />
+        <span className="text-xs text-fg-3">{tt('rangeTo')}</span>
+        <input
+          type="date"
+          value={endLocal}
+          min={startLocal || undefined}
+          onChange={(e) => changeEnd(e.target.value)}
+          title={tt('dateTo')}
+          aria-label={tt('dateTo')}
+          className="h-full min-w-0 flex-1 bg-transparent px-3 text-[13px] sm:w-[8.5rem] sm:flex-none text-fg tabular-nums focus:outline-none"
+        />
+      </div>
       {isFiltered && (
         <Button variant="ghost" size="sm" onClick={resetFilters}>
           <X className="h-3.5 w-3.5" />
@@ -821,22 +844,31 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
         )}
       </div>
 
-      <Table>
+      <Table className="hidden md:block" tableClassName="table-fixed min-w-[960px]">
+        <colgroup>
+          <col className="w-[52px]" />
+          <col className="w-[112px]" />
+          <col className="w-[18%]" />
+          <col />
+          <col className="w-[20%]" />
+          <col className="w-[104px]" />
+          <col className="w-[88px]" />
+        </colgroup>
         <THead>
-          <TH className="w-10">
+          <TH>
             <Checkbox checked={allChecked} indeterminate={someChecked} disabled={!items.length || loading} onChange={toggleAll} />
           </TH>
           <TH>{tt('colStatus')}</TH>
           <TH>{tt('colFrom')}</TH>
           <TH>{tt('colSubject')}</TH>
           <TH>{tt('colTo')}</TH>
-          <TH>
+          <TH className="text-right">
             <span className="inline-flex items-center gap-1">
               {tt('colTime')}
               {timeSort === 1 && <ArrowDownWideNarrow className="h-3 w-3 rotate-180" />}
             </span>
           </TH>
-          <TH className="w-20" />
+          <TH />
         </THead>
         <TBody>
           <TableState colSpan={colCount} loading={loading} empty={!loading && items.length === 0} emptyText={tt('empty')} />
@@ -861,7 +893,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
                         : 'hover:bg-surface-2/70'
                   )}
                 >
-                  <TD className="w-10" >
+                  <TD>
                     <span onClick={(e) => e.stopPropagation()}>
                       <Checkbox checked={isSelected} onChange={() => toggleOne(row.emailId)} />
                     </span>
@@ -869,7 +901,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
                   <TD>
                     <StatusBadges email={row} tt={tt} />
                   </TD>
-                  <TD className="max-w-[220px]">
+                  <TD>
                     <div className="truncate font-medium text-fg">
                       <Highlight text={row.name || row.sendEmail} keyword={kw} />
                     </div>
@@ -877,7 +909,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
                       <Highlight text={row.sendEmail} keyword={kw} />
                     </div>
                   </TD>
-                  <TD className="min-w-[260px] max-w-[440px]">
+                  <TD>
                     <div className="flex min-w-0 items-center gap-1.5">
                       {row.code && (
                         <button
@@ -902,7 +934,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
                       </div>
                     )}
                   </TD>
-                  <TD className="max-w-[240px]">
+                  <TD>
                     <div className="flex min-w-0 items-center gap-1 text-fg-2">
                       <AtSign className="h-3.5 w-3.5 shrink-0 text-fg-3" />
                       <span className="truncate">
@@ -916,10 +948,10 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
                       </span>
                     </div>
                   </TD>
-                  <TD className="whitespace-nowrap text-xs tabular-nums text-fg-3">
+                  <TD className="truncate whitespace-nowrap text-right text-xs tabular-nums text-fg-3">
                     <span title={formatFullDate(row.createTime)}>{formatEmailTime(row.createTime, lang)}</span>
                   </TD>
-                  <TD className="w-20">
+                  <TD>
                     <div className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
                       {canDelete && (
                         <span className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
@@ -978,6 +1010,76 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
             })}
         </TBody>
       </Table>
+
+      {/* 小屏幕用卡片列表代替表格 */}
+      <div className="space-y-2.5 md:hidden">
+        {loading ? (
+          <LoadingBlock />
+        ) : items.length === 0 ? (
+          <div className="rc-group py-10 text-center text-[13px] text-fg-3">{tt('empty')}</div>
+        ) : (
+          items.map((row) => {
+            const isSelected = selected.has(row.emailId)
+            const accountEmail = Number(row.type) === 0 ? row.toEmail : row.sendEmail
+            return (
+              <div
+                key={row.emailId}
+                onClick={() => onRowClick(row)}
+                className={cn(
+                  'rc-group cursor-pointer p-4 transition-colors active:bg-surface-2/70',
+                  (isSelected || openRow?.emailId === row.emailId) && 'ring-1 ring-accent/40',
+                  freshIds.has(row.emailId) && 'bg-accent-tint'
+                )}
+              >
+                <div className="flex items-start gap-3">
+                  <span className="pt-0.5" onClick={(e) => e.stopPropagation()}>
+                    <Checkbox checked={isSelected} onChange={() => toggleOne(row.emailId)} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="truncate font-medium text-fg">
+                        <Highlight text={row.name || row.sendEmail} keyword={kw} />
+                      </span>
+                      <span className="shrink-0 text-[11px] tabular-nums text-fg-3" title={formatFullDate(row.createTime)}>
+                        {formatEmailTime(row.createTime, lang)}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex min-w-0 items-center gap-1.5">
+                      {row.code && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void copyCode(row.code)
+                          }}
+                          className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-ink cursor-pointer"
+                        >
+                          {row.code}
+                        </button>
+                      )}
+                      <span className={cn('truncate text-[13px]', row.subject ? 'text-fg' : 'text-fg-3')}>
+                        {row.subject ? <Highlight text={row.subject} keyword={kw} /> : tt('noSubject')}
+                      </span>
+                    </div>
+                    {(row.listText || row.text) && (
+                      <div className="mt-0.5 line-clamp-2 text-xs text-fg-3">
+                        <Highlight text={row.listText || row.text} keyword={kw} />
+                      </div>
+                    )}
+                    <div className="mt-2.5 flex min-w-0 items-center gap-2">
+                      <StatusBadges email={row} tt={tt} />
+                      <span className="flex min-w-0 items-center gap-1 text-[11px] text-fg-3">
+                        <AtSign className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{accountEmail}</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
 
       {!loading && items.length > 0 && (
         <div ref={sentinelRef} className="flex items-center justify-center py-5 text-xs text-fg-3">

@@ -916,6 +916,13 @@ html[data-style='crispStudio'] .rc-canvas {
     0 1px 3px rgba(15, 23, 42, 0.05);
 }
 
+/* 小屏幕管理导航是横向滚动条，菜单项按内容宽度排列 */
+@media (max-width: 767px) {
+  .admin-nav-strip .sidebar-nav-item {
+    width: auto;
+  }
+}
+
 .dark .sidebar-nav-item[data-active='true'] {
   background: rgba(255, 255, 255, 0.1);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
@@ -1112,8 +1119,21 @@ html[data-style='crispStudio'] .seg-track {
   border-radius: 8px;
 }
 
+/* 空间不够时横向滑动，而不是把文字挤成竖排 */
+.seg-track-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.seg-track-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 .seg-item {
   display: inline-flex;
+  flex-shrink: 0;
+  white-space: nowrap;
   height: 26px;
   align-items: center;
   justify-content: center;

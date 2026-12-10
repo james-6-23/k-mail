@@ -4,7 +4,6 @@ import {
   BookOpen,
   Check,
   Coffee,
-  ExternalLink,
   Github,
   ImageIcon,
   List,
@@ -25,7 +24,6 @@ import {
   Badge,
   LoadingBlock,
   Select,
-  SettingRow,
   Switch,
   pick,
   useConfirm,
@@ -34,17 +32,35 @@ import {
 import { DICT, fmt, type DictKey } from './sys-settings/dict'
 import {
   SYS_SETTING_SECTIONS,
+  SYS_SUBGROUP_LABELS,
+  navigateSysSection,
   readSysSectionFromHash,
   type SysSettingSectionId,
 } from './sys-settings/sections'
 import {
   NoticeToast,
   NumberField,
+  SettingGroup,
   StatusText,
+  SysRow,
+  SysRowContext,
   splitList,
+  sysRowDomId,
   type NoticeData,
+  type RowSaveState,
   type SettingData,
 } from './sys-settings/shared'
+import { SettingsSearch } from './sys-settings/SettingsSearch'
+import { PageOutline } from './sys-settings/PageOutline'
+import type { SearchEntry } from './sys-settings/search'
+import {
+  CURRENT_VERSION,
+  GITHUB_URL,
+  RuntimeRows,
+  UpdateRows,
+  useLatestRelease,
+  useRuntimeInfo,
+} from './sys-settings/about'
 import {
   AiFilterForm,
   AutoCleanForm,
@@ -66,8 +82,6 @@ import {
   type OAuthKey,
   type VerifyCountField,
 } from './sys-settings/dialogs'
-
-const CURRENT_VERSION = 'v3.6.1'
 
 type DialogState =
   | {
@@ -140,45 +154,6 @@ const OAUTH_PLATFORMS: Array<{ key: OAuthKey; label: string; icon: ReactNode }> 
   { key: 'linuxdo', label: 'LinuxDo', icon: <LinuxDoIcon /> },
 ]
 
-const SUBGROUP_LABELS = {
-  zh: {
-    access: '注册与登录准入',
-    mailboxPolicy: '邮箱创建与数据生命周期',
-    brand: '站点品牌标识',
-    loginCard: '登录页卡片与背景壁纸',
-    mailCore: '收发信核心服务',
-    delivery: '发件服务商凭据',
-    governance: '垃圾拦截与自动清理',
-    pushChannels: '外部实时推送渠道',
-    pushScope: '转发范围与过滤规则',
-    storageEngine: '存储引擎与 S3 连接',
-    turnstilePolicy: '各环节验证触发策略',
-    turnstileKeys: 'Cloudflare Turnstile 密钥',
-    noticeConfig: '登录后公告弹窗',
-    aiExtraction: 'Workers AI 验证码提取',
-    oauthProviders: '第三方单点登录提供商',
-    aboutInfo: '系统版本与开源社区',
-  },
-  en: {
-    access: 'Registration & Sign-in Access',
-    mailboxPolicy: 'Mailbox Rules & Data Lifecycle',
-    brand: 'Brand Identity',
-    loginCard: 'Sign-in Card & Backdrop',
-    mailCore: 'Core Receiving & Sending',
-    delivery: 'Delivery Provider Credentials',
-    governance: 'Blocklist & Auto Cleanup',
-    pushChannels: 'External Push Channels',
-    pushScope: 'Forwarding Scope & Rules',
-    storageEngine: 'Storage Engine & S3 Connection',
-    turnstilePolicy: 'Verification Trigger Policies',
-    turnstileKeys: 'Cloudflare Turnstile Keys',
-    noticeConfig: 'Sign-in Announcement Popup',
-    aiExtraction: 'Workers AI OTP Extraction',
-    oauthProviders: 'OAuth2 Identity Providers',
-    aboutInfo: 'System Version & Community',
-  },
-} as const
-
 function maskSiteKey(value: string | null | undefined) {
   return value ? `${String(value).slice(0, 6)}******` : ''
 }
@@ -187,12 +162,29 @@ function errMsg(err: unknown) {
   return err instanceof ApiError || err instanceof Error ? err.message : String(err)
 }
 
-function GroupHeading({ children }: { children: ReactNode }) {
-  return (
-    <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">
-      {children}
-    </h3>
-  )
+const VERIFY_ROW: Record<VerifyCountField, string> = {
+  regVerifyCount: 'registerVerify',
+  loginVerifyCount: 'loginVerify',
+  addVerifyCount: 'addEmailVerify',
+}
+
+/** 弹窗保存后在对应设置行上显示「已保存」 */
+function dialogRowId(d: DialogState): string {
+  switch (d.type) {
+    case 'resend':
+    case 'resendList':
+      return 'delivery'
+    case 'verify':
+      return VERIFY_ROW[d.field]
+    case 'oauth':
+      return `oauth-${d.platform}`
+    case 'turnstile':
+      return 'siteKey'
+    case 'notice':
+      return 'noticePopup'
+    default:
+      return d.type
+  }
 }
 
 export default function SystemSettingsPage({
@@ -201,7 +193,7 @@ export default function SystemSettingsPage({
   onRefreshConfig,
 }: AdminPageProps) {
   const tt = pick(lang, DICT)
-  const sg = SUBGROUP_LABELS[lang]
+  const sg = SYS_SUBGROUP_LABELS[lang]
   const canSet = hasPerm('setting:set')
   const { confirm, confirmElement } = useConfirm(lang)
 
@@ -212,15 +204,73 @@ export default function SystemSettingsPage({
   const [loadError, setLoadError] = useState('')
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
-  const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogState | null>(null)
+  const dialogRef = useRef<DialogState | null>(null)
+  dialogRef.current = dialog
   const [dialogOpen, setDialogOpen] = useState(false)
   const [notice, setNotice] = useState<(NoticeData & { id: number }) | null>(null)
   const [opacity, setOpacity] = useState(0)
   const [titleDraft, setTitleDraft] = useState('K-Mail')
   const opacityTimer = useRef<number | undefined>(undefined)
-  const [hasUpdate, setHasUpdate] = useState(false)
   const [bgBroken, setBgBroken] = useState(false)
+
+  const { state: releaseState, check: checkRelease } = useLatestRelease()
+  const hasUpdate = releaseState.status === 'update'
+  const runtime = useRuntimeInfo(activeSection === 'about' && Boolean(setting), setting)
+
+  // 行内保存状态：saving → saved（1.5s 后淡出）
+  const [rowState, setRowState] = useState<Record<string, RowSaveState>>({})
+  const rowTimers = useRef<Record<string, number>>({})
+  const markRow = useCallback((id: string, state: RowSaveState | null) => {
+    window.clearTimeout(rowTimers.current[id])
+    const drop = () =>
+      setRowState((prev) => {
+        if (!(id in prev)) return prev
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+    if (!state) {
+      drop()
+      return
+    }
+    setRowState((prev) => ({ ...prev, [id]: state }))
+    if (state === 'saved') rowTimers.current[id] = window.setTimeout(drop, 1500)
+  }, [])
+
+  useEffect(() => {
+    const timers = rowTimers.current
+    return () => Object.values(timers).forEach((t) => window.clearTimeout(t))
+  }, [])
+
+  // 搜索跳转：切换模块后滚动到目标行并短暂高亮
+  const [jump, setJump] = useState<{ id: string; n: number } | null>(null)
+  const [flashId, setFlashId] = useState<string | null>(null)
+  const flashTimer = useRef<number | undefined>(undefined)
+
+  useEffect(() => {
+    if (!jump) return
+    const timer = window.setTimeout(() => {
+      setJump(null)
+      const el = document.getElementById(sysRowDomId(jump.id))
+      if (!el) return
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setFlashId(jump.id)
+      window.clearTimeout(flashTimer.current)
+      flashTimer.current = window.setTimeout(() => setFlashId(null), 1800)
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [jump, activeSection])
+
+  useEffect(() => () => window.clearTimeout(flashTimer.current), [])
+
+  const jumpToEntry = (entry: SearchEntry) => {
+    if (entry.section !== activeSection) {
+      setActiveSection(entry.section)
+      navigateSysSection(entry.section)
+    }
+    setJump({ id: entry.id, n: Date.now() })
+  }
 
   useEffect(() => {
     const syncFromUrl = () => {
@@ -242,12 +292,7 @@ export default function SystemSettingsPage({
 
   const selectMobileSection = (sec: SysSettingSectionId) => {
     setActiveSection(sec)
-    history.replaceState(
-      null,
-      '',
-      `${window.location.pathname}${window.location.search}#/sys-settings?sec=${sec}`
-    )
-    window.dispatchEvent(new Event('kmail:sys-sec'))
+    navigateSysSection(sec)
     scrollRef.current?.scrollTo({ top: 0 })
   }
 
@@ -274,19 +319,6 @@ export default function SystemSettingsPage({
     void load()
   }, [load])
 
-  useEffect(() => {
-    let cancelled = false
-    fetch('https://api.github.com/repos/james-6-23/k-mail/releases/latest')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.name) setHasUpdate(data.name !== CURRENT_VERSION)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
   useEffect(() => () => window.clearTimeout(opacityTimer.current), [])
 
   useEffect(() => {
@@ -303,13 +335,13 @@ export default function SystemSettingsPage({
       form: Record<string, unknown>,
       opts: { refresh?: boolean; close?: boolean; silentSuccess?: boolean } = {}
     ) => {
-      const { refresh = true, close = true } = opts
+      const { refresh = true, close = true, silentSuccess = false } = opts
       if (savingRef.current) return false
       savingRef.current = true
       setSaving(true)
       try {
         await http.put('/setting/set', form)
-        toast.success(tt('saveSuccess'))
+        if (!silentSuccess) toast.success(tt('saveSuccess'))
         if (close) setDialogOpen(false)
         if (refresh) await load(true)
         refreshConfig()
@@ -326,16 +358,56 @@ export default function SystemSettingsPage({
     [load, refreshConfig, lang]
   )
 
-  const dialogSave = useCallback((form: Record<string, unknown>) => save(form), [save])
+  const dialogSave = useCallback(
+    async (form: Record<string, unknown>) => {
+      const d = dialogRef.current
+      const ok = await save(form)
+      if (ok && d) markRow(dialogRowId(d), 'saved')
+      return ok
+    },
+    [save, markRow]
+  )
+
+  /** 高风险开关：切换前二次确认 */
+  const dangerConfirm = (key: NumberKey, value: number) => {
+    if (key === 'syncDelete' && value === 0) {
+      return {
+        title: tt('syncDeleteConfirmTitle'),
+        description: tt('syncDeleteConfirmDesc'),
+        confirmText: tt('confirmEnable'),
+        danger: true,
+      }
+    }
+    if (key === 'receive' && value === 1) {
+      return {
+        title: tt('receiveOffConfirmTitle'),
+        description: tt('receiveOffConfirmDesc'),
+        confirmText: tt('confirmDisable'),
+        danger: true,
+      }
+    }
+    return null
+  }
 
   const changeField = async (key: NumberKey, value: number) => {
     if (!setting || savingRef.current) return
+    const guard = dangerConfirm(key, value)
+    if (guard && !(await confirm(guard))) return
+    if (savingRef.current) return
     const prev = setting[key]
     setSetting((s) => (s ? { ...s, [key]: value } : s))
-    setPendingKey(key)
-    const ok = await save({ [key]: value }, { refresh: false, close: false })
+    markRow(key, 'saving')
+    const ok = await save({ [key]: value }, { refresh: false, close: false, silentSuccess: true })
     if (!ok) setSetting((s) => (s ? { ...s, [key]: prev } : s))
-    setPendingKey(null)
+    markRow(key, ok ? 'saved' : null)
+  }
+
+  const saveTitle = async () => {
+    const next = titleDraft.trim() || 'K-Mail'
+    setTitleDraft(next)
+    markRow('title', 'saving')
+    const ok = await save({ title: next }, { close: false, silentSuccess: true })
+    markRow('title', ok ? 'saved' : null)
   }
 
   const changeOpacity = (value: number) => {
@@ -343,7 +415,12 @@ export default function SystemSettingsPage({
     setOpacity(v)
     window.clearTimeout(opacityTimer.current)
     opacityTimer.current = window.setTimeout(async () => {
-      const ok = await save({ loginOpacity: v }, { refresh: false, close: false })
+      markRow('loginOpacity', 'saving')
+      const ok = await save(
+        { loginOpacity: v },
+        { refresh: false, close: false, silentSuccess: true }
+      )
+      markRow('loginOpacity', ok ? 'saved' : null)
       if (ok) setSetting((s) => (s ? { ...s, loginOpacity: v } : s))
       else setOpacity((cur) => (cur === v ? Number(setting?.loginOpacity) || 0 : cur))
     }, 1000)
@@ -358,6 +435,7 @@ export default function SystemSettingsPage({
       setSetting((s) => (s ? { ...s, background: key } : s))
       setDialogOpen(false)
       toast.success(tt('saveSuccess'))
+      markRow('background', 'saved')
       refreshConfig()
       return true
     } catch (err) {
@@ -380,6 +458,7 @@ export default function SystemSettingsPage({
       await http.delete('/setting/deleteBackground')
       setSetting((s) => (s ? { ...s, background: null } : s))
       toast.success(tt('delSuccess'))
+      markRow('background', 'saved')
       refreshConfig()
     } catch (err) {
       toast.error(errMsg(err))
@@ -398,6 +477,7 @@ export default function SystemSettingsPage({
       await http.put('/setting/setBlacklist', form)
       toast.success(tt('setSuccess'))
       setDialogOpen(false)
+      markRow('blacklist', 'saved')
       await load(true)
       return true
     } catch (err) {
@@ -409,8 +489,8 @@ export default function SystemSettingsPage({
     }
   }
 
-  const clearS3 = () =>
-    save({
+  const clearS3 = async () => {
+    const ok = await save({
       bucket: '',
       endpoint: '',
       region: '',
@@ -418,6 +498,9 @@ export default function SystemSettingsPage({
       s3SecretKey: '',
       forcePathStyle: 1,
     })
+    if (ok) markRow('s3', 'saved')
+    return ok
+  }
 
   const showSavedNotice = () => {
     if (!setting) return
@@ -444,8 +527,7 @@ export default function SystemSettingsPage({
     setting && (
       <Switch
         checked={setting[field] === on}
-        loading={pendingKey === field}
-        disabled={!canSet || (saving && pendingKey !== field)}
+        disabled={!canSet || saving}
         onChange={(checked) => changeField(field, checked ? on : off)}
       />
     )
@@ -469,7 +551,8 @@ export default function SystemSettingsPage({
 
   const verifyRow = (label: DictKey, field: NumberKey, countField: VerifyCountField) =>
     setting && (
-      <SettingRow
+      <SysRow
+        id={field}
         label={tt(label)}
         hint={fmt(tt('verifyHint'), { count: setting[countField] ?? 1 })}
       >
@@ -489,7 +572,7 @@ export default function SystemSettingsPage({
           disabled={!canSet || saving}
           className="w-28"
         />
-      </SettingRow>
+      </SysRow>
     )
 
   const renderDialog = () => {
@@ -668,6 +751,7 @@ export default function SystemSettingsPage({
   const bgUrl = s.background ? getAssetUrl(s.background) : ''
 
   return (
+    <SysRowContext.Provider value={{ rowState, flashId, tt }}>
     <div className="rc-canvas flex h-full min-w-0 flex-1 flex-col overflow-hidden">
       {/* 仅在移动端（侧边栏收起时）展示紧凑型二级子页切换条；桌面端完全通过左侧边栏二级列表切换 */}
       <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-line bg-surface/35 px-3.5 py-2 md:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -693,504 +777,477 @@ export default function SystemSettingsPage({
         })}
       </div>
 
-      {/* 右侧独立单模块设置画布 */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6 lg:px-10">
-        <motion.div
-          key={activeSection}
-          initial={{ opacity: 0, y: 5 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-          className="mx-auto flex w-full max-w-[680px] flex-col gap-6 pb-12"
-        >
-          {/* Raycast 风格当前配置模块专属横幅头 */}
-          <div className="rc-group flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-            <div className="flex min-w-0 items-center gap-3.5">
-              <div
-                className={cn(
-                  'relative flex h-11 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_12px_rgba(0,0,0,0.22)]',
-                  activeMeta.squircleClass
-                )}
-              >
-                <div className="absolute inset-0 bg-gradient-to-tr from-black/30 via-transparent to-white/20" />
-                <ActiveIcon className="relative h-5 w-5 text-white drop-shadow" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-fg-3">
-                  <span>{tt('pageTitle')}</span>
-                  <span>/</span>
-                  <span className="text-accent-ink">{activeMeta.shortLabel[lang]}</span>
+      {/* 右侧独立单模块设置画布：主栏 + 宽屏「本页目录」 */}
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5 sm:py-6 lg:px-10">
+        <div className="mx-auto flex w-full max-w-[1060px] justify-center gap-10">
+          <div className="flex w-full min-w-0 max-w-[800px] flex-col gap-6 pb-12">
+            {/* Raycast 风格当前配置模块专属横幅头（含全局设置搜索；下拉需溢出，故覆盖 rc-group 的 overflow） */}
+            <div
+              className="rc-group relative z-20 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-3.5"
+              style={{ overflow: 'visible' }}
+            >
+              <div className="flex min-w-0 flex-1 basis-64 items-center gap-3.5">
+                <div
+                  className={cn(
+                    'relative flex h-11 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_12px_rgba(0,0,0,0.22)]',
+                    activeMeta.squircleClass
+                  )}
+                >
+                  <div className="absolute inset-0 bg-gradient-to-tr from-black/30 via-transparent to-white/20" />
+                  <ActiveIcon className="relative h-5 w-5 text-white drop-shadow" />
                 </div>
-                <h1 className="truncate text-[15px] font-semibold tracking-tight text-fg">
-                  {activeMeta.label[lang]}
-                </h1>
-                <p className="mt-0.5 line-clamp-1 text-[12px] text-fg-3">
-                  {activeMeta.desc[lang]}
-                </p>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-fg-3">
+                    <span>{tt('pageTitle')}</span>
+                    <span>/</span>
+                    <span className="text-accent-ink">{activeMeta.shortLabel[lang]}</span>
+                  </div>
+                  <h1 className="truncate text-[15px] font-semibold tracking-tight text-fg">
+                    {activeMeta.label[lang]}
+                  </h1>
+                  <p className="mt-0.5 line-clamp-1 text-[12px] text-fg-3">
+                    {activeMeta.desc[lang]}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+                {activeSection === 'storage' && (
+                  <Badge tone="blue" className="px-2.5 py-1 text-xs">
+                    {s.storageType || 'R2 / KV'}
+                  </Badge>
+                )}
+                {activeSection === 'notice' && (
+                  <Button variant="soft" size="sm" onClick={showSavedNotice}>
+                    <Megaphone className="h-3.5 w-3.5" />
+                    {tt('popUpBtn')}
+                  </Button>
+                )}
+                {activeSection === 'about' && (
+                  <Badge tone={hasUpdate ? 'red' : 'green'} className="px-2.5 py-1 font-mono text-xs">
+                    {CURRENT_VERSION}
+                  </Badge>
+                )}
+                <SettingsSearch
+                  lang={lang}
+                  tt={tt}
+                  onSelect={jumpToEntry}
+                  className="min-w-0 flex-1 sm:w-60 sm:flex-none"
+                />
               </div>
             </div>
 
-            {activeSection === 'storage' && (
-              <Badge tone="blue" className="px-2.5 py-1 text-xs">
-                {s.storageType || 'R2 / KV'}
-              </Badge>
+            {!canSet && (
+              <div className="flex items-center gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-[13px] text-amber-600 dark:text-amber-300">
+                <TriangleAlert className="h-4 w-4 shrink-0" />
+                {tt('readOnly')}
+              </div>
             )}
-            {activeSection === 'notice' && (
-              <Button variant="soft" size="sm" onClick={showSavedNotice}>
-                <Megaphone className="h-3.5 w-3.5" />
-                {tt('popUpBtn')}
-              </Button>
-            )}
-            {activeSection === 'about' && (
-              <Badge tone={hasUpdate ? 'red' : 'green'} className="px-2.5 py-1 font-mono text-xs">
-                {CURRENT_VERSION}
-              </Badge>
-            )}
-          </div>
 
-          {!canSet && (
-            <div className="flex items-center gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-[13px] text-amber-600 dark:text-amber-300">
-              <TriangleAlert className="h-4 w-4 shrink-0" />
-              {tt('readOnly')}
-            </div>
-          )}
-
+            <motion.div
+              key={activeSection}
+              initial={{ opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              className="flex flex-col gap-6"
+            >
           {/* ==================== 1. 基本设置 ==================== */}
           {activeSection === 'general' && (
             <>
-              <div>
-                <GroupHeading>{sg.access}</GroupHeading>
-                <div className="rc-group">
-                  <SettingRow label={tt('websiteReg')} hint={tt('websiteRegHint')}>
-                    {sw('register')}
-                  </SettingRow>
-                  <SettingRow label={tt('loginDomain')} hint={tt('loginDomainHint')}>
-                    {sw('loginDomain', 1, 0)}
-                  </SettingRow>
-                  <SettingRow label={tt('regKey')} hint={tt('regKeyHint')}>
-                    <Select
-                      value={s.regKey}
-                      onChange={(v) => changeField('regKey', v)}
-                      disabled={!canSet || saving}
-                      className="w-28"
-                      options={[
-                        { value: 0, label: tt('enable') },
-                        { value: 1, label: tt('disable') },
-                        { value: 2, label: tt('optional') },
-                      ]}
-                    />
-                  </SettingRow>
-                </div>
-              </div>
+              <SettingGroup id="access" title={sg.access}>
+                <SysRow id="register" label={tt('websiteReg')} hint={tt('websiteRegHint')}>
+                  {sw('register')}
+                </SysRow>
+                <SysRow id="loginDomain" label={tt('loginDomain')} hint={tt('loginDomainHint')}>
+                  {sw('loginDomain', 1, 0)}
+                </SysRow>
+                <SysRow id="regKey" label={tt('regKey')} hint={tt('regKeyHint')}>
+                  <Select
+                    value={s.regKey}
+                    onChange={(v) => changeField('regKey', v)}
+                    disabled={!canSet || saving}
+                    className="w-28"
+                    options={[
+                      { value: 0, label: tt('enable') },
+                      { value: 1, label: tt('disable') },
+                      { value: 2, label: tt('optional') },
+                    ]}
+                  />
+                </SysRow>
+              </SettingGroup>
 
-              <div>
-                <GroupHeading>{sg.mailboxPolicy}</GroupHeading>
-                <div className="rc-group">
-                  <SettingRow label={tt('addAccount')} hint={tt('addAccountHint')}>
-                    {sw('addEmail')}
-                  </SettingRow>
-                  <SettingRow label={tt('multipleEmail')} hint={tt('multipleEmailDesc')}>
-                    {sw('manyEmail')}
-                  </SettingRow>
-                  <SettingRow label={tt('syncDelete')} hint={tt('syncDeleteDesc')}>
-                    {sw('syncDelete')}
-                  </SettingRow>
-                  <SettingRow label={tt('emailPrefix')} hint={tt('emailPrefixHint')}>
-                    <span className="text-xs text-fg-3">
-                      {fmt(tt('prefixSummary'), { n: Math.max(1, s.minEmailPrefix || 1) })}
-                      {s.emailPrefixFilter?.length ? ` · ${s.emailPrefixFilter.length}` : ''}
+              <SettingGroup id="mailboxPolicy" title={sg.mailboxPolicy}>
+                <SysRow id="addEmail" label={tt('addAccount')} hint={tt('addAccountHint')}>
+                  {sw('addEmail')}
+                </SysRow>
+                <SysRow id="manyEmail" label={tt('multipleEmail')} hint={tt('multipleEmailDesc')}>
+                  {sw('manyEmail')}
+                </SysRow>
+                <SysRow
+                  id="syncDelete"
+                  label={
+                    <span className="inline-flex items-center gap-1.5">
+                      {tt('syncDelete')}
+                      <TriangleAlert className="h-3.5 w-3.5 text-amber-500" />
                     </span>
-                    {configBtn(() => openDialog({ type: 'emailPrefix' }))}
-                  </SettingRow>
-                </div>
-              </div>
+                  }
+                  hint={tt('syncDeleteDesc')}
+                >
+                  {sw('syncDelete')}
+                </SysRow>
+                <SysRow id="emailPrefix" label={tt('emailPrefix')} hint={tt('emailPrefixHint')}>
+                  <span className="text-xs text-fg-3">
+                    {fmt(tt('prefixSummary'), { n: Math.max(1, s.minEmailPrefix || 1) })}
+                    {s.emailPrefixFilter?.length ? ` · ${s.emailPrefixFilter.length}` : ''}
+                  </span>
+                  {configBtn(() => openDialog({ type: 'emailPrefix' }))}
+                </SysRow>
+              </SettingGroup>
             </>
           )}
 
           {/* ==================== 2. 个性化 ==================== */}
           {activeSection === 'custom' && (
             <>
-              <div>
-                <GroupHeading>{sg.brand}</GroupHeading>
-                <div className="rc-group">
-                  <SettingRow label={tt('websiteTitle')} hint={tt('websiteTitleHint')}>
-                    <div className="flex items-center gap-2">
-                      <Input
-                        value={titleDraft}
-                        disabled={!canSet}
-                        placeholder="K-Mail"
-                        onChange={(e) => setTitleDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault()
-                            const next = titleDraft.trim() || 'K-Mail'
-                            setTitleDraft(next)
-                            void save({ title: next }, { close: false })
-                          }
-                        }}
-                        className="h-9 w-44 text-[13px] sm:w-56"
-                      />
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={!canSet || saving || (titleDraft.trim() || 'K-Mail') === (s.title || 'K-Mail')}
-                        onClick={() => {
-                          const next = titleDraft.trim() || 'K-Mail'
-                          setTitleDraft(next)
-                          void save({ title: next }, { close: false })
-                        }}
+              <SettingGroup id="brand" title={sg.brand}>
+                <SysRow id="title" label={tt('websiteTitle')} hint={tt('websiteTitleHint')}>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={titleDraft}
+                      disabled={!canSet}
+                      placeholder="K-Mail"
+                      onChange={(e) => setTitleDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void saveTitle()
+                        }
+                      }}
+                      className="h-9 w-44 text-[13px] sm:w-56"
+                    />
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={!canSet || saving || (titleDraft.trim() || 'K-Mail') === (s.title || 'K-Mail')}
+                      onClick={() => void saveTitle()}
+                    >
+                      {saving ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
+                      {tt('save')}
+                    </Button>
+                  </div>
+                </SysRow>
+              </SettingGroup>
+
+              <SettingGroup id="loginCard" title={sg.loginCard}>
+                <SysRow id="loginOpacity" label={tt('loginBoxOpacity')} hint={tt('loginBoxOpacityHint')}>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={opacity}
+                    disabled={!canSet}
+                    onChange={(e) => changeOpacity(Number(e.target.value))}
+                    className="w-32 cursor-pointer accent-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                  />
+                  <NumberField
+                    value={opacity}
+                    onChange={changeOpacity}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    integer={false}
+                    disabled={!canSet}
+                    className="h-9 w-20"
+                  />
+                </SysRow>
+                <SysRow id="background" label={tt('loginBackground')} hint={tt('loginBackgroundHint')}>
+                  <div className="flex items-center gap-3">
+                    {bgUrl && !bgBroken ? (
+                      <a
+                        href={bgUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block overflow-hidden rounded-xl border border-line"
                       >
-                        {saving ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Check className="h-3.5 w-3.5" />
-                        )}
-                        {tt('save')}
+                        <img
+                          src={bgUrl}
+                          alt=""
+                          onError={() => setBgBroken(true)}
+                          className="h-[92px] w-40 object-cover transition-transform hover:scale-105"
+                        />
+                      </a>
+                    ) : (
+                      <div className="flex h-[92px] w-40 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line-strong bg-surface-2 text-fg-3">
+                        <ImageIcon className="h-5 w-5" strokeWidth={1.6} />
+                        <span className="text-[11px]">{tt('noBackground')}</span>
+                      </div>
+                    )}
+                    <div className="flex flex-col gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!canSet}
+                        onClick={() => openDialog({ type: 'background' })}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        {tt('edit')}
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={!canSet || !s.background}
+                        onClick={removeBackground}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {tt('delete')}
                       </Button>
                     </div>
-                  </SettingRow>
-                </div>
-              </div>
-
-              <div>
-                <GroupHeading>{sg.loginCard}</GroupHeading>
-                <div className="rc-group">
-                  <SettingRow label={tt('loginBoxOpacity')} hint={tt('loginBoxOpacityHint')}>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      value={opacity}
-                      disabled={!canSet}
-                      onChange={(e) => changeOpacity(Number(e.target.value))}
-                      className="w-32 cursor-pointer accent-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                    />
-                    <NumberField
-                      value={opacity}
-                      onChange={changeOpacity}
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      integer={false}
-                      disabled={!canSet}
-                      className="h-9 w-20"
-                    />
-                  </SettingRow>
-                  <SettingRow label={tt('loginBackground')} hint={tt('loginBackgroundHint')}>
-                    <div className="flex items-center gap-3">
-                      {bgUrl && !bgBroken ? (
-                        <a
-                          href={bgUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block overflow-hidden rounded-xl border border-line"
-                        >
-                          <img
-                            src={bgUrl}
-                            alt=""
-                            onError={() => setBgBroken(true)}
-                            className="h-[92px] w-40 object-cover transition-transform hover:scale-105"
-                          />
-                        </a>
-                      ) : (
-                        <div className="flex h-[92px] w-40 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line-strong bg-surface-2 text-fg-3">
-                          <ImageIcon className="h-5 w-5" strokeWidth={1.6} />
-                          <span className="text-[11px]">{tt('noBackground')}</span>
-                        </div>
-                      )}
-                      <div className="flex flex-col gap-2">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={!canSet}
-                          onClick={() => openDialog({ type: 'background' })}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          {tt('edit')}
-                        </Button>
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          disabled={!canSet || !s.background}
-                          onClick={removeBackground}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          {tt('delete')}
-                        </Button>
-                      </div>
-                    </div>
-                  </SettingRow>
-                </div>
-              </div>
+                  </div>
+                </SysRow>
+              </SettingGroup>
             </>
           )}
 
           {/* ==================== 3. 邮件设置 ==================== */}
           {activeSection === 'email' && (
             <>
-              <div>
-                <GroupHeading>{sg.mailCore}</GroupHeading>
-                <div className="rc-group">
-                  <SettingRow label={tt('receiveEmail')}>{sw('receive')}</SettingRow>
-                  <SettingRow label={tt('autoRefresh')} hint={tt('autoRefreshDesc')}>
-                    {sw('autoRefresh', 2, 1)}
-                  </SettingRow>
-                  <SettingRow label={tt('sendEmail')}>{sw('send')}</SettingRow>
-                  <SettingRow label={tt('noRecipientTitle')} hint={tt('noRecipientDesc')}>
-                    {sw('noRecipient')}
-                  </SettingRow>
-                </div>
-              </div>
+              <SettingGroup id="mailCore" title={sg.mailCore}>
+                <SysRow id="receive" label={tt('receiveEmail')} hint={tt('receiveEmailHint')}>
+                  {sw('receive')}
+                </SysRow>
+                <SysRow id="autoRefresh" label={tt('autoRefresh')} hint={tt('autoRefreshDesc')}>
+                  {sw('autoRefresh', 2, 1)}
+                </SysRow>
+                <SysRow id="send" label={tt('sendEmail')} hint={tt('sendEmailHint')}>
+                  {sw('send')}
+                </SysRow>
+                <SysRow id="noRecipient" label={tt('noRecipientTitle')} hint={tt('noRecipientDesc')}>
+                  {sw('noRecipient')}
+                </SysRow>
+              </SettingGroup>
 
-              <div>
-                <GroupHeading>{sg.delivery}</GroupHeading>
-                <div className="rc-group">
-                  {s.hasCfEmail ? (
-                    <SettingRow label={tt('cloudflareEmailSending')} hint={tt('cfEmailHint')}>
-                      <Badge tone="green">{tt('enabled')}</Badge>
-                    </SettingRow>
-                  ) : (
-                    <SettingRow label={tt('resendToken')} hint={tt('resendHint')}>
-                      {configBtn(
-                        () => openDialog({ type: 'resendList' }),
-                        `${tt('view')} · ${fmt(tt('tokenCount'), { n: resendCount })}`,
-                        <List className="h-3.5 w-3.5" />
-                      )}
-                      <Button
-                        variant="soft"
-                        size="sm"
-                        disabled={!canSet}
-                        onClick={() => openDialog({ type: 'resend' })}
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        {tt('add')}
-                      </Button>
-                    </SettingRow>
+              <SettingGroup id="delivery" title={sg.delivery}>
+                {s.hasCfEmail ? (
+                  <SysRow id="delivery" label={tt('cloudflareEmailSending')} hint={tt('cfEmailHint')}>
+                    <Badge tone="green">{tt('enabled')}</Badge>
+                  </SysRow>
+                ) : (
+                  <SysRow id="delivery" label={tt('resendToken')} hint={tt('resendHint')}>
+                    {configBtn(
+                      () => openDialog({ type: 'resendList' }),
+                      `${tt('view')} · ${fmt(tt('tokenCount'), { n: resendCount })}`,
+                      <List className="h-3.5 w-3.5" />
+                    )}
+                    <Button
+                      variant="soft"
+                      size="sm"
+                      disabled={!canSet}
+                      onClick={() => openDialog({ type: 'resend' })}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {tt('add')}
+                    </Button>
+                  </SysRow>
+                )}
+              </SettingGroup>
+
+              <SettingGroup id="governance" title={sg.governance}>
+                <SysRow id="blacklist" label={tt('blackList')} hint={tt('blackListDesc')}>
+                  {blackCount > 0 && (
+                    <span className="text-xs text-fg-3">
+                      {fmt(tt('blackSummary'), { n: blackCount })}
+                    </span>
                   )}
-                </div>
-              </div>
-
-              <div>
-                <GroupHeading>{sg.governance}</GroupHeading>
-                <div className="rc-group">
-                  <SettingRow label={tt('blackList')} hint={tt('blackListDesc')}>
-                    {blackCount > 0 && (
-                      <span className="text-xs text-fg-3">
-                        {fmt(tt('blackSummary'), { n: blackCount })}
-                      </span>
-                    )}
-                    {configBtn(() => openDialog({ type: 'blacklist' }))}
-                  </SettingRow>
-                  <SettingRow label={tt('autoClean')} hint={tt('autoCleanDesc')}>
-                    {s.autoCleanDays > 0 ? (
-                      <Badge tone="blue">
-                        {fmt(tt('autoCleanRetain'), { days: s.autoCleanDays })}
-                      </Badge>
-                    ) : (
-                      <StatusText on={false} tt={tt} />
-                    )}
-                    {configBtn(() => openDialog({ type: 'autoClean' }))}
-                  </SettingRow>
-                </div>
-              </div>
+                  {configBtn(() => openDialog({ type: 'blacklist' }))}
+                </SysRow>
+                <SysRow id="autoClean" label={tt('autoClean')} hint={tt('autoCleanDesc')}>
+                  {s.autoCleanDays > 0 ? (
+                    <Badge tone="blue">
+                      {fmt(tt('autoCleanRetain'), { days: s.autoCleanDays })}
+                    </Badge>
+                  ) : (
+                    <StatusText on={false} tt={tt} />
+                  )}
+                  {configBtn(() => openDialog({ type: 'autoClean' }))}
+                </SysRow>
+              </SettingGroup>
             </>
           )}
 
           {/* ==================== 4. 邮件推送 ==================== */}
           {activeSection === 'push' && (
             <>
-              <div>
-                <GroupHeading>{sg.pushChannels}</GroupHeading>
-                <div className="rc-group">
-                  <SettingRow label={tt('tgBot')} hint={tt('tgBotDesc')}>
-                    <StatusText on={s.tgBotStatus === 0} tt={tt} />
-                    {configBtn(() => openDialog({ type: 'telegram' }))}
-                  </SettingRow>
-                  <SettingRow label={tt('otherEmail')} hint={tt('otherEmailDesc')}>
-                    <StatusText on={s.forwardStatus === 0} tt={tt} />
-                    {configBtn(() => openDialog({ type: 'forwardEmail' }))}
-                  </SettingRow>
-                  <SettingRow label={tt('webhook')} hint={tt('webhookDesc')}>
-                    <StatusText on={s.webhookStatus === 0} tt={tt} />
-                    {configBtn(() => openDialog({ type: 'webhook' }))}
-                  </SettingRow>
-                </div>
-              </div>
+              <SettingGroup id="pushChannels" title={sg.pushChannels}>
+                <SysRow id="telegram" label={tt('tgBot')} hint={tt('tgBotDesc')}>
+                  <StatusText on={s.tgBotStatus === 0} tt={tt} />
+                  {configBtn(() => openDialog({ type: 'telegram' }))}
+                </SysRow>
+                <SysRow id="forwardEmail" label={tt('otherEmail')} hint={tt('otherEmailDesc')}>
+                  <StatusText on={s.forwardStatus === 0} tt={tt} />
+                  {configBtn(() => openDialog({ type: 'forwardEmail' }))}
+                </SysRow>
+                <SysRow id="webhook" label={tt('webhook')} hint={tt('webhookDesc')}>
+                  <StatusText on={s.webhookStatus === 0} tt={tt} />
+                  {configBtn(() => openDialog({ type: 'webhook' }))}
+                </SysRow>
+              </SettingGroup>
 
-              <div>
-                <GroupHeading>{sg.pushScope}</GroupHeading>
-                <div className="rc-group">
-                  <SettingRow label={tt('forwardingRules')} hint={tt('forwardingRulesDesc')}>
-                    <Badge tone={s.ruleType === 0 ? 'gray' : 'violet'}>
-                      {s.ruleType === 0 ? tt('forwardAll') : tt('rules')}
-                    </Badge>
-                    {configBtn(() => openDialog({ type: 'forwardRules' }))}
-                  </SettingRow>
-                </div>
-              </div>
+              <SettingGroup id="pushScope" title={sg.pushScope}>
+                <SysRow id="forwardRules" label={tt('forwardingRules')} hint={tt('forwardingRulesDesc')}>
+                  <Badge tone={s.ruleType === 0 ? 'gray' : 'violet'}>
+                    {s.ruleType === 0 ? tt('forwardAll') : tt('rules')}
+                  </Badge>
+                  {configBtn(() => openDialog({ type: 'forwardRules' }))}
+                </SysRow>
+              </SettingGroup>
             </>
           )}
 
           {/* ==================== 5. 对象存储 ==================== */}
           {activeSection === 'storage' && (
-            <div>
-              <GroupHeading>{sg.storageEngine}</GroupHeading>
-              <div className="rc-group">
-                <SettingRow label={tt('storageType')} hint={tt('storageTypeHint')}>
-                  <Badge tone="blue" className="px-2.5 text-xs">
-                    {s.storageType || '—'}
-                  </Badge>
-                </SettingRow>
-                <SettingRow label={tt('s3Configuration')} hint={tt('s3Hint')}>
-                  {s3Configured && <Badge tone="green">{tt('s3Configured')}</Badge>}
-                  {configBtn(() => openDialog({ type: 's3' }))}
-                </SettingRow>
-              </div>
-            </div>
+            <SettingGroup id="storageEngine" title={sg.storageEngine}>
+              <SysRow id="storageType" label={tt('storageType')} hint={tt('storageTypeHint')}>
+                <Badge tone="blue" className="px-2.5 text-xs">
+                  {s.storageType || '—'}
+                </Badge>
+              </SysRow>
+              <SysRow id="s3" label={tt('s3Configuration')} hint={tt('s3Hint')}>
+                {s3Configured && <Badge tone="green">{tt('s3Configured')}</Badge>}
+                {configBtn(() => openDialog({ type: 's3' }))}
+              </SysRow>
+            </SettingGroup>
           )}
 
           {/* ==================== 6. Turnstile 人机验证 ==================== */}
           {activeSection === 'turnstile' && (
             <>
-              <div>
-                <GroupHeading>{sg.turnstilePolicy}</GroupHeading>
-                <div className="rc-group">
-                  {verifyRow('signUpVerification', 'registerVerify', 'regVerifyCount')}
-                  {verifyRow('loginVerification', 'loginVerify', 'loginVerifyCount')}
-                  {verifyRow('addEmailVerification', 'addEmailVerify', 'addVerifyCount')}
-                </div>
-              </div>
+              <SettingGroup id="turnstilePolicy" title={sg.turnstilePolicy}>
+                {verifyRow('signUpVerification', 'registerVerify', 'regVerifyCount')}
+                {verifyRow('loginVerification', 'loginVerify', 'loginVerifyCount')}
+                {verifyRow('addEmailVerification', 'addEmailVerify', 'addVerifyCount')}
+              </SettingGroup>
 
-              <div>
-                <GroupHeading>{sg.turnstileKeys}</GroupHeading>
-                <div className="rc-group">
-                  <SettingRow label={tt('siteKey')}>
-                    <span className="font-mono text-xs text-fg-2">
-                      {maskSiteKey(s.siteKey) || (
-                        <span className="font-sans text-fg-3">{tt('notSet')}</span>
-                      )}
-                    </span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!canSet}
-                      onClick={() => openDialog({ type: 'turnstile' })}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      {tt('edit')}
-                    </Button>
-                  </SettingRow>
-                  <SettingRow label={tt('secretKey')}>
-                    <span className="font-mono text-xs text-fg-2">
-                      {s.secretKey || (
-                        <span className="font-sans text-fg-3">{tt('notSet')}</span>
-                      )}
-                    </span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!canSet}
-                      onClick={() => openDialog({ type: 'turnstile' })}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      {tt('edit')}
-                    </Button>
-                  </SettingRow>
-                </div>
-              </div>
+              <SettingGroup id="turnstileKeys" title={sg.turnstileKeys}>
+                <SysRow id="siteKey" label={tt('siteKey')}>
+                  <span className="font-mono text-xs text-fg-2">
+                    {maskSiteKey(s.siteKey) || (
+                      <span className="font-sans text-fg-3">{tt('notSet')}</span>
+                    )}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!canSet}
+                    onClick={() => openDialog({ type: 'turnstile' })}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    {tt('edit')}
+                  </Button>
+                </SysRow>
+                <SysRow id="secretKey" label={tt('secretKey')}>
+                  <span className="font-mono text-xs text-fg-2">
+                    {s.secretKey || (
+                      <span className="font-sans text-fg-3">{tt('notSet')}</span>
+                    )}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!canSet}
+                    onClick={() => openDialog({ type: 'turnstile' })}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    {tt('edit')}
+                  </Button>
+                </SysRow>
+              </SettingGroup>
             </>
           )}
 
           {/* ==================== 7. 系统公告 ==================== */}
           {activeSection === 'notice' && (
-            <div>
-              <GroupHeading>{sg.noticeConfig}</GroupHeading>
-              <div className="rc-group">
-                <SettingRow label={tt('noticePopup')} hint={tt('noticePopupHint')}>
-                  <StatusText on={s.notice === 0} tt={tt} />
-                  {configBtn(() => openDialog({ type: 'notice' }))}
-                </SettingRow>
-                <SettingRow label={tt('popUp')} hint={tt('popUpHint')}>
-                  <Button variant="soft" size="sm" onClick={showSavedNotice}>
-                    <Megaphone className="h-3.5 w-3.5" />
-                    {tt('popUpBtn')}
-                  </Button>
-                </SettingRow>
-              </div>
-            </div>
+            <SettingGroup id="noticeConfig" title={sg.noticeConfig}>
+              <SysRow id="noticePopup" label={tt('noticePopup')} hint={tt('noticePopupHint')}>
+                <StatusText on={s.notice === 0} tt={tt} />
+                {configBtn(() => openDialog({ type: 'notice' }))}
+              </SysRow>
+              <SysRow id="popUp" label={tt('popUp')} hint={tt('popUpHint')}>
+                <Button variant="soft" size="sm" onClick={showSavedNotice}>
+                  <Megaphone className="h-3.5 w-3.5" />
+                  {tt('popUpBtn')}
+                </Button>
+              </SysRow>
+            </SettingGroup>
           )}
 
           {/* ==================== 8. Workers AI ==================== */}
           {activeSection === 'ai' && (
-            <div>
-              <GroupHeading>{sg.aiExtraction}</GroupHeading>
-              <div className="rc-group">
-                <SettingRow label={tt('codeRecognition')} hint={tt('codeRecognitionHint')}>
-                  {sw('aiCode')}
-                </SettingRow>
-                <SettingRow
-                  label={tt('codeRecognitionRules')}
-                  hint={tt('codeRecognitionRulesDesc')}
-                >
-                  <span className="text-xs text-fg-3">
-                    {aiFilterCount > 0
-                      ? fmt(tt('blackSummary'), { n: aiFilterCount })
-                      : tt('allSenders')}
-                  </span>
-                  {configBtn(() => openDialog({ type: 'aiFilter' }))}
-                </SettingRow>
-              </div>
-            </div>
+            <SettingGroup id="aiExtraction" title={sg.aiExtraction}>
+              <SysRow id="aiCode" label={tt('codeRecognition')} hint={tt('codeRecognitionHint')}>
+                {sw('aiCode')}
+              </SysRow>
+              <SysRow
+                id="aiFilter"
+                label={tt('codeRecognitionRules')}
+                hint={tt('codeRecognitionRulesDesc')}
+              >
+                <span className="text-xs text-fg-3">
+                  {aiFilterCount > 0
+                    ? fmt(tt('blackSummary'), { n: aiFilterCount })
+                    : tt('allSenders')}
+                </span>
+                {configBtn(() => openDialog({ type: 'aiFilter' }))}
+              </SysRow>
+            </SettingGroup>
           )}
 
           {/* ==================== 9. OAuth2 登录 ==================== */}
           {activeSection === 'oauth' && (
-            <div>
-              <GroupHeading>{sg.oauthProviders}</GroupHeading>
-              <div className="rc-group">
-                {OAUTH_PLATFORMS.map((p) => (
-                  <SettingRow
-                    key={p.key}
-                    label={
-                      <span className="inline-flex items-center gap-2.5">
-                        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-2">
-                          {p.icon}
-                        </span>
-                        {p.label}
+            <SettingGroup id="oauthProviders" title={sg.oauthProviders}>
+              {OAUTH_PLATFORMS.map((p) => (
+                <SysRow
+                  key={p.key}
+                  id={`oauth-${p.key}`}
+                  label={
+                    <span className="inline-flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-2">
+                        {p.icon}
                       </span>
-                    }
-                  >
-                    <StatusText on={s[`${p.key}Switch`] === 0} tt={tt} />
-                    {configBtn(() => openDialog({ type: 'oauth', platform: p.key }))}
-                  </SettingRow>
-                ))}
-              </div>
-            </div>
+                      {p.label}
+                    </span>
+                  }
+                >
+                  <StatusText on={s[`${p.key}Switch`] === 0} tt={tt} />
+                  {configBtn(() => openDialog({ type: 'oauth', platform: p.key }))}
+                </SysRow>
+              ))}
+            </SettingGroup>
           )}
 
           {/* ==================== 10. 关于系统 ==================== */}
           {activeSection === 'about' && (
-            <div>
-              <GroupHeading>{sg.aboutInfo}</GroupHeading>
-              <div className="rc-group">
-                <SettingRow label={tt('version')}>
-                  <a
-                    href="https://github.com/james-6-23/k-mail/releases"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-2 font-mono text-[13px] font-medium text-fg-2 hover:text-accent"
-                  >
-                    {CURRENT_VERSION}
-                    {hasUpdate && <Badge tone="red">{tt('hasUpdate')}</Badge>}
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                </SettingRow>
-                <SettingRow label={tt('community')}>
-                  <a
-                    href="https://github.com/james-6-23/k-mail"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
+            <>
+              <SettingGroup id="versionUpdate" title={sg.versionUpdate}>
+                <UpdateRows
+                  state={releaseState}
+                  onCheck={() => void checkRelease(true)}
+                  tt={tt}
+                  lang={lang}
+                />
+              </SettingGroup>
+
+              <SettingGroup id="runtimeEnv" title={sg.runtimeEnv}>
+                <RuntimeRows info={runtime.info} fallback={runtime.fallback} tt={tt} />
+              </SettingGroup>
+
+              <SettingGroup id="aboutInfo" title={sg.aboutInfo}>
+                <SysRow id="community" label={tt('community')}>
+                  <a href={GITHUB_URL} target="_blank" rel="noreferrer">
                     <Button variant="secondary" size="sm" tabIndex={-1}>
                       <Github className="h-3.5 w-3.5" />
                       GitHub
@@ -1202,8 +1259,8 @@ export default function SystemSettingsPage({
                       Telegram
                     </Button>
                   </a>
-                </SettingRow>
-                <SettingRow label={tt('support')}>
+                </SysRow>
+                <SysRow id="support" label={tt('support')}>
                   <a
                     href="https://docs.skymail.ink/support.html"
                     target="_blank"
@@ -1214,19 +1271,25 @@ export default function SystemSettingsPage({
                       {tt('supportDesc')}
                     </Button>
                   </a>
-                </SettingRow>
-                <SettingRow label={tt('help')}>
+                </SysRow>
+                <SysRow id="help" label={tt('help')}>
                   <a href="https://docs.skymail.ink" target="_blank" rel="noreferrer">
                     <Button variant="secondary" size="sm" tabIndex={-1}>
                       <BookOpen className="h-3.5 w-3.5" />
                       {tt('document')}
                     </Button>
                   </a>
-                </SettingRow>
-              </div>
-            </div>
+                </SysRow>
+              </SettingGroup>
+            </>
           )}
-        </motion.div>
+            </motion.div>
+          </div>
+
+          <aside className="hidden w-52 shrink-0 xl:block">
+            <PageOutline scrollRef={scrollRef} contentKey={activeSection} tt={tt} />
+          </aside>
+        </div>
       </div>
 
       <Modal
@@ -1243,5 +1306,6 @@ export default function SystemSettingsPage({
       {confirmElement}
       <NoticeToast data={notice} onClose={closeNotice} />
     </div>
+    </SysRowContext.Provider>
   )
 }

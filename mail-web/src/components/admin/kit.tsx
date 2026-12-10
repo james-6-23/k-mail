@@ -259,7 +259,7 @@ export function SearchInput({
           if (e.key === 'Enter') onSubmit?.()
         }}
         placeholder={placeholder}
-        className="h-9 w-full rounded-full border border-transparent bg-surface-2 pl-9 pr-8 text-[13px] text-fg placeholder:text-fg-3 transition-all focus:border-line-strong focus:bg-surface focus:outline-none"
+        className="h-9 w-full rounded-xl border border-line-strong bg-surface pl-9 pr-8 text-[13px] text-fg placeholder:text-fg-3 transition-[border-color,box-shadow] hover:border-fg-3/50 focus:border-accent focus:outline-none focus:ring-3 focus:ring-accent/15"
       />
       {value && (
         <button
@@ -281,10 +281,23 @@ export function SearchInput({
 /* 表格                                                                */
 /* ------------------------------------------------------------------ */
 
-export function Table({ children, className }: { children: React.ReactNode; className?: string }) {
+export function Table({
+  children,
+  className,
+  tableClassName,
+}: {
+  children: React.ReactNode
+  className?: string
+  tableClassName?: string
+}) {
+  // rc-group 自带 overflow: hidden 用来裁圆角，横向滚动要放在内层
   return (
-    <div className={cn('rc-group overflow-x-auto', className)}>
-      <table className="w-full min-w-max border-collapse text-left text-[12.5px]">{children}</table>
+    <div className={cn('rc-group', className)}>
+      <div className="overflow-x-auto">
+        <table className={cn('w-full min-w-max border-collapse text-left text-[12.5px]', tableClassName)}>
+          {children}
+        </table>
+      </div>
     </div>
   )
 }

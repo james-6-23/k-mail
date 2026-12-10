@@ -114,6 +114,21 @@ const settingService = {
 		return settingRow;
 	},
 
+	// 运行环境概览：只返回绑定是否存在与域名，不含任何密钥
+	async runtime(c) {
+		const { resendTokens, domainList } = await this.query(c);
+		return {
+			d1: !!c.env.db,
+			kv: !!c.env.kv,
+			r2: !!c.env.r2,
+			ai: !!c.env.ai,
+			cfEmail: !!c.env.email,
+			resend: Object.values(resendTokens || {}).some(Boolean),
+			storageType: await r2Service.storageType(c),
+			domains: (domainList || []).map(item => String(item).replace(/^@/, ''))
+		};
+	},
+
 	async set(c, params) {
 		const settingData = await this.query(c);
 		let resendTokens = { ...settingData.resendTokens, ...params.resendTokens };

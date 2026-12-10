@@ -336,6 +336,7 @@ export function Workspace({
   const pendingEmailDeletesRef = useRef(new Map<number, PendingEmailDelete>())
   const emailDeleteSeqRef = useRef(0)
   const lastAdminViewRef = useRef<AdminView | null>(null)
+  const adminNavRef = useRef<HTMLElement>(null)
 
   const isCrispOpaque = uiPrefs.visualStyle === 'crispStudio'
   // “全部收件”用表格 + 抽屉详情；其余标签页是左右分栏。
@@ -441,6 +442,18 @@ export function Workspace({
       setSysMenuOpen(true)
     }
   }, [view, sysSection])
+
+  // 小屏幕管理导航横向滚动时，把当前页对应的菜单项滚到可见处
+  useEffect(() => {
+    const strip = adminNavRef.current
+    if (!strip || strip.scrollWidth <= strip.clientWidth) return
+    const active = strip.querySelector<HTMLElement>('[data-active="true"]')
+    if (!active) return
+    strip.scrollTo({
+      left: active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2,
+      behavior: 'smooth',
+    })
+  }, [view])
 
   useEffect(() => {
     const onHashChange = () => {
@@ -2440,7 +2453,10 @@ export function Workspace({
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
                   {/* 访问管理后台时，左侧展示 Raycast 多彩管理子导航栏（含系统设置二级菜单） */}
                   {activeAdminView.group === 'admin' && adminViews.length > 0 && (
-                    <aside className="rc-vibrancy-sidebar flex shrink-0 select-none gap-1 overflow-x-auto border-b border-line p-2 md:w-[228px] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:p-2.5">
+                    <aside
+                      ref={adminNavRef}
+                      className="admin-nav-strip rc-vibrancy-sidebar relative flex shrink-0 select-none gap-1 overflow-x-auto border-b border-line p-2 md:w-[228px] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:p-2.5"
+                    >
                       <div className="mb-1 hidden px-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-fg-3 md:block">
                         {t('navAdmin')}
                       </div>
@@ -2656,9 +2672,10 @@ export function Workspace({
 
                   {/* 第 2 层：ModelProbe 同款搜索框 + 文件夹胶囊 + 快速筛选胶囊 + 多选/刷新栏 */}
                   <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/20 px-3.5 py-2">
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    {/* 小屏幕上拆成三行：搜索 / 文件夹 / 快速筛选 + 操作按钮 */}
+                    <div className="contents md:flex md:min-w-0 md:flex-1 md:flex-wrap md:items-center md:gap-2">
                       {/* 主搜索框 */}
-                      <div className="relative w-full sm:w-[236px]">
+                      <div className="relative w-full md:w-[236px]">
                         <Search
                           className={cn(
                             'pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 transition-colors',
@@ -2692,7 +2709,7 @@ export function Workspace({
                       </div>
 
                       {/* 收件箱 / 全部收件 / 星标 / 已发送 分段胶囊 */}
-                      <div className="seg-track">
+                      <div className="seg-track seg-track-scroll max-md:w-full">
                         {navItems.map((item) => (
                           <button
                             key={item.id}
@@ -2713,7 +2730,7 @@ export function Workspace({
 
                       {/* 全部 / 仅未读 / 验证码 / 含附件 快速过滤胶囊（草稿箱不需要） */}
                       {tab !== 'drafts' && (
-                      <div className="seg-track hidden sm:inline-flex">
+                      <div className="seg-track">
                         {(
                           [
                             { id: 'all' as MailQuickFilter, label: t('filterAll') },
@@ -2749,7 +2766,7 @@ export function Workspace({
                     </div>
 
                     {/* 多选批量操作 & 刷新按钮 */}
-                    <div className={cn('flex shrink-0 items-center gap-1.5', tab === 'drafts' && '!hidden')}>
+                    <div className={cn('ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5', tab === 'drafts' && '!hidden')}>
                       {batchMode && (
                         <>
                           <button
@@ -2795,13 +2812,14 @@ export function Workspace({
                             setBatchMode((v) => !v)
                             setBatchIds(new Set())
                           }}
+                          title={batchMode ? t('batchExit') : t('batchSelect')}
                           className={cn(
                             'rc-pill-btn h-7 px-2.5 text-[11.5px]',
                             batchMode && 'border-accent/50 bg-accent-soft text-accent-ink'
                           )}
                         >
                           <CheckSquare className="h-3.5 w-3.5" />
-                          <span>{batchMode ? t('batchExit') : t('batchSelect')}</span>
+                          <span className="hidden sm:inline">{batchMode ? t('batchExit') : t('batchSelect')}</span>
                         </button>
                       )}
 

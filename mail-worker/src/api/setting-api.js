@@ -13,6 +13,11 @@ app.get('/setting/query', async (c) => {
 	return c.json(result.ok(setting));
 });
 
+app.get('/setting/runtime', async (c) => {
+	const runtime = await settingService.runtime(c);
+	return c.json(result.ok(runtime));
+});
+
 app.get('/setting/websiteConfig', async (c) => {
 	const setting = await settingService.websiteConfig(c);
 	return c.json(result.ok(setting));

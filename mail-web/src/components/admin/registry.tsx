@@ -61,7 +61,7 @@ export const ADMIN_VIEWS: AdminViewDef[] = [
     perm: 'reg-key:query',
     group: 'admin',
     icon: KeyRound,
-    label: { zh: '注册密钥', en: 'Invite Codes' },
+    label: { zh: '注册码', en: 'Invite Codes' },
     Component: lazy(() => import('./RegKeysPage')),
   },
   {

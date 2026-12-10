@@ -45,7 +45,7 @@ export function RoleFormModal({
       title={target.mode === 'add' ? tt('addTitle') : tt('editTitle')}
       description={target.mode === 'set' ? target.role.name : undefined}
       icon={<ShieldCheck className="h-5 w-5" />}
-      maxWidth="max-w-xl"
+      maxWidth="max-w-xl lg:max-w-5xl"
     >
       <RoleForm
         target={target}
@@ -100,6 +100,14 @@ function RoleForm({
   // 以角色原始 permIds 为准，树加载完成后再展开为叶子集合
   const checked = useMemo(() => idsToCheckedLeaves(tree, checkedIds), [tree, checkedIds])
   const allExpanded = tree.length > 0 && tree.every((n) => !n.children?.length || expanded.has(n.permId))
+  const leafIds = useMemo(() => {
+    const ids = new Set<number>()
+    const walk = (nodes: PermNode[]) =>
+      nodes.forEach((node) => (node.children?.length ? walk(node.children) : ids.add(node.permId)))
+    walk(tree)
+    return ids
+  }, [tree])
+  const leafTotal = leafIds.size
 
   const save = async () => {
     if (saving) return
@@ -172,44 +180,53 @@ function RoleForm({
 
   return (
     <div>
-      <div className="-mx-6 max-h-[min(66vh,640px)] space-y-5 overflow-y-auto px-6 pb-1">
-        <div className="grid gap-4 sm:grid-cols-[1fr_120px]">
-          <Field label={tt('roleName')}>
+      <div className="-mx-6 max-h-[min(66vh,640px)] overflow-y-auto px-6 pb-1 lg:grid lg:max-h-none lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-7 lg:overflow-visible">
+        <div className="space-y-5 lg:-mx-1.5 lg:max-h-[min(68vh,620px)] lg:overflow-y-auto lg:px-1.5 lg:pb-1">
+          <div className="grid gap-4 sm:grid-cols-[1fr_120px]">
+            <Field label={tt('roleName')}>
+              <Input
+                value={name}
+                maxLength={12}
+                autoFocus
+                placeholder={tt('roleNamePh')}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={onEnter}
+              />
+            </Field>
+            <Field label={tt('sort')}>
+              <NumberInput value={sort} onChange={setSort} min={0} max={9999} placeholder={tt('sort')} size="md" />
+            </Field>
+          </div>
+
+          <Field label={tt('description')}>
             <Input
-              value={name}
-              maxLength={12}
-              autoFocus
-              placeholder={tt('roleNamePh')}
-              onChange={(e) => setName(e.target.value)}
+              value={description}
+              maxLength={30}
+              placeholder={tt('descriptionPh')}
+              onChange={(e) => setDescription(e.target.value)}
               onKeyDown={onEnter}
             />
           </Field>
-          <Field label={tt('sort')}>
-            <NumberInput value={sort} onChange={setSort} min={0} max={9999} placeholder={tt('sort')} size="md" />
+
+          <Field label={tt('banEmail')} hint={tt('banEmailHint')}>
+            <BanEmailInput value={banEmail} onChange={setBanEmail} tt={tt} />
+          </Field>
+
+          <Field label={tt('availDomain')} hint={tt('availDomainHint')}>
+            <DomainPicker value={availDomain} onChange={setAvailDomain} options={domainOptions} tt={tt} />
           </Field>
         </div>
 
-        <Field label={tt('description')}>
-          <Input
-            value={description}
-            maxLength={30}
-            placeholder={tt('descriptionPh')}
-            onChange={(e) => setDescription(e.target.value)}
-            onKeyDown={onEnter}
-          />
-        </Field>
-
-        <Field label={tt('banEmail')} hint={tt('banEmailHint')}>
-          <BanEmailInput value={banEmail} onChange={setBanEmail} tt={tt} />
-        </Field>
-
-        <Field label={tt('availDomain')} hint={tt('availDomainHint')}>
-          <DomainPicker value={availDomain} onChange={setAvailDomain} options={domainOptions} tt={tt} />
-        </Field>
-
-        <div>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[13px] font-medium text-fg-2">{tt('perms')}</span>
+        <div className="mt-5 flex min-h-0 flex-col lg:mt-0 lg:max-h-[min(68vh,620px)]">
+          <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
+            <span className="text-[13px] font-medium text-fg-2">
+              {tt('perms')}
+              {!treeLoading && leafTotal > 0 && (
+                <span className="ml-2 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] tabular-nums text-accent">
+                  {[...checked].filter((id) => leafIds.has(id)).length} / {leafTotal}
+                </span>
+              )}
+            </span>
             <Segmented<'expand' | 'collapse'>
               value={allExpanded ? 'expand' : 'collapse'}
               onChange={(v) =>
@@ -221,7 +238,7 @@ function RoleForm({
               ]}
             />
           </div>
-          <div className="rounded-2xl border border-line bg-surface p-1.5">
+          <div className="min-h-0 flex-1 rounded-2xl border border-line bg-surface p-1.5 lg:overflow-y-auto">
             {treeLoading ? (
               <div className="flex items-center justify-center py-10">
                 <Loader2 className="h-5 w-5 animate-spin text-accent" />

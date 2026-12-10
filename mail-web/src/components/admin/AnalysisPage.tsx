@@ -1,7 +1,20 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import dayjs from 'dayjs'
 import { toast } from 'sonner'
-import { ArrowDownRight, ArrowUpRight, AtSign, BarChart3, Inbox, Minus, RefreshCw, Send, UserRound } from 'lucide-react'
+import { getInstanceByDom } from 'echarts/core'
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  AtSign,
+  Ban,
+  BarChart3,
+  Inbox,
+  Mails,
+  Minus,
+  RefreshCw,
+  Send,
+  UserRound,
+} from 'lucide-react'
 import { http } from '@/lib/api'
 import { useTheme } from '@/lib/theme'
 import { ACCENT_SWATCHES, useUiPreferences } from '@/lib/preferences'
@@ -13,29 +26,33 @@ import { EChart, graphic, type ChartClickParams, type ChartOption, type ChartSiz
 const DICT = {
   zh: {
     title: '数据分析',
-    desc: '站点收发件、邮箱与用户的整体概况，趋势统计截至昨天的最近 15 天（时区：{tz}）',
+    desc: '顶部卡片为累计总数，趋势统计截至昨天的最近 {n} 天（时区：{tz}）',
     refresh: '刷新',
     updatedAt: '更新于 {time}',
     autoOff: '不自动刷新',
     auto1: '每 1 分钟刷新',
     auto5: '每 5 分钟刷新',
-    totalReceived: '收件数量',
-    totalSent: '发送数量',
-    totalMailboxes: '邮箱数量',
-    totalUsers: '用户数量',
+    totalReceived: '累计收件',
+    totalSent: '累计发件',
+    totalMailboxes: '邮箱总数',
+    totalUsers: '用户总数',
     active: '正常',
     deleted: '删除',
     yesterdayNew: '昨日新增',
     vsPrev: '较前一日',
+    activeRate: '正常占比',
+    activeRateTip: '正常邮箱占全部邮箱的比例',
     flat: '持平',
     viewDetail: '点击查看',
     emailSource: '邮件来源',
-    emailSourceDesc: '收件最多的前 6 个发件人 · 点击扇区查看其邮件',
+    emailSourceDesc: '累计收件最多的前 6 个发件人 · 点击查看其邮件',
+    sourceTotal: '合计',
     userGrowth: '用户增长',
-    userGrowthDesc: '最近 15 天每日新增用户',
+    userGrowthDesc: '最近 {n} 天每日新增用户',
     emailGrowth: '邮件增长',
-    emailGrowthDesc: '最近 15 天每日收发件 · 点击柱子查看当天邮件',
-    sum: '合计',
+    emailGrowthDesc: '最近 {n} 天每日收发件 · 点击柱子查看当天邮件',
+    range: '近 {n} 天',
+    newUsers: '新增',
     avg: '日均',
     received: '收件',
     sent: '发件',
@@ -45,42 +62,55 @@ const DICT = {
     vsYesterday: '较昨日',
     yesterdayReceived: '昨日收件',
     yesterdaySent: '昨日发件',
-    periodReceived: '15 天收件',
-    periodSent: '15 天发件',
+    periodReceived: '近 {n} 天收件',
+    periodSent: '近 {n} 天发件',
     ratio: '收发占比',
     emailReceived: '接收',
     emailSent: '发送',
     growthTotalUsers: '新增用户',
-    noData: '暂无数据',
+    emptyUsers: '近 {n} 天暂无新用户',
+    emptyUsersHint: '有新用户注册后，这里会显示每日趋势',
+    emptyEmails: '近 {n} 天暂无收发邮件',
+    emptyEmailsHint: '收到或发出邮件后，这里会显示每日趋势',
+    emptySource: '暂无收件来源',
+    emptySourceHint: '收到邮件后，这里会显示主要发件人',
+    sendDisabled: '发件功能未启用',
+    sendDisabledHint: '可在系统设置中开启邮件发送',
+    sendEmpty: '暂无发件数据',
+    sendEmptyHint: '今日及近 {n} 天均未发送邮件',
     loadFailed: '加载失败',
     loadFailedDesc: '无法获取统计数据，请稍后重试',
     retry: '重试',
   },
   en: {
     title: 'Analytics',
-    desc: 'Overview of mail, addresses and users. Trends cover the 15 days up to yesterday (time zone: {tz})',
+    desc: 'Top cards show all-time totals. Trends cover the {n} days up to yesterday (time zone: {tz})',
     refresh: 'Refresh',
     updatedAt: 'Updated {time}',
     autoOff: 'No auto refresh',
     auto1: 'Every 1 min',
     auto5: 'Every 5 min',
-    totalReceived: 'Total Received',
-    totalSent: 'Total Sent',
-    totalMailboxes: 'Email Addresses',
+    totalReceived: 'All-time Received',
+    totalSent: 'All-time Sent',
+    totalMailboxes: 'Total Addresses',
     totalUsers: 'Total Users',
     active: 'Active',
     deleted: 'Deleted',
     yesterdayNew: 'Yesterday',
     vsPrev: 'vs. day before',
+    activeRate: 'Active rate',
+    activeRateTip: 'Share of addresses that are active',
     flat: 'Flat',
     viewDetail: 'Click to view',
     emailSource: 'Email Source',
-    emailSourceDesc: 'Top 6 senders · click a slice to view their mail',
+    emailSourceDesc: 'Top 6 senders of all time · click to view their mail',
+    sourceTotal: 'Total',
     userGrowth: 'User Growth',
-    userGrowthDesc: 'New users per day over the last 15 days',
+    userGrowthDesc: 'New users per day over the last {n} days',
     emailGrowth: 'Email Growth',
-    emailGrowthDesc: 'Mail per day over the last 15 days · click a bar to view that day',
-    sum: 'Total',
+    emailGrowthDesc: 'Mail per day over the last {n} days · click a bar to view that day',
+    range: 'Last {n}d',
+    newUsers: 'New',
     avg: 'Avg/day',
     received: 'Received',
     sent: 'Sent',
@@ -90,13 +120,22 @@ const DICT = {
     vsYesterday: 'vs. yesterday',
     yesterdayReceived: 'Received yesterday',
     yesterdaySent: 'Sent yesterday',
-    periodReceived: 'Received (15d)',
-    periodSent: 'Sent (15d)',
+    periodReceived: 'Received ({n}d)',
+    periodSent: 'Sent ({n}d)',
     ratio: 'Received / sent',
     emailReceived: 'Received',
     emailSent: 'Sent',
     growthTotalUsers: 'New users',
-    noData: 'No data',
+    emptyUsers: 'No new users in the last {n} days',
+    emptyUsersHint: 'Daily sign-ups will show up here',
+    emptyEmails: 'No mail in the last {n} days',
+    emptyEmailsHint: 'Daily received and sent mail will show up here',
+    emptySource: 'No senders yet',
+    emptySourceHint: 'Top senders will show up once mail arrives',
+    sendDisabled: 'Sending is disabled',
+    sendDisabledHint: 'Enable email sending in System Settings',
+    sendEmpty: 'No sending activity',
+    sendEmptyHint: 'Nothing sent today or in the last {n} days',
     loadFailed: 'Failed to load',
     loadFailedDesc: 'Could not fetch analytics data. Please try again later.',
     retry: 'Retry',
@@ -174,6 +213,8 @@ const DARK: Palette = {
 
 const AUTO_REFRESH_KEY = 'kmail_analysis_auto_refresh'
 type AutoRefresh = 0 | 60 | 300
+/** 后端趋势统计默认天数，实际以返回数据长度为准 */
+const DEFAULT_DAYS = 15
 
 function escapeHtml(text: string) {
   return text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)
@@ -190,6 +231,17 @@ function sum(values: number[]) {
 
 function formatAvg(value: number) {
   return value >= 10 || Number.isInteger(value) ? Math.round(value).toLocaleString() : value.toFixed(1)
+}
+
+/** 填充 {n} 等占位符 */
+function fill(text: string, vars: Record<string, string | number>) {
+  return text.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m))
+}
+
+function formatPct(value: number, total: number) {
+  if (total <= 0) return '0%'
+  const pct = (value / total) * 100
+  return `${pct >= 10 || Number.isInteger(pct) ? Math.round(pct) : pct.toFixed(1)}%`
 }
 
 /** 跳转到其他管理页（带筛选参数） */
@@ -333,11 +385,14 @@ function StatCard({
       {series ? (
         <Sparkline values={series} className="mt-2" />
       ) : (
-        <div className="mt-3.5 mb-1.5 h-1.5 overflow-hidden rounded-full bg-surface-3">
-          <div
-            className="h-full rounded-full bg-emerald-500 transition-[width] duration-700 dark:bg-emerald-400"
-            style={{ width: `${activeRatio}%` }}
-          />
+        // 无趋势数据时用占比条占据与迷你折线相同的高度，保证卡片对齐
+        <div className="mt-2 flex h-8 items-center" title={tt('activeRateTip')}>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-[width] duration-700 dark:bg-emerald-400"
+              style={{ width: `${activeRatio}%` }}
+            />
+          </div>
         </div>
       )}
 
@@ -354,11 +409,18 @@ function StatCard({
             <span className="font-semibold text-fg-2 tabular-nums">{deleted.toLocaleString()}</span>
           </span>
         </span>
-        {series && (
+        {series ? (
           <span className="inline-flex items-center gap-1.5" title={tt('vsPrev')}>
             {tt('yesterdayNew')}
             <span className="font-semibold text-fg-2 tabular-nums">{last.toLocaleString()}</span>
             <Delta current={last} previous={prev} tt={tt} />
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5" title={tt('activeRateTip')}>
+            {tt('activeRate')}
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-1.5 py-px text-[11px] font-semibold text-emerald-700 tabular-nums dark:bg-emerald-500/15 dark:text-emerald-300">
+              {formatPct(active, total)}
+            </span>
           </span>
         )}
       </div>
@@ -403,15 +465,155 @@ function Metric({ label, value }: { label: string; value: number }) {
   )
 }
 
+/** 统计范围标签，例如「近 15 天」 */
+function RangeTag({ days, tt }: { days: number; tt: TT }) {
+  return (
+    <span className="inline-flex items-center rounded-full bg-surface-2 px-1.5 py-px text-[11px] font-medium text-fg-3">
+      {fill(tt('range'), { n: days })}
+    </span>
+  )
+}
+
+/** 卡片内空状态，占满图表区域以保持卡片高度 */
+function ChartEmpty({
+  icon,
+  title,
+  hint,
+  className,
+}: {
+  icon: React.ReactNode
+  title: string
+  hint?: string
+  className?: string
+}) {
+  return (
+    <div className={cn('flex h-full flex-col items-center justify-center px-6 text-center', className)}>
+      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2 text-fg-3">{icon}</div>
+      <div className="mt-3 text-[13px] font-medium text-fg-2">{title}</div>
+      {hint && <div className="mt-1 max-w-[260px] text-[11.5px] leading-relaxed text-fg-3">{hint}</div>}
+    </div>
+  )
+}
+
+/** 邮件来源环形图：中心显示合计，HTML 图例显示数量与占比，悬停与扇区联动 */
+function SourceDonut({
+  senders,
+  colors,
+  build,
+  onPick,
+  tt,
+}: {
+  senders: Array<{ name: string; value: number }>
+  colors: string[]
+  build: (size: ChartSize) => ChartOption
+  /** 不传则图例不可点击 */
+  onPick?: (name: string) => void
+  tt: TT
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [active, setActive] = useState<number | null>(null)
+  const total = sum(senders.map((s) => s.value))
+  const current = active !== null ? senders[active] : undefined
+
+  const getChart = () => {
+    const el = wrapRef.current?.firstElementChild
+    return el instanceof HTMLElement ? getInstanceByDom(el) : undefined
+  }
+
+  // 扇区悬停 → 同步图例与中心文字
+  useEffect(() => {
+    const chart = getChart()
+    if (!chart) return
+    const over = (p: unknown) => setActive((p as { dataIndex: number }).dataIndex)
+    const out = () => setActive(null)
+    chart.on('mouseover', over)
+    chart.on('mouseout', out)
+    chart.on('globalout', out)
+    return () => {
+      if (chart.isDisposed()) return
+      chart.off('mouseover', over)
+      chart.off('mouseout', out)
+      chart.off('globalout', out)
+    }
+  }, [])
+
+  const focus = (index: number | null) => {
+    const chart = getChart()
+    if (chart && active !== null) chart.dispatchAction({ type: 'downplay', seriesIndex: 0, dataIndex: active })
+    if (chart && index !== null) chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: index })
+    setActive(index)
+  }
+
+  return (
+    <div className="@container/pie flex flex-1 flex-col">
+      <div className="flex flex-1 flex-col gap-1 @sm/pie:flex-row @sm/pie:items-center">
+        <div ref={wrapRef} className="relative h-[190px] shrink-0 @sm/pie:h-full @sm/pie:min-h-[220px] @sm/pie:w-[46%]">
+          <EChart build={build} onClick={onPick ? (p) => onPick(p.name) : undefined} />
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+            <span className="max-w-[92px] truncate text-[11px] text-fg-3">
+              {current ? current.name.trim() || '—' : tt('sourceTotal')}
+            </span>
+            <span className="mt-0.5 text-xl font-semibold leading-tight tracking-tight text-fg tabular-nums">
+              {(current ? current.value : total).toLocaleString()}
+            </span>
+            {current && (
+              <span className="mt-0.5 text-[11px] font-medium text-fg-3 tabular-nums">{formatPct(current.value, total)}</span>
+            )}
+          </div>
+        </div>
+        <ul className="min-w-0 flex-1 space-y-0.5 px-1 pb-1 @sm/pie:pr-3">
+          {senders.map((s, i) => {
+            const name = s.name.trim() || '—'
+            return (
+              <li
+                key={`${s.name}-${i}`}
+                role={onPick ? 'button' : undefined}
+                tabIndex={onPick ? 0 : undefined}
+                title={onPick ? `${name} · ${tt('viewDetail')}` : name}
+                onMouseEnter={() => focus(i)}
+                onMouseLeave={() => focus(null)}
+                onFocus={() => focus(i)}
+                onBlur={() => focus(null)}
+                onClick={() => onPick?.(s.name)}
+                onKeyDown={(e) => {
+                  if (onPick && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault()
+                    onPick(s.name)
+                  }
+                }}
+                className={cn(
+                  'flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                  active === i && 'bg-surface-2',
+                  onPick && 'cursor-pointer'
+                )}
+              >
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: colors[i % colors.length] }} />
+                <span className={cn('min-w-0 flex-1 truncate', active === i ? 'text-fg' : 'text-fg-2')}>{name}</span>
+                <span className="font-semibold text-fg tabular-nums">{s.value.toLocaleString()}</span>
+                <span className="w-10 shrink-0 text-right text-[11px] text-fg-3 tabular-nums">{formatPct(s.value, total)}</span>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
 function SendOverview({
   today,
   receive,
   send,
+  days,
+  sendEnabled,
   tt,
 }: {
   today: number
   receive: number[]
   send: number[]
+  days: number
+  /** 站点是否开启发件（config.send === 0） */
+  sendEnabled: boolean
   tt: TT
 }) {
   const shown = useCountUp(today)
@@ -421,28 +623,43 @@ function SendOverview({
   const periodSend = sum(send)
   const periodTotal = periodReceive + periodSend
   const receivePct = periodTotal > 0 ? Math.round((periodReceive / periodTotal) * 100) : 0
+  const idle = !sendEnabled || (today === 0 && periodSend === 0)
 
   const items = [
     { label: tt('yesterdayReceived'), value: yReceive },
     { label: tt('yesterdaySent'), value: ySend },
-    { label: tt('periodReceived'), value: periodReceive },
-    { label: tt('periodSent'), value: periodSend },
+    { label: fill(tt('periodReceived'), { n: days }), value: periodReceive },
+    { label: fill(tt('periodSent'), { n: days }), value: periodSend },
   ]
 
   return (
     <div className="flex h-full flex-col px-2 pb-2">
-      <div className="rounded-xl bg-accent-soft px-4 py-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-accent-ink">{tt('sentToday')}</span>
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-fg-3">
-            {tt('vsYesterday')}
-            <Delta current={today} previous={ySend} tt={tt} />
-          </span>
+      {idle ? (
+        <div className="flex items-center gap-3 rounded-xl border border-dashed border-line-strong px-3.5 py-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-fg-3">
+            {sendEnabled ? <Send className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
+          </div>
+          <div className="min-w-0">
+            <div className="text-[12.5px] font-medium text-fg-2">{tt(sendEnabled ? 'sendEmpty' : 'sendDisabled')}</div>
+            <div className="mt-0.5 text-[11px] text-fg-3">
+              {sendEnabled ? fill(tt('sendEmptyHint'), { n: days }) : tt('sendDisabledHint')}
+            </div>
+          </div>
         </div>
-        <div className="mt-1 text-[28px] font-semibold leading-tight tracking-tight text-fg tabular-nums">
-          {shown.toLocaleString()}
+      ) : (
+        <div className="rounded-xl bg-accent-soft px-4 py-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-accent-ink">{tt('sentToday')}</span>
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-fg-3">
+              {tt('vsYesterday')}
+              <Delta current={today} previous={ySend} tt={tt} />
+            </span>
+          </div>
+          <div className="mt-1 text-[28px] font-semibold leading-tight tracking-tight text-fg tabular-nums">
+            {shown.toLocaleString()}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="mt-3 grid grid-cols-2 gap-2">
         {items.map((item) => (
@@ -532,7 +749,7 @@ function AnalysisSkeleton() {
 /* 页面                                                                */
 /* ------------------------------------------------------------------ */
 
-export default function AnalysisPage({ lang, hasPerm }: AdminPageProps) {
+export default function AnalysisPage({ lang, config, hasPerm }: AdminPageProps) {
   const tt = pick(lang, DICT)
   const { isDark } = useTheme()
   const { accentColor } = useUiPreferences()
@@ -618,6 +835,7 @@ export default function AnalysisPage({ lang, hasPerm }: AdminPageProps) {
       receive: receiveDays.map((d) => toNum(d.total)),
       send: sendDays.map((d) => toNum(d.total)),
       daySendTotal: toNum(data.daySendTotal),
+      days: receiveDays.length || userDays.length || DEFAULT_DAYS,
     }
   }, [data])
 
@@ -633,67 +851,29 @@ export default function AnalysisPage({ lang, hasPerm }: AdminPageProps) {
     [palette, fontFamily]
   )
 
+  // 图例与数值由 SourceDonut 以 HTML 渲染，这里只画环
   const buildPie = useCallback(
-    ({ width }: ChartSize): ChartOption => {
-      const wide = width >= 440
-      return {
-        textStyle: { fontFamily },
-        color: palette.pie,
-        tooltip: {
-          ...tooltipBase,
-          trigger: 'item',
-          formatter: (p: unknown) => {
-            const item = p as { marker: string; name: string; value: number; percent: number }
-            return `${item.marker} ${escapeHtml(item.name)}：<b>${item.value}</b> (${item.percent}%)`
-          },
+    (): ChartOption => ({
+      textStyle: { fontFamily },
+      color: palette.pie,
+      series: [
+        {
+          name: tt('emailSource'),
+          type: 'pie',
+          radius: ['64%', '88%'],
+          center: ['50%', '50%'],
+          avoidLabelOverlap: false,
+          cursor: canViewMail ? 'pointer' : 'default',
+          itemStyle: { borderRadius: 6, borderColor: palette.pieBorder, borderWidth: 2 },
+          label: { show: false },
+          labelLine: { show: false },
+          emphasis: { scale: true, scaleSize: 5, label: { show: false } },
+          data: derived?.senders ?? [],
         },
-        legend: wide
-          ? {
-              type: 'scroll',
-              orient: 'vertical',
-              right: 12,
-              top: 'middle',
-              icon: 'circle',
-              itemWidth: 8,
-              itemHeight: 8,
-              itemGap: 12,
-              pageIconColor: palette.text2,
-              pageIconInactiveColor: palette.lineStrong,
-              pageTextStyle: { color: palette.text3 },
-              textStyle: { color: palette.text2, fontSize: 11.5, width: Math.max(80, width * 0.4 - 40), overflow: 'truncate' },
-            }
-          : {
-              type: 'scroll',
-              orient: 'horizontal',
-              bottom: 0,
-              left: 'center',
-              icon: 'circle',
-              itemWidth: 8,
-              itemHeight: 8,
-              pageIconColor: palette.text2,
-              pageIconInactiveColor: palette.lineStrong,
-              pageTextStyle: { color: palette.text3 },
-              textStyle: { color: palette.text2, fontSize: 11.5, width: 110, overflow: 'truncate' },
-            },
-        series: [
-          {
-            name: tt('emailSource'),
-            type: 'pie',
-            radius: wide ? ['46%', '72%'] : ['38%', '62%'],
-            center: wide ? ['32%', '50%'] : ['50%', '44%'],
-            avoidLabelOverlap: false,
-            cursor: canViewMail ? 'pointer' : 'default',
-            itemStyle: { borderRadius: 6, borderColor: palette.pieBorder, borderWidth: 2 },
-            label: { show: false },
-            labelLine: { show: false },
-            emphasis: { scale: true, scaleSize: 5, label: { show: false } },
-            data: derived?.senders ?? [],
-          },
-        ],
-      }
-    },
+      ],
+    }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [derived, palette, tooltipBase, fontFamily, lang, canViewMail]
+    [derived, palette, fontFamily, lang, canViewMail]
   )
 
   const buildLine = useCallback(
@@ -832,14 +1012,11 @@ export default function AnalysisPage({ lang, hasPerm }: AdminPageProps) {
     [derived, palette, tooltipBase, fontFamily, isDark, lang, canViewMail]
   )
 
-  const onPieClick = useCallback(
-    (p: ChartClickParams) => {
-      const name = (p.name || '').trim()
-      if (!canViewMail || !name) return
-      goTo('all-email', { sender: name, status: 'receive' })
-    },
-    [canViewMail]
-  )
+  const onPickSender = useCallback((sender: string) => {
+    const name = (sender || '').trim()
+    if (!name) return
+    goTo('all-email', { sender: name, status: 'receive' })
+  }, [])
 
   const onBarClick = useCallback(
     (p: ChartClickParams) => {
@@ -897,12 +1074,13 @@ export default function AnalysisPage({ lang, hasPerm }: AdminPageProps) {
   const userSum = derived ? sum(derived.userY) : 0
   const receiveSum = derived ? sum(derived.receive) : 0
   const sendSum = derived ? sum(derived.send) : 0
-  const days = derived?.userY.length || 15
+  const days = derived?.days ?? DEFAULT_DAYS
+  const sendEnabled = config.send === 0
 
   return (
     <PageShell
       title={tt('title')}
-      description={tt('desc').replace('{tz}', timeZone)}
+      description={fill(tt('desc'), { n: days, tz: timeZone })}
       actions={
         data && (
           <>
@@ -961,50 +1139,85 @@ export default function AnalysisPage({ lang, hasPerm }: AdminPageProps) {
           </div>
 
           <div className="grid grid-cols-1 gap-3 @4xl:grid-cols-5">
-            <ChartCard title={tt('emailSource')} description={tt('emailSourceDesc')} className="@4xl:col-span-2">
+            <ChartCard
+              title={tt('emailSource')}
+              description={tt('emailSourceDesc')}
+              className="@4xl:col-span-2"
+              bodyClassName="flex h-auto min-h-[260px] flex-1 flex-col sm:h-auto sm:min-h-[290px]"
+            >
               {derived.senders.length ? (
-                <EChart build={buildPie} onClick={onPieClick} />
+                <SourceDonut
+                  senders={derived.senders}
+                  colors={palette.pie}
+                  build={buildPie}
+                  onPick={canViewMail ? onPickSender : undefined}
+                  tt={tt}
+                />
               ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-2 text-fg-3">
-                  <Inbox className="h-6 w-6" strokeWidth={1.6} />
-                  <span className="text-[13px]">{tt('noData')}</span>
-                </div>
+                <ChartEmpty
+                  className="flex-1"
+                  icon={<Inbox className="h-5 w-5" strokeWidth={1.7} />}
+                  title={tt('emptySource')}
+                  hint={tt('emptySourceHint')}
+                />
               )}
             </ChartCard>
             <ChartCard
               title={tt('userGrowth')}
-              description={tt('userGrowthDesc')}
+              description={fill(tt('userGrowthDesc'), { n: days })}
               className="@4xl:col-span-3"
               extra={
-                <>
-                  <Metric label={tt('sum')} value={userSum} />
-                  <span>
-                    {tt('avg')} <span className="font-semibold text-fg tabular-nums">{formatAvg(userSum / days)}</span>
-                  </span>
-                </>
+                userSum > 0 && (
+                  <>
+                    <RangeTag days={days} tt={tt} />
+                    <Metric label={tt('newUsers')} value={userSum} />
+                    <span>
+                      {tt('avg')} <span className="font-semibold text-fg tabular-nums">{formatAvg(userSum / days)}</span>
+                    </span>
+                  </>
+                )
               }
             >
-              <EChart build={buildLine} />
+              {userSum > 0 ? (
+                <EChart build={buildLine} />
+              ) : (
+                <ChartEmpty
+                  icon={<UserRound className="h-5 w-5" strokeWidth={1.7} />}
+                  title={fill(tt('emptyUsers'), { n: days })}
+                  hint={tt('emptyUsersHint')}
+                />
+              )}
             </ChartCard>
           </div>
 
           <div className="grid grid-cols-1 gap-3 @4xl:grid-cols-5">
             <ChartCard
               title={tt('emailGrowth')}
-              description={tt('emailGrowthDesc')}
+              description={fill(tt('emailGrowthDesc'), { n: days })}
               className="@4xl:col-span-3"
               extra={
-                <>
-                  <Metric label={tt('received')} value={receiveSum} />
-                  <Metric label={tt('sent')} value={sendSum} />
-                  <span>
-                    {tt('avg')}{' '}
-                    <span className="font-semibold text-fg tabular-nums">{formatAvg((receiveSum + sendSum) / days)}</span>
-                  </span>
-                </>
+                receiveSum + sendSum > 0 && (
+                  <>
+                    <RangeTag days={days} tt={tt} />
+                    <Metric label={tt('received')} value={receiveSum} />
+                    <Metric label={tt('sent')} value={sendSum} />
+                    <span>
+                      {tt('avg')}{' '}
+                      <span className="font-semibold text-fg tabular-nums">{formatAvg((receiveSum + sendSum) / days)}</span>
+                    </span>
+                  </>
+                )
               }
             >
-              <EChart build={buildBar} onClick={onBarClick} />
+              {receiveSum + sendSum > 0 ? (
+                <EChart build={buildBar} onClick={onBarClick} />
+              ) : (
+                <ChartEmpty
+                  icon={<Mails className="h-5 w-5" strokeWidth={1.7} />}
+                  title={fill(tt('emptyEmails'), { n: days })}
+                  hint={tt('emptyEmailsHint')}
+                />
+              )}
             </ChartCard>
             <ChartCard
               title={tt('sendOverview')}
@@ -1012,7 +1225,14 @@ export default function AnalysisPage({ lang, hasPerm }: AdminPageProps) {
               className="@4xl:col-span-2"
               bodyClassName="h-auto flex-1 pt-3 sm:h-auto"
             >
-              <SendOverview today={derived.daySendTotal} receive={derived.receive} send={derived.send} tt={tt} />
+              <SendOverview
+                today={derived.daySendTotal}
+                receive={derived.receive}
+                send={derived.send}
+                days={days}
+                sendEnabled={sendEnabled}
+                tt={tt}
+              />
             </ChartCard>
           </div>
         </div>

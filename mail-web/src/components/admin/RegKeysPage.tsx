@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Brush, Copy, History, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Brush, Clock, Copy, History, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { http } from '@/lib/api'
+import type { Lang } from '@/lib/i18n'
 import { Button } from '@/components/ui'
 import { cn, copyToClipboard } from '@/lib/utils'
 import {
   Badge,
   Checkbox,
+  EmptyState,
   IconAction,
+  LoadingBlock,
   PageShell,
   Pagination,
   SearchInput,
@@ -84,6 +87,9 @@ const DICT = {
     daysLeft: '剩 {n} 天',
     today: '今天到期',
     noRole: '未知身份',
+    emptyDesc: '开启「注册码」后，新用户注册时必须填写有效的注册码。每个注册码可设置可用次数、有效期和注册后获得的身份。',
+    timesLeft: '剩 {n} 次',
+    expiredOn: '已过期',
   },
   en: {
     title: 'Invite codes',
@@ -126,6 +132,9 @@ const DICT = {
     daysLeft: '{n} days left',
     today: 'Expires today',
     noRole: 'Unknown role',
+    emptyDesc: 'When invite codes are required, new users must enter a valid code to register. Each code has a usage limit, expiry and the role users get.',
+    timesLeft: '{n} left',
+    expiredOn: 'Expired',
   },
 }
 
@@ -227,12 +236,18 @@ export default function RegKeysPage({ lang, hasPerm }: AdminPageProps) {
     void load()
   }
 
-  const refresh = () => {
-    codeRef.current = ''
-    setCode('')
-    setPage(1)
-    void load()
-  }
+  const refresh = () => void load()
+
+  // 输入停顿后自动搜索
+  const searchedRef = useRef('')
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      if (codeRef.current.trim() === searchedRef.current) return
+      searchedRef.current = codeRef.current.trim()
+      search()
+    }, 400)
+    return () => window.clearTimeout(id)
+  }, [code])
 
   const copyCode = async (value: string) => {
     if (await copyToClipboard(value)) toast.success(tt('copied'))
@@ -316,11 +331,11 @@ export default function RegKeysPage({ lang, hasPerm }: AdminPageProps) {
     setAddOpen(true)
   }
 
-  const filters: Array<{ key: StatusFilter; label: string }> = [
+  const filters: Array<{ key: StatusFilter; label: string; dot?: string }> = [
     { key: 'all', label: tt('all') },
-    { key: 'active', label: tt('active') },
-    { key: 'exhausted', label: tt('exhausted') },
-    { key: 'expired', label: tt('expired') },
+    { key: 'active', label: tt('active'), dot: 'bg-emerald-500' },
+    { key: 'exhausted', label: tt('exhausted'), dot: 'bg-amber-500' },
+    { key: 'expired', label: tt('expired'), dot: 'bg-red-500' },
   ]
 
   const colSpan = canDelete ? 8 : 7
@@ -356,7 +371,7 @@ export default function RegKeysPage({ lang, hasPerm }: AdminPageProps) {
             onSubmit={search}
             placeholder={tt('search')}
           />
-          <div className="flex flex-wrap items-center gap-1 rounded-full bg-surface-2 p-1">
+          <div className="inline-flex h-9 items-center rounded-xl bg-surface-2 p-0.5">
             {filters.map((f) => (
               <button
                 key={f.key}
@@ -367,132 +382,200 @@ export default function RegKeysPage({ lang, hasPerm }: AdminPageProps) {
                   setSelected(new Set())
                 }}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors cursor-pointer',
-                  status === f.key ? 'bg-surface text-fg shadow-card' : 'text-fg-3 hover:text-fg'
+                  'inline-flex h-full items-center gap-1.5 rounded-[10px] px-3 text-[13px] transition-colors cursor-pointer',
+                  status === f.key ? 'bg-surface font-medium text-fg shadow-card' : 'text-fg-3 hover:text-fg'
                 )}
               >
+                {f.dot && <span className={cn('h-1.5 w-1.5 rounded-full', f.dot)} />}
                 {f.label}
                 <span className="tabular-nums text-fg-3">{counts[f.key]}</span>
               </button>
             ))}
           </div>
-          <Button variant="ghost" size="icon" title={tt('refresh')} onClick={refresh} disabled={loading}>
+          <Button variant="ghost" size="icon" className="ml-auto" title={tt('refresh')} onClick={refresh} disabled={loading}>
             <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
           </Button>
-          {canDelete && selected.size > 0 && (
-            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-              <span className="text-xs text-fg-3">{tt('selected').replace('{n}', String(selected.size))}</span>
-              <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
-                {tt('cancelSelect')}
-              </Button>
-              <Button variant="danger" size="sm" onClick={deleteSelected} disabled={deleting}>
-                <Trash2 className="h-3.5 w-3.5" />
-                {tt('deleteSelected')}
-              </Button>
-            </div>
-          )}
         </>
       }
     >
-      <Table>
-        <THead>
-          {canDelete && (
-            <TH className="w-10">
-              <Checkbox
-                checked={pageAllSelected}
-                indeterminate={pageSomeSelected}
-                disabled={pageRows.length === 0}
-                onChange={togglePage}
-              />
-            </TH>
-          )}
-          <TH>{tt('code')}</TH>
-          <TH>{tt('status')}</TH>
-          <TH>{tt('remaining')}</TH>
-          <TH>{tt('role')}</TH>
-          <TH>{tt('validUntil')}</TH>
-          <TH>{tt('createTime')}</TH>
-          <TH className="text-right">{tt('actions')}</TH>
-        </THead>
-        <TBody>
-          <TableState
-            colSpan={colSpan}
-            loading={loading && list.length === 0}
-            empty={!loading && pageRows.length === 0}
-            emptyText={list.length === 0 ? tt('empty') : tt('emptyFiltered')}
+      {canDelete && selected.size > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-accent-soft px-4 py-2.5 text-[13px] text-accent-ink">
+          <span className="font-medium">{tt('selected').replace('{n}', String(selected.size))}</span>
+          <button
+            type="button"
+            className="text-xs underline-offset-2 hover:underline cursor-pointer"
+            onClick={() => setSelected(new Set())}
+          >
+            {tt('cancelSelect')}
+          </button>
+          <Button variant="danger" size="sm" className="ml-auto" onClick={deleteSelected} disabled={deleting}>
+            <Trash2 className="h-3.5 w-3.5" />
+            {tt('deleteSelected')}
+          </Button>
+        </div>
+      )}
+
+      {!loading && list.length === 0 && !code.trim() ? (
+        <div className="rc-group">
+          <EmptyState
+            icon={<KeyRound className="h-6 w-6" />}
+            title={tt('empty')}
+            description={tt('emptyDesc')}
+            action={
+              canAdd ? (
+                <Button variant="primary" size="sm" onClick={openAdd}>
+                  <Plus className="h-4 w-4" />
+                  {tt('add')}
+                </Button>
+              ) : undefined
+            }
           />
-          {pageRows.map((row) => {
-            const exhausted = isExhausted(row)
-            const expired = isExpiredRow(row)
-            const left = row.expireTime ? daysLeft(row.expireTime) : 0
-            return (
-              <TR key={row.regKeyId} selected={selected.has(row.regKeyId)}>
-                {canDelete && (
-                  <TD className="w-10">
-                    <Checkbox checked={selected.has(row.regKeyId)} onChange={(v) => toggleRow(row.regKeyId, v)} />
+        </div>
+      ) : (
+        <>
+          <Table className="hidden md:block" tableClassName="table-fixed min-w-[860px]">
+            <colgroup>
+              {canDelete && <col className="w-[52px]" />}
+              <col />
+              <col className="w-[120px]" />
+              <col className="w-[110px]" />
+              <col className="w-[150px]" />
+              <col className="w-[170px]" />
+              <col className="w-[160px]" />
+              <col className="w-[112px]" />
+            </colgroup>
+            <THead>
+              {canDelete && (
+                <TH>
+                  <Checkbox
+                    checked={pageAllSelected}
+                    indeterminate={pageSomeSelected}
+                    disabled={pageRows.length === 0}
+                    onChange={togglePage}
+                  />
+                </TH>
+              )}
+              <TH>{tt('code')}</TH>
+              <TH>{tt('status')}</TH>
+              <TH className="text-right">{tt('remaining')}</TH>
+              <TH className="pl-8">{tt('role')}</TH>
+              <TH>{tt('validUntil')}</TH>
+              <TH>{tt('createTime')}</TH>
+              <TH className="text-right">{tt('actions')}</TH>
+            </THead>
+            <TBody>
+              <TableState
+                colSpan={colSpan}
+                loading={loading && list.length === 0}
+                empty={!loading && pageRows.length === 0}
+                emptyText={list.length === 0 ? tt('empty') : tt('emptyFiltered')}
+              />
+              {pageRows.map((row) => (
+                <TR key={row.regKeyId} selected={selected.has(row.regKeyId)} className="group">
+                  {canDelete && (
+                    <TD>
+                      <Checkbox checked={selected.has(row.regKeyId)} onChange={(v) => toggleRow(row.regKeyId, v)} />
+                    </TD>
+                  )}
+                  <TD>
+                    <CodeChip code={row.code} title={tt('clickToCopy')} onCopy={() => copyCode(row.code)} />
                   </TD>
-                )}
-                <TD>
-                  <button
-                    type="button"
-                    title={tt('clickToCopy')}
-                    onClick={() => copyCode(row.code)}
-                    className="inline-flex max-w-[260px] items-center gap-2 rounded-lg px-1.5 py-0.5 -mx-1.5 font-mono text-[13px] font-semibold text-fg transition-colors hover:bg-accent-soft hover:text-accent-ink cursor-pointer"
-                  >
-                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-fg-3" />
-                    <span className="truncate">{row.code}</span>
-                  </button>
-                </TD>
-                <TD>
-                  <div className="flex flex-wrap gap-1">
-                    {!exhausted && !expired && <Badge tone="green">{tt('active')}</Badge>}
-                    {exhausted && <Badge tone="red">{tt('exhausted')}</Badge>}
-                    {expired && <Badge tone="red">{tt('expired')}</Badge>}
-                  </div>
-                </TD>
-                <TD>
-                  {exhausted ? (
-                    <span className="text-fg-3">0</span>
-                  ) : (
-                    <span className="tabular-nums font-medium">{row.count}</span>
-                  )}
-                </TD>
-                <TD>
-                  <Badge tone="blue">{row.roleName || tt('noRole')}</Badge>
-                </TD>
-                <TD>
-                  {row.expireTime ? (
-                    <div className="flex items-center gap-2">
-                      <span>{formatExpireDate(row.expireTime, lang)}</span>
-                      <span className={cn('text-xs', left <= 3 ? 'text-amber-600 dark:text-amber-400' : 'text-fg-3')}>
-                        {left <= 1 ? tt('today') : tt('daysLeft').replace('{n}', String(left))}
+                  <TD>
+                    <StatusBadge row={row} tt={tt} />
+                  </TD>
+                  <TD className="text-right">
+                    <span className={cn('tabular-nums', isExhausted(row) ? 'text-fg-3/70' : 'font-medium text-fg')}>
+                      {row.count || 0}
+                    </span>
+                  </TD>
+                  <TD className="pl-8">
+                    <span className="inline-flex max-w-full rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-medium text-fg-2">
+                      <span className="truncate">{row.roleName || tt('noRole')}</span>
+                    </span>
+                  </TD>
+                  <TD>
+                    <ExpireCell row={row} tt={tt} lang={lang} />
+                  </TD>
+                  <TD className="whitespace-nowrap tabular-nums text-fg-2">
+                    {row.createTime ? formatDateTime(row.createTime, lang) : ''}
+                  </TD>
+                  <TD className="text-right">
+                    <div className="inline-flex items-center gap-0.5">
+                      <span className="inline-flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        <IconAction title={tt('copy')} onClick={() => copyCode(row.code)}>
+                          <Copy className="h-4 w-4" />
+                        </IconAction>
+                        <IconAction title={tt('history')} onClick={() => setHistoryKey(row)}>
+                          <History className="h-4 w-4" />
+                        </IconAction>
                       </span>
+                      {canDelete && (
+                        <IconAction title={tt('delete')} danger disabled={deleting} onClick={() => deleteOne(row)}>
+                          <Trash2 className="h-4 w-4" />
+                        </IconAction>
+                      )}
                     </div>
-                  ) : (
-                    <span className="text-fg-3">—</span>
-                  )}
-                </TD>
-                <TD className="text-fg-2">{row.createTime ? formatDateTime(row.createTime, lang) : ''}</TD>
-                <TD className="text-right">
-                  <div className="inline-flex items-center gap-0.5">
-                    <IconAction title={tt('copy')} onClick={() => copyCode(row.code)}>
-                      <Copy className="h-4 w-4" />
-                    </IconAction>
-                    <IconAction title={tt('history')} onClick={() => setHistoryKey(row)}>
-                      <History className="h-4 w-4" />
-                    </IconAction>
+                  </TD>
+                </TR>
+              ))}
+            </TBody>
+          </Table>
+
+          {/* 小屏幕用卡片列表代替表格 */}
+          <div className="space-y-2.5 md:hidden">
+            {loading && list.length === 0 ? (
+              <LoadingBlock />
+            ) : pageRows.length === 0 ? (
+              <div className="rc-group py-10 text-center text-[13px] text-fg-3">
+                {list.length === 0 ? tt('empty') : tt('emptyFiltered')}
+              </div>
+            ) : (
+              pageRows.map((row) => (
+                <div
+                  key={row.regKeyId}
+                  className={cn('rc-group p-4', selected.has(row.regKeyId) && 'ring-1 ring-accent/40')}
+                >
+                  <div className="flex items-start gap-3">
                     {canDelete && (
-                      <IconAction title={tt('delete')} danger disabled={deleting} onClick={() => deleteOne(row)}>
-                        <Trash2 className="h-4 w-4" />
-                      </IconAction>
+                      <span className="pt-0.5">
+                        <Checkbox checked={selected.has(row.regKeyId)} onChange={(v) => toggleRow(row.regKeyId, v)} />
+                      </span>
                     )}
+                    <div className="min-w-0 flex-1">
+                      <CodeChip code={row.code} title={tt('clickToCopy')} onCopy={() => copyCode(row.code)} />
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <StatusBadge row={row} tt={tt} />
+                        <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-medium text-fg-2">
+                          {row.roleName || tt('noRole')}
+                        </span>
+                        <span className="text-[11px] text-fg-3">
+                          {tt('timesLeft').replace('{n}', String(row.count || 0))}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <IconAction title={tt('history')} onClick={() => setHistoryKey(row)}>
+                        <History className="h-4 w-4" />
+                      </IconAction>
+                      {canDelete && (
+                        <IconAction title={tt('delete')} danger disabled={deleting} onClick={() => deleteOne(row)}>
+                          <Trash2 className="h-4 w-4" />
+                        </IconAction>
+                      )}
+                    </div>
                   </div>
-                </TD>
-              </TR>
-            )
-          })}
-        </TBody>
-      </Table>
+                  <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3 text-xs">
+                    <ExpireCell row={row} tt={tt} lang={lang} inline />
+                    <span className="shrink-0 tabular-nums text-fg-3">
+                      {row.createTime ? formatDateTime(row.createTime, lang) : ''}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </>
+      )}
       <Pagination page={safePage} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} lang={lang} />
 
       {canAdd && (
@@ -509,5 +592,78 @@ export default function RegKeysPage({ lang, hasPerm }: AdminPageProps) {
       <RegKeyHistoryModal regKey={historyKey} onClose={() => setHistoryKey(null)} lang={lang} />
       {confirmElement}
     </PageShell>
+  )
+}
+
+type RegKeyText = (key: keyof (typeof DICT)['zh']) => string
+
+function CodeChip({ code, title, onCopy }: { code: string; title: string; onCopy: () => void }) {
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={onCopy}
+      className="group/code -mx-1.5 inline-flex max-w-full items-center gap-2 rounded-lg px-1.5 py-0.5 font-mono text-[13px] font-semibold text-fg transition-colors hover:bg-accent-soft hover:text-accent-ink cursor-pointer"
+    >
+      <KeyRound className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+      <span className="truncate">{code}</span>
+      <Copy className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/code:opacity-70" />
+    </button>
+  )
+}
+
+function StatusBadge({ row, tt }: { row: RegKeyRow; tt: RegKeyText }) {
+  const exhausted = isExhausted(row)
+  const expired = isExpiredRow(row)
+  if (!exhausted && !expired) {
+    return (
+      <Badge tone="green">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+        {tt('active')}
+      </Badge>
+    )
+  }
+  return (
+    <div className="flex flex-wrap gap-1">
+      {exhausted && (
+        <Badge tone="amber">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+          {tt('exhausted')}
+        </Badge>
+      )}
+      {expired && (
+        <Badge tone="red">
+          <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+          {tt('expired')}
+        </Badge>
+      )}
+    </div>
+  )
+}
+
+/** 有效期：主行显示剩余天数（快到期时变色），副行显示具体日期 */
+function ExpireCell({ row, tt, lang, inline }: { row: RegKeyRow; tt: RegKeyText; lang: Lang; inline?: boolean }) {
+  if (!row.expireTime) {
+    return <span className="text-fg-3">{tt('expiredOn')}</span>
+  }
+  const left = daysLeft(row.expireTime)
+  const urgent = left <= 1
+  const soon = left <= 3
+  const label = urgent ? tt('today') : tt('daysLeft').replace('{n}', String(left))
+  return (
+    <div className={cn(inline && 'flex items-center gap-2')}>
+      <div
+        className={cn(
+          'inline-flex items-center gap-1.5 font-medium',
+          urgent ? 'text-red-600 dark:text-red-400' : soon ? 'text-amber-600 dark:text-amber-400' : 'text-fg'
+        )}
+      >
+        <Clock className="h-3.5 w-3.5 shrink-0" />
+        {label}
+      </div>
+      <div className={cn('text-[11px] tabular-nums text-fg-3', !inline && 'mt-0.5')}>
+        {formatExpireDate(row.expireTime, lang)}
+      </div>
+    </div>
   )
 }

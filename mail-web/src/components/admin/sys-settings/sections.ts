@@ -117,6 +117,52 @@ export const SYS_SETTING_SECTIONS: readonly SysSettingSectionMeta[] = [
   },
 ]
 
+/** 各模块内的分组标题（同时用于本页目录与设置搜索） */
+export const SYS_SUBGROUP_LABELS = {
+  zh: {
+    access: '注册与登录准入',
+    mailboxPolicy: '邮箱创建与数据生命周期',
+    brand: '站点品牌标识',
+    loginCard: '登录页卡片与背景壁纸',
+    mailCore: '收发信核心服务',
+    delivery: '发件服务商凭据',
+    governance: '垃圾拦截与自动清理',
+    pushChannels: '外部实时推送渠道',
+    pushScope: '转发范围与过滤规则',
+    storageEngine: '存储引擎与 S3 连接',
+    turnstilePolicy: '各环节验证触发策略',
+    turnstileKeys: 'Cloudflare Turnstile 密钥',
+    noticeConfig: '登录后公告弹窗',
+    aiExtraction: 'Workers AI 验证码提取',
+    oauthProviders: '第三方单点登录提供商',
+    versionUpdate: '版本与更新',
+    runtimeEnv: '运行环境',
+    aboutInfo: '开源社区与支持',
+  },
+  en: {
+    access: 'Registration & Sign-in Access',
+    mailboxPolicy: 'Mailbox Rules & Data Lifecycle',
+    brand: 'Brand Identity',
+    loginCard: 'Sign-in Card & Backdrop',
+    mailCore: 'Core Receiving & Sending',
+    delivery: 'Delivery Provider Credentials',
+    governance: 'Blocklist & Auto Cleanup',
+    pushChannels: 'External Push Channels',
+    pushScope: 'Forwarding Scope & Rules',
+    storageEngine: 'Storage Engine & S3 Connection',
+    turnstilePolicy: 'Verification Trigger Policies',
+    turnstileKeys: 'Cloudflare Turnstile Keys',
+    noticeConfig: 'Sign-in Announcement Popup',
+    aiExtraction: 'Workers AI OTP Extraction',
+    oauthProviders: 'OAuth2 Identity Providers',
+    versionUpdate: 'Version & Updates',
+    runtimeEnv: 'Runtime Environment',
+    aboutInfo: 'Community & Support',
+  },
+} as const
+
+export type SysSubgroupKey = keyof (typeof SYS_SUBGROUP_LABELS)['zh']
+
 const VALID_IDS = new Set<string>(SYS_SETTING_SECTIONS.map((s) => s.id))
 
 export function isSysSettingSection(val: string | null | undefined): val is SysSettingSectionId {
@@ -128,4 +174,13 @@ export function readSysSectionFromHash(): SysSettingSectionId {
   const query = window.location.hash.split('?')[1] || ''
   const sec = new URLSearchParams(query).get('sec')
   return isSysSettingSection(sec) ? sec : 'general'
+}
+
+/** 页内切换子页：改写 hash（不新增历史记录），并广播 hashchange 让侧边栏高亮同步 */
+export function navigateSysSection(sec: SysSettingSectionId) {
+  const hash = `#/sys-settings?sec=${sec}`
+  if (window.location.hash === hash) return
+  history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  window.dispatchEvent(new Event('kmail:sys-sec'))
 }

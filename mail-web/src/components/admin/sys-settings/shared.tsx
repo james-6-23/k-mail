@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import DOMPurify from 'dompurify'
-import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react'
+import { AlertTriangle, Check, CheckCircle2, Info, Loader2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Tt } from './dict'
 
@@ -392,6 +392,122 @@ export function StatusText({ on, tt }: { on: boolean; tt: Tt }) {
 
 export function FormStack({ children, className }: { children: React.ReactNode; className?: string }) {
   return <div className={cn('space-y-4', className)}>{children}</div>
+}
+
+/* ------------------------------------------------------------------ */
+/* 设置行 / 分组（带锚点、行内保存状态与搜索定位高亮）                     */
+/* ------------------------------------------------------------------ */
+
+export type RowSaveState = 'saving' | 'saved'
+
+interface SysRowContextValue {
+  rowState: Record<string, RowSaveState>
+  flashId: string | null
+  tt: Tt
+}
+
+export const SysRowContext = createContext<SysRowContextValue | null>(null)
+
+export const sysRowDomId = (id: string) => `sys-row-${id}`
+
+export function SaveIndicator({ state, tt }: { state?: RowSaveState; tt: Tt }) {
+  return (
+    <AnimatePresence initial={false} mode="wait">
+      {state && (
+        <motion.span
+          key={state}
+          initial={{ opacity: 0, x: 4 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          role="status"
+          className={cn(
+            'inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-medium',
+            state === 'saved' ? 'text-emerald-600 dark:text-emerald-400' : 'text-fg-3'
+          )}
+        >
+          {state === 'saving' ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span className="sr-only">{tt('saving')}</span>
+            </>
+          ) : (
+            <>
+              <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+              {tt('saved')}
+            </>
+          )}
+        </motion.span>
+      )}
+    </AnimatePresence>
+  )
+}
+
+/** 与 kit 的 SettingRow 外观一致，额外提供 id 锚点、保存状态与高亮 */
+export function SysRow({
+  id,
+  label,
+  hint,
+  children,
+  extra,
+}: {
+  id: string
+  label: React.ReactNode
+  hint?: React.ReactNode
+  children?: React.ReactNode
+  /** 行下方整宽区域（如可展开的说明） */
+  extra?: React.ReactNode
+}) {
+  const ctx = useContext(SysRowContext)
+  const state = ctx?.rowState[id]
+  const flash = ctx?.flashId === id
+  return (
+    <div
+      id={sysRowDomId(id)}
+      data-sys-row={id}
+      className={cn(
+        'relative flex scroll-mt-24 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-line px-5 py-3 transition-colors duration-500 last:border-b-0',
+        flash && 'bg-accent-soft'
+      )}
+    >
+      {flash && (
+        <motion.span
+          aria-hidden
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          className="pointer-events-none absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-accent"
+        />
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-medium text-fg">{label}</div>
+        {hint && <div className="mt-0.5 text-xs leading-relaxed text-fg-3">{hint}</div>}
+      </div>
+      {(children !== undefined || state) && (
+        <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
+          {ctx && <SaveIndicator state={state} tt={ctx.tt} />}
+          {children}
+        </div>
+      )}
+      {extra && <div className="w-full min-w-0">{extra}</div>}
+    </div>
+  )
+}
+
+export function SettingGroup({
+  id,
+  title,
+  children,
+}: {
+  id: string
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <section id={`sys-group-${id}`} data-sys-group={id} data-sys-group-title={title} className="scroll-mt-6">
+      <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">{title}</h3>
+      <div className="rc-group">{children}</div>
+    </section>
+  )
 }
 
 /* ------------------------------------------------------------------ */

@@ -7,6 +7,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Crown,
   Filter,
   Fingerprint,
   Info,
@@ -20,7 +21,9 @@ import {
   Trash2,
   UserPlus,
   UserRound,
+  X,
 } from 'lucide-react'
+import dayjs from 'dayjs'
 import { toast } from 'sonner'
 import { http } from '@/lib/api'
 import { cn, formatFullDate, getAvatarTone, getInitials } from '@/lib/utils'
@@ -38,6 +41,7 @@ import {
   Badge,
   Checkbox,
   Field,
+  LoadingBlock,
   PageShell,
   SearchInput,
   Select,
@@ -68,7 +72,13 @@ const DICT = {
     deleted: '已删除',
     sortDesc: '注册时间：新 → 旧',
     sortAsc: '注册时间：旧 → 新',
-    refresh: '刷新（重置筛选）',
+    refresh: '刷新',
+    resetFilters: '重置筛选',
+    newest: '最新注册',
+    oldest: '最早注册',
+    tabUser: '用户',
+    clickToSetRole: '点击修改身份',
+    rowHint: '点击行查看详情',
     addUser: '添加用户',
     deleteSelected: '删除选中',
     selected: '已选 {n} 项',
@@ -167,7 +177,13 @@ const DICT = {
     deleted: 'Deleted',
     sortDesc: 'Registered: newest first',
     sortAsc: 'Registered: oldest first',
-    refresh: 'Refresh (reset filters)',
+    refresh: 'Refresh',
+    resetFilters: 'Reset filters',
+    newest: 'Newest',
+    oldest: 'Oldest',
+    tabUser: 'User',
+    clickToSetRole: 'Click to change role',
+    rowHint: 'Click a row for details',
     addUser: 'Add user',
     deleteSelected: 'Delete selected',
     selected: '{n} selected',
@@ -476,12 +492,27 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
   const canOperate = (row: UserRow) => !(row.type === 0 && myType !== 0)
 
   /* ---------- 工具栏 ---------- */
-  const submitSearch = () => setQuery((q) => ({ ...q, email: emailRef.current.trim(), num: 1 }))
+  const submitSearch = () =>
+    setQuery((q) => {
+      const email = emailRef.current.trim()
+      return email === q.email ? q : { ...q, email, num: 1 }
+    })
 
-  const resetAndRefresh = () => {
+  // 输入停顿后自动搜索，回车立即搜索
+  useEffect(() => {
+    const id = window.setTimeout(submitSearch, 400)
+    return () => window.clearTimeout(id)
+  }, [emailInput])
+
+  const isFiltered = query.email !== '' || query.status !== -1 || query.timeSort !== 0
+
+  const resetFilters = () => {
     emailRef.current = ''
     setEmailInput('')
     setQuery((q) => ({ ...q, email: '', num: 1, status: -1, timeSort: 0 }))
+  }
+
+  const refresh = () => {
     reload()
     loadRoles()
   }
@@ -745,13 +776,29 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
 
   /* ---------- 渲染 ---------- */
   const statusBadge = (row: UserRow) => {
-    if (row.isDel === 1) return <Badge tone="gray">{tt('deleted')}</Badge>
-    if (row.status === 1) return <Badge tone="red">{tt('banned')}</Badge>
-    return <Badge tone="green">{tt('active')}</Badge>
+    const [tone, dot, label] =
+      row.isDel === 1
+        ? (['gray', 'bg-fg-3', tt('deleted')] as const)
+        : row.status === 1
+          ? (['red', 'bg-red-500', tt('banned')] as const)
+          : (['green', 'bg-emerald-500', tt('active')] as const)
+    return (
+      <Badge tone={tone}>
+        <span className={cn('h-1.5 w-1.5 rounded-full', dot)} />
+        {label}
+      </Badge>
+    )
   }
 
   const pages = Math.max(1, Math.ceil(total / query.size))
   const colSpan = canDelete ? 9 : 8
+
+  const statusTabs: Array<{ value: number; label: string; dot: string }> = [
+    { value: -1, label: tt('all'), dot: '' },
+    { value: 0, label: tt('active'), dot: 'bg-emerald-500' },
+    { value: 1, label: tt('banned'), dot: 'bg-red-500' },
+    { value: -2, label: tt('deleted'), dot: 'bg-fg-3' },
+  ]
 
   const toolbar = (
     <>
@@ -763,32 +810,42 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
         }}
         onSubmit={submitSearch}
         placeholder={tt('searchByEmail')}
-        className="sm:w-60"
+        className="sm:w-72"
       />
-      <Select<number>
-        value={query.status}
-        onChange={(status) => setQuery((q) => ({ ...q, status, num: 1 }))}
-        options={[
-          { value: -1, label: tt('all') },
-          { value: 0, label: tt('active') },
-          { value: 1, label: tt('banned') },
-          { value: -2, label: tt('deleted') },
-        ]}
-        className="w-28"
-      />
-      <Button variant="ghost" size="sm" onClick={submitSearch} className="h-9">
-        {tt('search')}
-      </Button>
+      <div className="inline-flex h-9 items-center rounded-xl bg-surface-2 p-0.5">
+        {statusTabs.map((s) => (
+          <button
+            key={s.value}
+            type="button"
+            onClick={() => setQuery((q) => (q.status === s.value ? q : { ...q, status: s.value, num: 1 }))}
+            className={cn(
+              'inline-flex h-full items-center gap-1.5 rounded-[10px] px-3 text-[13px] transition-colors cursor-pointer',
+              query.status === s.value ? 'bg-surface font-medium text-fg shadow-card' : 'text-fg-3 hover:text-fg'
+            )}
+          >
+            {s.dot && <span className={cn('h-1.5 w-1.5 rounded-full', s.dot)} />}
+            {s.label}
+          </button>
+        ))}
+      </div>
+      {isFiltered && (
+        <Button variant="ghost" size="sm" className="h-9" onClick={resetFilters}>
+          <X className="h-3.5 w-3.5" />
+          {tt('resetFilters')}
+        </Button>
+      )}
       <div className="ml-auto flex items-center gap-1">
         <Button
           variant="ghost"
-          size="icon"
+          size="sm"
+          className="h-9"
           title={query.timeSort ? tt('sortAsc') : tt('sortDesc')}
           onClick={() => setQuery((q) => ({ ...q, timeSort: q.timeSort ? 0 : 1, num: 1 }))}
         >
           {query.timeSort ? <ArrowUpNarrowWide className="h-4 w-4" /> : <ArrowDownWideNarrow className="h-4 w-4" />}
+          {query.timeSort ? tt('oldest') : tt('newest')}
         </Button>
-        <Button variant="ghost" size="icon" title={tt('refresh')} onClick={resetAndRefresh}>
+        <Button variant="ghost" size="icon" title={tt('refresh')} onClick={refresh}>
           <RefreshCw className={cn('h-4 w-4', loading && !firstLoad && 'animate-spin')} />
         </Button>
       </div>
@@ -827,10 +884,21 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
         </div>
       )}
 
-      <Table>
+      <Table className="hidden md:block" tableClassName="table-fixed min-w-[980px]">
+        <colgroup>
+          {canDelete && <col className="w-[52px]" />}
+          <col />
+          <col className="w-[92px]" />
+          <col className="w-[92px]" />
+          <col className="w-[92px]" />
+          <col className="w-[148px]" />
+          <col className="w-[96px]" />
+          <col className="w-[148px]" />
+          <col className="w-[116px]" />
+        </colgroup>
         <THead>
           {canDelete ? (
-            <TH className="w-10">
+            <TH>
               <Checkbox
                 checked={allChecked}
                 indeterminate={someChecked}
@@ -839,8 +907,8 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
               />
             </TH>
           ) : null}
-          <TH>{tt('tabEmailAddress')}</TH>
-          <TH>
+          <TH>{tt('tabUser')}</TH>
+          <TH className="text-right">
             <CountHeader
               label={tt('tabReceived')}
               scope={countScopes.receive}
@@ -848,7 +916,7 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
               tt={tt}
             />
           </TH>
-          <TH>
+          <TH className="text-right">
             <CountHeader
               label={tt('tabSent')}
               scope={countScopes.send}
@@ -856,7 +924,7 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
               tt={tt}
             />
           </TH>
-          <TH>
+          <TH className="text-right">
             <CountHeader
               label={tt('tabMailboxes')}
               scope={countScopes.account}
@@ -864,9 +932,9 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
               tt={tt}
             />
           </TH>
-          <TH>{tt('tabRegisteredAt')}</TH>
+          <TH className="pl-8">{tt('tabRole')}</TH>
           <TH>{tt('tabStatus')}</TH>
-          <TH>{tt('tabRole')}</TH>
+          <TH>{tt('tabRegisteredAt')}</TH>
           <TH className="text-right">{tt('tabSetting')}</TH>
         </THead>
         <TBody>
@@ -880,65 +948,109 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
             const operable = canOperate(row)
             const platform = oauthPlatform(row)
             const isCtx = ctxMenu?.userId === row.userId
+            const isSelected = selected.has(row.userId)
+            const roleEditable = operable && canSetType && row.type !== 0
             return (
               <tr
                 key={row.userId}
+                onClick={() => {
+                  const sel = window.getSelection()
+                  if (sel && sel.toString().trim()) return
+                  setDetailsId(row.userId)
+                }}
                 onContextMenu={(e) => {
                   if (!operable) return
                   e.preventDefault()
                   setCtxMenu({ x: e.clientX, y: e.clientY, userId: row.userId })
                 }}
                 className={cn(
-                  'transition-colors',
+                  'group cursor-pointer transition-colors',
                   isCtx
                     ? 'bg-amber-50 dark:bg-amber-500/10'
-                    : selected.has(row.userId)
+                    : isSelected
                       ? 'bg-accent-soft'
                       : 'hover:bg-surface-2/70',
                   loading && 'opacity-60'
                 )}
               >
                 {canDelete ? (
-                  <TD className="w-10">
-                    <Checkbox
-                      checked={selected.has(row.userId)}
-                      disabled={row.type === 0}
-                      onChange={(next) => toggleOne(row.userId, next)}
-                    />
+                  <TD>
+                    <span onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={isSelected}
+                        disabled={row.type === 0}
+                        onChange={(next) => toggleOne(row.userId, next)}
+                      />
+                    </span>
                   </TD>
                 ) : null}
-                <TD className="max-w-[300px]">
+                <TD>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <UserAvatar row={row} size="md" />
+                    <div className="min-w-0">
+                      <div
+                        className="truncate font-medium text-fg transition-colors group-hover:text-accent"
+                        title={row.email}
+                      >
+                        {row.email}
+                      </div>
+                      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-fg-3">
+                        <span className="shrink-0 tabular-nums">#{row.userId}</span>
+                        {platform && (
+                          <>
+                            <span className="h-2.5 w-px shrink-0 bg-line-strong" />
+                            <span className="shrink-0 font-medium text-violet-600 dark:text-violet-300">{platform}</span>
+                          </>
+                        )}
+                        {(row.username || row.name) && (
+                          <span className="truncate">@{row.username || row.name}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </TD>
+                <CountCell value={countValue(row, 'receive', countScopes.receive)} />
+                <CountCell value={countValue(row, 'send', countScopes.send)} />
+                <CountCell value={countValue(row, 'account', countScopes.account)} />
+                <TD className="pl-8">
                   <button
                     type="button"
-                    onClick={() => setDetailsId(row.userId)}
-                    className="flex min-w-0 max-w-full items-center gap-2.5 text-left cursor-pointer"
+                    disabled={!roleEditable}
+                    title={roleEditable ? tt('clickToSetRole') : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      openSetType(row)
+                    }}
+                    className={cn(
+                      'inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors',
+                      row.type === 0
+                        ? 'bg-accent-soft text-accent'
+                        : 'bg-surface-3 text-fg-2',
+                      roleEditable && 'cursor-pointer hover:ring-1 hover:ring-accent/40 hover:text-accent'
+                    )}
                   >
-                    <UserAvatar row={row} size="sm" />
-                    <span className="truncate font-medium text-fg hover:text-accent" title={row.email}>
-                      {row.email}
-                    </span>
-                    {platform && <Badge tone="violet">{platform}</Badge>}
+                    {row.type === 0 && <Crown className="h-3 w-3 shrink-0" />}
+                    <span className="truncate">{toRoleName(row.type) || '—'}</span>
                   </button>
                 </TD>
-                <TD className="tabular-nums text-fg-2">{countValue(row, 'receive', countScopes.receive)}</TD>
-                <TD className="tabular-nums text-fg-2">{countValue(row, 'send', countScopes.send)}</TD>
-                <TD className="tabular-nums text-fg-2">{countValue(row, 'account', countScopes.account)}</TD>
-                <TD className="whitespace-nowrap text-fg-2">{formatMinute(row.createTime)}</TD>
                 <TD>{statusBadge(row)}</TD>
-                <TD className="max-w-[160px]">
-                  <span className={cn('block truncate', row.type === 0 ? 'font-medium text-accent' : 'text-fg-2')}>
-                    {toRoleName(row.type)}
-                  </span>
+                <TD>
+                  <div className="whitespace-nowrap tabular-nums text-fg-2" title={formatFullDate(row.createTime)}>
+                    {formatMinute(row.createTime)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-fg-3">{fromNow(row.createTime, lang)}</div>
                 </TD>
                 <TD className="text-right">
                   {operable ? (
-                    <div className="flex items-center justify-end gap-0.5">
-                      <RowIcon title={tt('userEmail')} onClick={() => setAccountsUser(row)}>
-                        <Mailbox className="h-4 w-4" />
-                      </RowIcon>
-                      <RowIcon title={tt('userDetails')} onClick={() => setDetailsId(row.userId)}>
-                        <Info className="h-4 w-4" />
-                      </RowIcon>
+                    <div className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+                      <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        <RowIcon title={tt('userEmail')} onClick={() => setAccountsUser(row)}>
+                          <Mailbox className="h-4 w-4" />
+                        </RowIcon>
+                        <RowIcon title={tt('userDetails')} onClick={() => setDetailsId(row.userId)}>
+                          <Info className="h-4 w-4" />
+                        </RowIcon>
+                      </span>
                       <Dropdown modal={false}>
                         <DropdownTrigger asChild>
                           <button
@@ -949,7 +1061,9 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
                             <MoreHorizontal className="h-4 w-4" />
                           </button>
                         </DropdownTrigger>
-                        <DropdownContent>{renderMenuItems(row)}</DropdownContent>
+                        <DropdownContent>
+                          <div onClick={(e) => e.stopPropagation()}>{renderMenuItems(row)}</div>
+                        </DropdownContent>
                       </Dropdown>
                     </div>
                   ) : (
@@ -964,6 +1078,102 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
         </TBody>
       </Table>
 
+      {/* 小屏幕用卡片列表代替表格 */}
+      <div className="space-y-2.5 md:hidden">
+        {loading && users.length === 0 ? (
+          <LoadingBlock />
+        ) : users.length === 0 ? (
+          <div className="rc-group py-10 text-center text-[13px] text-fg-3">{tt('noUsers')}</div>
+        ) : (
+          users.map((row) => {
+            const operable = canOperate(row)
+            const platform = oauthPlatform(row)
+            const isSelected = selected.has(row.userId)
+            return (
+              <div
+                key={row.userId}
+                onClick={() => setDetailsId(row.userId)}
+                className={cn(
+                  'rc-group cursor-pointer p-4 transition-colors active:bg-surface-2/70',
+                  isSelected && 'ring-1 ring-accent/40',
+                  loading && 'opacity-60'
+                )}
+              >
+                <div className="flex items-center gap-3">
+                  {canDelete && (
+                    <span onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={isSelected}
+                        disabled={row.type === 0}
+                        onChange={(next) => toggleOne(row.userId, next)}
+                      />
+                    </span>
+                  )}
+                  <UserAvatar row={row} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-fg">{row.email}</div>
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-fg-3">
+                      <span className="tabular-nums">#{row.userId}</span>
+                      {platform && <span className="font-medium text-violet-600 dark:text-violet-300">{platform}</span>}
+                      <span className="truncate">{fromNow(row.createTime, lang)}</span>
+                    </div>
+                  </div>
+                  {operable && (
+                    <span onClick={(e) => e.stopPropagation()}>
+                      <Dropdown modal={false}>
+                        <DropdownTrigger asChild>
+                          <button
+                            type="button"
+                            title={tt('tabSetting')}
+                            className="rounded-full p-1.5 text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer data-[state=open]:bg-surface-3"
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </button>
+                        </DropdownTrigger>
+                        <DropdownContent>
+                          <div onClick={(e) => e.stopPropagation()}>{renderMenuItems(row)}</div>
+                        </DropdownContent>
+                      </Dropdown>
+                    </span>
+                  )}
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  {statusBadge(row)}
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                      row.type === 0 ? 'bg-accent-soft text-accent' : 'bg-surface-3 text-fg-2'
+                    )}
+                  >
+                    {row.type === 0 && <Crown className="h-3 w-3" />}
+                    {toRoleName(row.type) || '—'}
+                  </span>
+                </div>
+                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-3 text-center">
+                  {(
+                    [
+                      ['receive', tt('tabReceived')],
+                      ['send', tt('tabSent')],
+                      ['account', tt('tabMailboxes')],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const value = countValue(row, key, countScopes[key])
+                    return (
+                      <div key={key}>
+                        <div className={cn('text-[15px] tabular-nums', value ? 'font-semibold text-fg' : 'text-fg-3')}>
+                          {value}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-fg-3">{label}</div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+
       {total > 0 && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-fg-3">
           <div className="flex items-center gap-3">
@@ -974,30 +1184,9 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
               options={PAGE_SIZES.map((n) => ({ value: n, label: fill(tt('perPage'), { n }) }))}
               className="w-28"
             />
+            <span className="hidden text-fg-3/80 md:inline">{tt('rowHint')}</span>
           </div>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              disabled={query.num <= 1}
-              onClick={() => setQuery((q) => ({ ...q, num: q.num - 1 }))}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <span className="min-w-16 text-center tabular-nums text-fg-2">
-              {query.num} / {pages}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              disabled={query.num >= pages}
-              onClick={() => setQuery((q) => ({ ...q, num: q.num + 1 }))}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
+          <PageButtons page={query.num} pages={pages} onChange={(num) => setQuery((q) => ({ ...q, num }))} />
         </div>
       )}
 
@@ -1216,6 +1405,56 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
 /* 子组件                                                              */
 /* ------------------------------------------------------------------ */
 
+function fromNow(time: string | null | undefined, lang: 'zh' | 'en') {
+  if (!time) return ''
+  const d = dayjs.utc(time).local()
+  return d.isValid() ? d.locale(lang === 'zh' ? 'zh-cn' : 'en').fromNow() : ''
+}
+
+function CountCell({ value }: { value: number }) {
+  return (
+    <TD className={cn('text-right tabular-nums', value ? 'font-medium text-fg' : 'text-fg-3/70')}>
+      {value}
+    </TD>
+  )
+}
+
+/** 页码按钮：首尾页 + 当前页附近，其余用省略号 */
+function PageButtons({ page, pages, onChange }: { page: number; pages: number; onChange: (page: number) => void }) {
+  const items: Array<number | 'gap'> = []
+  for (let i = 1; i <= pages; i++) {
+    if (i === 1 || i === pages || Math.abs(i - page) <= 1) items.push(i)
+    else if (items[items.length - 1] !== 'gap') items.push('gap')
+  }
+  const btn = 'flex h-8 min-w-8 items-center justify-center rounded-lg px-2 tabular-nums transition-colors cursor-pointer disabled:pointer-events-none disabled:opacity-40'
+  return (
+    <div className="flex items-center gap-1">
+      <button type="button" className={cn(btn, 'hover:bg-surface-2')} disabled={page <= 1} onClick={() => onChange(page - 1)}>
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+      {items.map((it, i) =>
+        it === 'gap' ? (
+          <span key={`gap-${i}`} className="px-1 text-fg-3">
+            …
+          </span>
+        ) : (
+          <button
+            key={it}
+            type="button"
+            onClick={() => onChange(it)}
+            className={cn(btn, it === page ? 'bg-accent font-medium text-white' : 'text-fg-2 hover:bg-surface-2')}
+          >
+            {it}
+          </button>
+        )
+      )}
+      <button type="button" className={cn(btn, 'hover:bg-surface-2')} disabled={page >= pages} onClick={() => onChange(page + 1)}>
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </div>
+  )
+}
+
 function RowIcon({ title, onClick, children }: { title: string; onClick: () => void; children: ReactNode }) {
   return (
     <button
@@ -1232,9 +1471,9 @@ function RowIcon({ title, onClick, children }: { title: string; onClick: () => v
   )
 }
 
-function UserAvatar({ row, size }: { row: UserRow; size: 'sm' | 'lg' }) {
+function UserAvatar({ row, size }: { row: UserRow; size: 'sm' | 'md' | 'lg' }) {
   const [broken, setBroken] = useState(false)
-  const cls = size === 'sm' ? 'h-7 w-7 text-xs' : 'h-12 w-12 text-lg'
+  const cls = size === 'sm' ? 'h-7 w-7 text-xs' : size === 'md' ? 'h-9 w-9 text-[13px]' : 'h-12 w-12 text-lg'
   if (row.avatar && !broken) {
     return (
       <img
