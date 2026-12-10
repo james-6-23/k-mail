@@ -31,7 +31,7 @@ const KIND_WORDING: Record<ActionLinkKind, RegExp> = {
   verify:
     /verif|confirm|activat|validat|authenticat|complete\s+(?:your\s+)?(?:registration|sign[\s-]?up)|验证|驗證|确认|確認|激活|啟用|启用|认证|認證|認証|有効化|인증|확인|best[äa]tig|v[ée]rifi|подтверд/i,
   login:
-    /sign[\s-]?in|log[\s-]?in|magic\s+link|登录|登入|登錄|ログイン|로그인|iniciar\s+sesi[oó]n|se\s+connecter|anmelden|войти/i,
+    /sign[\s-]?in|log[\s-]?in|(?:magic|secure|one[\s-]?time)\s+(?:sign[\s-]?in\s+|log[\s-]?in\s+)?link|登录|登入|登錄|ログイン|로그인|iniciar\s+sesi[oó]n|se\s+connecter|anmelden|войти/i,
   invite:
     /accept|\bjoin\b|invitation|invite|加入|接受邀|邀请|邀請|招待|초대|rejoindre|beitreten|unirse/i,
 }
@@ -84,10 +84,10 @@ function matchKind(table: Record<ActionLinkKind, RegExp>, text: string): ActionL
   return KIND_ORDER.find((kind) => table[kind].test(text)) ?? null
 }
 
-/** 向上逐层找锚点之前的说明文字：按钮常被包在多层表格里，提示语在上一个单元格或上一行 */
+/** 向上逐层找锚点之前的说明文字：按钮常被包在多层表格里（MJML 等模板可达十层以上），提示语在上一个单元格或上一行 */
 function precedingText(anchor: Element): string {
   let node: Element | null = anchor
-  for (let depth = 0; depth < 7 && node; depth++) {
+  for (let depth = 0; depth < 14 && node && node.tagName !== 'BODY'; depth++) {
     let text = ''
     let sibling = node.previousSibling
     while (sibling && text.length < 240) {
@@ -147,15 +147,30 @@ function urlSignals(url: URL) {
   }
   return {
     kind: matchKind(KIND_URL, decoded),
-    opaque: OPAQUE_TOKEN.test(pathAndQuery),
-    homepage: url.pathname.replace(/\/+$/, '') === '' && !url.search,
+    // 魔法链接常把一次性令牌放在 # 片段里
+    opaque: OPAQUE_TOKEN.test(pathAndQuery) || OPAQUE_TOKEN.test(url.hash),
+    homepage: url.pathname.replace(/\/+$/, '') === '' && !url.search && !url.hash,
     supportPage: SUPPORT_PATH.test(url.pathname),
   }
+}
+
+/** 正文标题（如 “Sign in to Claude”）和主题一样能说明整封邮件的意图；只看标题和开头几行，页脚里的“登录”不算 */
+function headlineText(doc: Document): string {
+  const heading = doc.querySelector('h1, h2, h3')
+  const headingText = squash(heading?.textContent)
+  if (headingText) return headingText.slice(0, 160)
+  const body = doc.body.cloneNode(true) as HTMLElement
+  body.querySelectorAll('style, script').forEach((el) => el.remove())
+  body.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+    if (/display\s*:\s*none|mso-hide\s*:\s*all/i.test(el.getAttribute('style') || '')) el.remove()
+  })
+  return squash(body.textContent).slice(0, 160)
 }
 
 function fromAnchors(html: string, subjectKind: ActionLinkKind | null): ActionLink | null {
   if (!/<a\s/i.test(html)) return null
   const doc = new DOMParser().parseFromString(html, 'text/html')
+  const headlineKind = matchKind(KIND_WORDING, headlineText(doc))
   const candidates: Scored[] = []
 
   for (const anchor of Array.from(doc.querySelectorAll('a[href]'))) {
@@ -191,12 +206,16 @@ function fromAnchors(html: string, subjectKind: ActionLinkKind | null): ActionLi
     if (CONTEXT_CTA.test(context)) score += 1
     if (looksLikeButton(anchor)) score += 2
     if (subjectKind === kind) score += 3
+    else if (headlineKind === kind) score += 2
 
     if (!labelIsUrl && NEGATIVE_LABEL.test(label)) score -= 8
     if (signals.homepage || signals.supportPage) score -= 4
     if (!visibleText && image) score -= 3
-    // “登录 / 加入”在页眉页脚里随处可见，没有主题或上文佐证就不算一次性链接
-    if ((kind === 'login' || kind === 'invite') && subjectKind !== kind && contextKind !== kind) {
+    // “登录 / 加入”在页眉页脚里随处可见，没有主题或上文佐证就不算一次性链接；
+    // 但按钮文字和网址都指向同一意图、且带一次性令牌时，本身就足以说明
+    const selfEvident = labelKind === kind && signals.kind === kind && signals.opaque
+    const corroborated = subjectKind === kind || headlineKind === kind || contextKind === kind
+    if ((kind === 'login' || kind === 'invite') && !corroborated && !selfEvident) {
       score -= 4
     }
 

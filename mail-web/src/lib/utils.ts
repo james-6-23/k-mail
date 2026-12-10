@@ -128,6 +128,57 @@ export function stripHtmlSummary(html?: string | null, text?: string | null): st
     .slice(0, 140)
 }
 
+const BLOCK_TAGS = new Set([
+  'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'CENTER', 'DD', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION',
+  'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL',
+  'P', 'PRE', 'SECTION', 'TABLE', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR', 'UL',
+])
+
+/** 只有 HTML 正文的邮件，转成可读的纯文本：保留段落换行，链接写成「文字 (网址)」 */
+export function htmlToPlainText(html?: string | null): string {
+  if (!html) return ''
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.querySelectorAll('style, script, head, title, noscript, template').forEach((el) => el.remove())
+  // 邮件模板里常见的隐藏预览文字
+  doc.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+    if (/display\s*:\s*none|mso-hide\s*:\s*all/i.test(el.getAttribute('style') || '')) el.remove()
+  })
+
+  let out = ''
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out += (node.textContent || '').replace(/\s+/g, ' ')
+      return
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    const el = node as Element
+    const tag = el.tagName
+    if (tag === 'BR') {
+      out += '\n'
+      return
+    }
+    const block = BLOCK_TAGS.has(tag)
+    if (block) out += '\n'
+    el.childNodes.forEach(walk)
+    if (tag === 'A') {
+      const href = el.getAttribute('href') || ''
+      const label = (el.textContent || '').replace(/\s+/g, ' ').trim()
+      if (/^https?:\/\//i.test(href) && label && label !== href) out += ` (${href})`
+    } else if (tag === 'TD' || tag === 'TH') {
+      out += ' '
+    }
+    if (block) out += '\n'
+  }
+  walk(doc.body)
+
+  return out
+    .split('\n')
+    .map((line) => line.replace(/[ \t\u00a0\u200b-\u200d\ufeff]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 export async function copyToClipboard(text: string): Promise<boolean> {
   if (!text) return false
   try {

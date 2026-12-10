@@ -29,7 +29,7 @@ import {
   formatFullDate,
   getAvatarTone,
   getInitials,
-  stripHtmlSummary,
+  htmlToPlainText,
 } from '@/lib/utils'
 import { Button } from '@/components/ui'
 import { ShadowHtml } from '@/components/ShadowHtml'
@@ -163,6 +163,11 @@ export function EmailDetail({
     paperOverride ?? (uiPrefs.readerTheme === 'lightPaper' ? 'light' : 'auto')
 
   const actionLink = useMemo(() => (email ? getMailInsight(email).link : null), [email])
+  // 没有 text/plain 部分的邮件，由 HTML 正文转出纯文本
+  const plainText = useMemo(
+    () => (email ? email.text?.trim() || htmlToPlainText(email.content) : ''),
+    [email]
+  )
 
   if (!email) {
     return (
@@ -211,7 +216,7 @@ export function EmailDetail({
   }
 
   const handleCopyBody = async () => {
-    const plain = email.text?.trim() || stripHtmlSummary(email.content, email.text)
+    const plain = plainText
     if (!plain) return
     const ok = await copyToClipboard(plain)
     if (ok) {
@@ -531,7 +536,7 @@ export function EmailDetail({
                 <ShadowHtml html={email.content} forcePaper={effectivePaper} />
               ) : (
                 <pre className="whitespace-pre-wrap break-words font-sans text-[13.5px] leading-relaxed text-fg">
-                  {email.text || '(Empty)'}
+                  {plainText || '(Empty)'}
                 </pre>
               )}
             </div>
