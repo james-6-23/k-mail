@@ -27,6 +27,7 @@ import { api, ApiError, type WebsiteConfig } from '@/lib/api'
 import { useTheme } from '@/lib/theme'
 import { getText, type Lang } from '@/lib/i18n'
 import { cn, copyToClipboard } from '@/lib/utils'
+import { loginCardStyle } from '@/lib/login-card'
 import { BrandLogo } from '@/components/BrandLogo'
 import { authText } from '@/components/auth/texts'
 import {
@@ -527,10 +528,7 @@ export function LoginScreen({
   const title = config.title || 'K-Mail'
   const providers = getEnabledProviders(config)
   const backgroundUrl = cvtR2Url(config.background, config)
-  const opacity = Math.min(1, Math.max(0, Number(config.loginOpacity ?? 0.88)))
-  const cardBg = isDark
-    ? `rgba(20, 23, 38, ${opacity})`
-    : `rgba(255, 255, 255, ${opacity})`
+  const cardStyle = loginCardStyle(config.loginOpacity, isDark)
 
   // 壁纸加载完成后再淡入，避免图片逐行出现或闪一下
   const [bgReady, setBgReady] = useState(false)
@@ -976,25 +974,31 @@ export function LoginScreen({
       )}
 
       <div
-        style={backgroundUrl ? { backgroundColor: cardBg } : undefined}
+        style={backgroundUrl ? cardStyle : undefined}
         className={cn(
           'relative overflow-hidden p-6 sm:p-7',
           backgroundUrl
-            ? 'rounded-[26px] border border-white/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/12 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+            ? 'rounded-[26px] border border-white/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:border-white/12 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
             : 'rounded-[22px] rc-frosted-popover'
         )}
       >
         {/* 卡片顶部品牌迎宾区 */}
         <div className="mb-6 flex items-center justify-between gap-3">
           <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-accent/20 bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent-ink">
+            <div
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border border-accent/20 px-2.5 py-0.5 text-[11px] font-medium text-accent-ink',
+                // 壁纸模式下卡片可能很透，标签用实底保证可读
+                backgroundUrl ? 'bg-white/85 dark:bg-white/10' : 'bg-accent-soft'
+              )}
+            >
               <Sparkles className="h-3 w-3" />
               <span>{title}</span>
             </div>
             <h1 className="mt-2.5 text-[22px] font-bold tracking-tight text-fg">
               {t('welcomeTitle')} {title}
             </h1>
-            <p className="mt-0.5 text-[13px] text-fg-3">{t('welcomeDesc')}</p>
+            <p className={cn('mt-0.5 text-[13px]', backgroundUrl ? 'text-fg/75' : 'text-fg-3')}>{t('welcomeDesc')}</p>
           </div>
 
           <BrandLogo className="h-11 w-11 rounded-2xl" />

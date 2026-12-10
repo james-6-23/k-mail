@@ -50,6 +50,8 @@ import {
 } from './sys-settings/shared'
 import { SettingsSearch } from './sys-settings/SettingsSearch'
 import { TranslateCacheRows } from './sys-settings/translate-cache'
+import { LoginCardPreview } from './sys-settings/login-card-preview'
+import { LOGIN_OPACITY_DEFAULT, LOGIN_OPACITY_MIN, normalizeLoginOpacity } from '@/lib/login-card'
 import { TranslateProvidersPanel } from './sys-settings/translate-providers'
 import { PageOutline } from './sys-settings/PageOutline'
 import type { SearchEntry } from './sys-settings/search'
@@ -210,7 +212,7 @@ export default function SystemSettingsPage({
   dialogRef.current = dialog
   const [dialogOpen, setDialogOpen] = useState(false)
   const [notice, setNotice] = useState<(NoticeData & { id: number }) | null>(null)
-  const [opacity, setOpacity] = useState(0)
+  const [opacity, setOpacity] = useState(LOGIN_OPACITY_DEFAULT)
   const [titleDraft, setTitleDraft] = useState('K-Mail')
   const opacityTimer = useRef<number | undefined>(undefined)
   const [bgBroken, setBgBroken] = useState(false)
@@ -308,7 +310,7 @@ export default function SystemSettingsPage({
       const data = await http.get<SettingData>('/setting/query')
       setSetting(data)
       setTitleDraft(data.title || 'K-Mail')
-      setOpacity(Number(data.loginOpacity) || 0)
+      setOpacity(normalizeLoginOpacity(data.loginOpacity))
       setLoadError('')
     } catch (err) {
       if (silent) toast.error(errMsg(err))
@@ -412,7 +414,7 @@ export default function SystemSettingsPage({
   }
 
   const changeOpacity = (value: number) => {
-    const v = Math.min(1, Math.max(0, Math.round(value * 100) / 100))
+    const v = normalizeLoginOpacity(Math.round(value * 100) / 100)
     setOpacity(v)
     window.clearTimeout(opacityTimer.current)
     opacityTimer.current = window.setTimeout(async () => {
@@ -423,7 +425,7 @@ export default function SystemSettingsPage({
       )
       markRow('loginOpacity', ok ? 'saved' : null)
       if (ok) setSetting((s) => (s ? { ...s, loginOpacity: v } : s))
-      else setOpacity((cur) => (cur === v ? Number(setting?.loginOpacity) || 0 : cur))
+      else setOpacity((cur) => (cur === v ? normalizeLoginOpacity(setting?.loginOpacity) : cur))
     }, 1000)
   }
 
@@ -966,28 +968,6 @@ export default function SystemSettingsPage({
               </SettingGroup>
 
               <SettingGroup id="loginCard" title={sg.loginCard}>
-                <SysRow id="loginOpacity" label={tt('loginBoxOpacity')} hint={tt('loginBoxOpacityHint')}>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={opacity}
-                    disabled={!canSet}
-                    onChange={(e) => changeOpacity(Number(e.target.value))}
-                    className="w-32 cursor-pointer accent-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                  />
-                  <NumberField
-                    value={opacity}
-                    onChange={changeOpacity}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    integer={false}
-                    disabled={!canSet}
-                    className="h-9 w-20"
-                  />
-                </SysRow>
                 <SysRow id="background" label={tt('loginBackground')} hint={tt('loginBackgroundHint')}>
                   <div className="flex items-center gap-3">
                     {bgUrl && !bgBroken ? (
@@ -1031,6 +1011,34 @@ export default function SystemSettingsPage({
                       </Button>
                     </div>
                   </div>
+                </SysRow>
+                <SysRow
+                  id="loginOpacity"
+                  label={tt('loginBoxOpacity')}
+                  hint={tt('loginBoxOpacityHint')}
+                  extra={<LoginCardPreview bgUrl={bgBroken ? '' : bgUrl} opacity={opacity} tt={tt} />}
+                >
+                  {!s.background && <Badge tone="amber">{tt('loginBoxOpacityNeedBg')}</Badge>}
+                  <input
+                    type="range"
+                    min={LOGIN_OPACITY_MIN * 100}
+                    max={100}
+                    step={1}
+                    value={Math.round(opacity * 100)}
+                    disabled={!canSet}
+                    aria-label={tt('loginBoxOpacity')}
+                    onChange={(e) => changeOpacity(Number(e.target.value) / 100)}
+                    className="w-32 cursor-pointer accent-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                  />
+                  <NumberField
+                    value={Math.round(opacity * 100)}
+                    onChange={(v) => changeOpacity(v / 100)}
+                    min={LOGIN_OPACITY_MIN * 100}
+                    max={100}
+                    suffix="%"
+                    disabled={!canSet}
+                    className="h-9 w-24"
+                  />
                 </SysRow>
               </SettingGroup>
             </>
