@@ -532,6 +532,19 @@ export function LoginScreen({
     ? `rgba(20, 23, 38, ${opacity})`
     : `rgba(255, 255, 255, ${opacity})`
 
+  // 壁纸加载完成后再淡入，避免图片逐行出现或闪一下
+  const [bgReady, setBgReady] = useState(false)
+  useEffect(() => {
+    if (!backgroundUrl) return
+    setBgReady(false)
+    const img = new Image()
+    img.onload = img.onerror = () => setBgReady(true)
+    img.src = backgroundUrl
+    return () => {
+      img.onload = img.onerror = null
+    }
+  }, [backgroundUrl])
+
   // 登录卡片鼠标跟随光学聚光灯
   const mouseX = useMotionValue(-300)
   const mouseY = useMotionValue(-300)
@@ -945,22 +958,30 @@ export function LoginScreen({
       layout="position"
       onPointerMove={handleCardPointerMove}
       onPointerLeave={handleCardPointerLeave}
-      className="group/card relative w-full max-w-[424px] rounded-[28px] border border-white/45 bg-white/30 p-1.5 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.16)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.03] dark:shadow-[0_28px_72px_-16px_rgba(0,0,0,0.68)]"
+      className={cn(
+        'group/card relative w-full max-w-[424px]',
+        backgroundUrl
+          ? // 壁纸模式：单层磨砂卡片，不再套外框（外框在深色照片上会变成一圈灰边）
+            'rounded-[26px] shadow-[0_32px_80px_-24px_rgba(0,0,0,0.6)]'
+          : 'rounded-[28px] border border-white/45 bg-white/30 p-1.5 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.16)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.03] dark:shadow-[0_28px_72px_-16px_rgba(0,0,0,0.68)]'
+      )}
     >
-      {/* 鼠标跟随聚光灯边框折射层 */}
-      <motion.div
-        aria-hidden
-        style={{ background: spotlightBg }}
-        className="pointer-events-none absolute inset-0 rounded-[28px] opacity-0 transition-opacity duration-300 group-hover/card:opacity-100"
-      />
+      {/* 鼠标跟随聚光灯边框折射层（壁纸模式没有外框，不显示） */}
+      {!backgroundUrl && (
+        <motion.div
+          aria-hidden
+          style={{ background: spotlightBg }}
+          className="pointer-events-none absolute inset-0 rounded-[28px] opacity-0 transition-opacity duration-300 group-hover/card:opacity-100"
+        />
+      )}
 
       <div
         style={backgroundUrl ? { backgroundColor: cardBg } : undefined}
         className={cn(
-          'relative overflow-hidden rounded-[22px] p-6 sm:p-7',
+          'relative overflow-hidden p-6 sm:p-7',
           backgroundUrl
-            ? 'border border-white/25 backdrop-blur-xl dark:border-white/10'
-            : 'rc-frosted-popover'
+            ? 'rounded-[26px] border border-white/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-2xl backdrop-saturate-150 dark:border-white/12 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+            : 'rounded-[22px] rc-frosted-popover'
         )}
       >
         {/* 卡片顶部品牌迎宾区 */}
@@ -1030,29 +1051,80 @@ export function LoginScreen({
   /* ======================= 自定义背景壁纸模式 ======================= */
   if (backgroundUrl) {
     return (
-      <div className="app-frame relative flex h-full w-full overflow-hidden">
-        <div
+      <div className="app-frame relative flex h-full w-full overflow-hidden bg-[#0b0d14]">
+        {/* 壁纸：加载完成后淡入并轻微收缩，营造景深 */}
+        <motion.div
+          aria-hidden
           className="absolute inset-0 bg-cover bg-center bg-no-repeat"
           style={{ backgroundImage: `url("${backgroundUrl}")` }}
+          initial={false}
+          animate={bgReady ? { opacity: 1, scale: 1 } : { opacity: 0, scale: prefersReducedMotion ? 1 : 1.05 }}
+          transition={{ duration: prefersReducedMotion ? 0 : 1.1, ease: EASE_OUT_EXPO }}
         />
+        {/* 暗角 + 渐变遮罩：任何壁纸上标题和卡片都清楚 */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(0,0,0,0.42)_100%)]"
+        />
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-black/30 lg:bg-gradient-to-r lg:from-black/55 lg:via-black/15 lg:to-black/35"
+        />
+
         <main className="relative z-10 flex min-w-0 flex-1 flex-col overflow-y-auto">
-          <div className="flex shrink-0 items-center justify-between px-5 py-4 sm:px-8">
-            <div className="glass-capsule inline-flex items-center gap-2 rounded-full px-3 py-1.5">
-              <BrandLogo className="h-6.5 w-6.5 rounded-lg" />
-              <span className="text-sm font-semibold tracking-tight text-fg">
-                {title}
-              </span>
-            </div>
+          <header className="flex shrink-0 items-center justify-between px-5 py-4 sm:px-9">
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, x: -12 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
+              className="glass-capsule inline-flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3.5"
+            >
+              <BrandLogo className="h-7 w-7 rounded-full" />
+              <span className="text-sm font-semibold tracking-tight text-fg">{title}</span>
+            </motion.div>
             {toolbar}
-          </div>
-          <div className="flex flex-1 items-center justify-center px-5 pb-12 pt-4 sm:px-8 lg:justify-end lg:pr-[8vw]">
+          </header>
+
+          <div className="mx-auto grid w-full max-w-[1180px] flex-1 grid-cols-1 items-center gap-10 px-5 pb-10 pt-2 sm:px-9 lg:grid-cols-[1fr_424px] lg:gap-16">
+            {/* 左栏：压在壁纸上的标题与特性，白字配阴影 */}
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.6, delay: 0.1, ease: EASE_OUT_EXPO }}
+              className="hidden text-white lg:block"
+            >
+              <h2 className="max-w-[560px] text-[42px] font-extrabold leading-[1.12] tracking-tight [text-shadow:0_2px_24px_rgba(0,0,0,0.45)] xl:text-[48px]">
+                {t('heroTitle')}
+              </h2>
+              <p className="mt-4 max-w-[480px] text-[15px] leading-relaxed text-white/80 [text-wrap:pretty] [text-shadow:0_1px_12px_rgba(0,0,0,0.5)]">
+                {t('heroDesc')}
+              </p>
+              <div className="mt-7 flex flex-wrap gap-2.5">
+                {features.map(({ icon: Icon, title: ft, squircle }) => (
+                  <span
+                    key={ft}
+                    className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 py-1.5 pl-1.5 pr-3.5 text-[12.5px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-md"
+                  >
+                    <span className={cn('rc-squircle h-6 w-6 rounded-full', squircle)}>
+                      <Icon className="h-3 w-3 text-white" />
+                    </span>
+                    {ft}
+                  </span>
+                ))}
+              </div>
+            </motion.div>
+
+            {/* 右栏：登录卡片 */}
             <motion.div
               initial={prefersReducedMotion ? false : { opacity: 0, y: 18, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
-              className="w-full max-w-[424px]"
+              className="flex w-full flex-col items-center"
             >
               {authGlassCard}
+              <p className="mt-5 w-full max-w-[424px] text-center text-xs text-white/75 [text-shadow:0_1px_8px_rgba(0,0,0,0.6)]">
+                {t('loginFooter')}
+              </p>
             </motion.div>
           </div>
         </main>
