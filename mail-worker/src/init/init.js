@@ -1,13 +1,22 @@
 import settingService from '../service/setting-service';
 import userService from '../service/user-service';
+import securityRateLimit from '../service/security-rate-limit-service';
+import cryptoUtils from '../utils/crypto-utils';
+import { isSecureSecret } from '../utils/secret-policy';
 
 const dbInit = {
 	async init(c) {
 
 		const secret = c.req.param('secret');
+		const initSecret = c.env.init_secret;
 
-		if (secret !== c.env.jwt_secret) {
-			return c.text('❌ JWT secret mismatch');
+		// 初始化口令独立于 jwt_secret：它会出现在 URL 和访问日志里，不能与签名密钥共用。
+		if (!isSecureSecret(initSecret) || initSecret === c.env.jwt_secret) {
+			return c.text('❌ init_secret is not configured. Set a random string of at least 32 characters, different from jwt_secret.', 503);
+		}
+
+		if (!cryptoUtils.safeEqual(secret, initSecret)) {
+			return c.text('❌ Init secret mismatch', 403);
 		}
 
 		await this.intDB(c);
@@ -25,6 +34,7 @@ const dbInit = {
 		await this.v3_5DB(c);
 		await this.v3_6DB(c);
 		await this.v3_7DB(c);
+		await securityRateLimit.ensure(c);
 		await userService.initAdmin(c);
 		await settingService.refresh(c);
 		return c.text('success');

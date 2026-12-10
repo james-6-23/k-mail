@@ -33,6 +33,7 @@ const en = {
 	recipientLimit: 'To, CC, and BCC together cannot exceed 50 recipients',
 	resendSeparateAttachments: 'Resend separate sending does not support attachments',
 	pwdLengthLimit: 'Password length exceeds the limit',
+	tooManyAttempts: 'Too many attempts. Please try again in {{msg}} minute(s)',
 	emailLengthLimit: 'Email length exceeds the limit',
 	minEmailPrefix: 'Email must be at least {{msg}} characters',
 	banEmailPrefix: 'Invalid characters in email address',

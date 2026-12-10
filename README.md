@@ -37,6 +37,9 @@ K-Mail 基于开源项目 [cloud-mail](https://github.com/maillab/cloud-mail) �
 
 ### 安全
 - 必须登录后才能使用，不提供免登录入口。
+- 密码使用 PBKDF2（10 万轮）加盐哈希存储；旧版哈希在用户下次登录成功时自动升级。
+- 登录防爆破：同一 IP 对同一邮箱 15 分钟内最多尝试 8 次，同一邮箱最多 20 次，登录成功后清零。
+- 接口与页面统一附带安全响应头（CSP、`X-Frame-Options`、HSTS 等），跨域访问默认只允许同源。
 - 可开启 Turnstile 人机验证（注册、登录、添加邮箱），以及 LinuxDo / GitHub / Google OAuth 登录。
 - 基于角色的权限控制，后端对每个接口做权限校验。
 
@@ -99,7 +102,7 @@ pnpm install
 pnpm dev:worker
 
 # 4. 首次启动需初始化数据库：在浏览器打开
-#    http://127.0.0.1:8787/api/init/<wrangler-dev.toml 中的 jwt_secret>
+#    http://127.0.0.1:8787/api/init/<wrangler-dev.toml 中的 init_secret>
 #    看到 success 即完成
 
 # 5. 另开终端启动前端（http://localhost:3001，热更新）
@@ -171,6 +174,7 @@ admin = "admin@example.com"                # 管理员邮箱
 
 ```bash
 npx wrangler secret put jwt_secret   # 任意足够长的随机字符串，生产环境务必使用新值
+npx wrangler secret put init_secret  # 初始化口令：至少 32 位随机字符串，不能与 jwt_secret 相同
 npx wrangler secret put password     # 管理员初始密码
 ```
 
@@ -184,10 +188,12 @@ pnpm deploy
 部署完成后，在浏览器访问一次初始化地址（建表并创建管理员）：
 
 ```
-https://你的域名或 workers.dev 地址/api/init/<jwt_secret>
+https://你的域名或 workers.dev 地址/api/init/<init_secret>
 ```
 
 > 升级到新版本后也需要再访问一次该地址，用来执行数据库升级。
+>
+> 初始化口令会出现在地址栏和访问日志里，所以单独使用 `init_secret`，不再复用 `jwt_secret`。可以用 `openssl rand -hex 32` 生成。未配置、长度不足 32 位或与 `jwt_secret` 相同时，初始化接口会拒绝执行。
 
 ### 6. 配置收信（Email Routing）
 1. Cloudflare 控制台 → 你的域名 → **电子邮件 → 电子邮件路由**，按提示启用并添加 DNS 记录。
@@ -211,7 +217,9 @@ https://你的域名或 workers.dev 地址/api/init/<jwt_secret>
 | `domain` | 是 | 邮箱域名列表，如 `["example.com"]` |
 | `admin` | 是 | 管理员邮箱，该账号拥有全部权限 |
 | `password` | 首次 | 管理员初始密码，仅在初始化时管理员不存在才使用（建议用 secret） |
-| `jwt_secret` | 是 | 登录令牌签名密钥，同时用作初始化地址的口令（建议用 secret） |
+| `jwt_secret` | 是 | 登录令牌签名密钥（建议用 secret） |
+| `init_secret` | 是 | 初始化地址 `/api/init/<init_secret>` 的口令，至少 32 位随机字符串，不能与 `jwt_secret` 相同（建议用 secret） |
+| `cors_allowed_origins` | 否 | 前后端分开部署时填写前端地址，多个用逗号分隔，如 `https://mail.example.com`；同域部署无需填写 |
 | `ai_model` | 否 | Workers AI 模型，默认 `@cf/meta/llama-3.1-8b-instruct-fast` |
 | `analysis_cache` | 否 | 是否缓存数据分析结果到 KV，用户量大时建议开启 |
 | `orm_log` | 否 | 是否打印 SQL 日志 |

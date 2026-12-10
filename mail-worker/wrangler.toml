@@ -54,6 +54,8 @@ new_sqlite_classes = ["MailHub"]
 #admin = ""					# Admin email, e.g. admin@example.com
 #password = ""				# Admin password; used on init if the admin user does not exist
 #jwt_secret = ""			# JWT secret; any random string
+#init_secret = ""			# Secret for /api/init/<init_secret>; at least 32 random characters, must differ from jwt_secret
+#cors_allowed_origins = ""	# Only when the frontend is hosted on another origin; comma-separated, e.g. "https://mail.example.com"
 
 [build]
 command = "pnpm --prefix ../mail-web install && pnpm --prefix ../mail-web run build"

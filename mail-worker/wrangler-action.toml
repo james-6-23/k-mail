@@ -55,6 +55,7 @@ domain = "${DOMAIN}"
 admin = "${ADMIN}"
 password = "${PASSWORD}"
 jwt_secret = "${JWT_SECRET}"
+init_secret = "${INIT_SECRET}"
 project_link = "${PROJECT_LINK}"
 
 [build]

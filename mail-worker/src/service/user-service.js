@@ -57,6 +57,18 @@ const userService = {
 	},
 
 
+	// 密码校验通过后调用：哈希不是当前算法时，用明文重新计算并落库。
+	// 更新条件带旧哈希，并发改密时不会把新密码覆盖回去。
+	async upgradePasswordHash(c, userRow, password) {
+		if (!userRow?.userId || !cryptoUtils.needsRehash(userRow.password)) {
+			return;
+		}
+		const { salt, hash } = await cryptoUtils.hashPassword(password);
+		await orm(c).update(user).set({ password: hash, salt })
+			.where(and(eq(user.userId, userRow.userId), eq(user.password, userRow.password))).run();
+		return { password: hash, salt };
+	},
+
 	async resetPassword(c, params, userId) {
 
 		const { password } = params;

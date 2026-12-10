@@ -33,6 +33,7 @@ const zh = {
 	recipientLimit: '收件人、抄送和密送合计不能超过50个',
 	resendSeparateAttachments: 'Resend 分开发送不能携带附件',
 	pwdLengthLimit: '密码长度超出限制',
+	tooManyAttempts: '尝试次数过多，请 {{msg}} 分钟后再试',
 	emailLengthLimit: '邮箱长度超出限制',
 	minEmailPrefix: '邮箱名至少{{msg}}位',
 	banEmailPrefix: '邮箱名包含非法字符',

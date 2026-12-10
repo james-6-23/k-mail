@@ -54,3 +54,5 @@ domain = ["example.com", "example2.com", "example3.com", "example4.com"]
 admin = "admin@example.com"
 password = ""
 jwt_secret = "b7f29a1d-18e2-4d3b-941f-f6b2c97c02fd"
+# 仅用于本地开发的初始化口令；生产环境请用 wrangler secret put init_secret 设置新值
+init_secret = "local-dev-init-secret-7f3a9c1e5b2d48a6"

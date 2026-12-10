@@ -9,6 +9,8 @@ import analysisService from './service/analysis-service';
 import accountService from './service/account-service';
 import { handleWsUpgrade } from './websocket/connect';
 import proxyService from './service/proxy-service';
+import securityRateLimit from './service/security-rate-limit-service';
+import { secureResponse } from './security/response-headers';
 export { MailHub } from './websocket/hub'; // Durable Object 必须从 Worker 入口导出
 export default {
 	 async fetch(req, env, ctx) {
@@ -22,24 +24,26 @@ export default {
 
 		// 邮件图片代理：验证邮件正文包含目标 URL 后，由 Worker 代拉图片。
 		if (url.pathname === '/proxy') {
-			return proxyService.fetchImage({ env }, url.searchParams);
+			return secureResponse(await proxyService.fetchImage({ env }, url.searchParams), url);
 		}
 
 		if (url.pathname.startsWith('/api/')) {
+			// Telegram 邮件预览页作为 Mini App 会被 Telegram 网页版放进 iframe，不能禁止嵌入。
+			const frameable = url.pathname.startsWith('/api/telegram/getEmail/');
 			url.pathname = url.pathname.replace('/api', '')
 			req = new Request(url.toString(), req)
-			return app.fetch(req, env, ctx);
+			return secureResponse(await app.fetch(req, env, ctx), url, { api: true, frameable });
 		}
 
 		if (url.pathname.startsWith('/oss/')) {
 			const key = url.pathname.slice('/oss/'.length);
 			const resp = await r2Service.toObjResp({ env }, key);
-			return resp || new Response('Not Found', { status: 404 });
+			return secureResponse(resp || new Response('Not Found', { status: 404 }), url);
 		}
 
 		 if (['/static/','/attachments/'].some(p => url.pathname.startsWith(p))) {
 			 const resp = await r2Service.toObjResp({ env }, url.pathname.substring(1));
-			 return resp || new Response('Not Found', { status: 404 });
+			 return secureResponse(resp || new Response('Not Found', { status: 404 }), url);
 		 }
 
 		return env.assets.fetch(req);
@@ -58,5 +62,6 @@ export default {
 		await accountService.cleanExpired({ env })
 		await analysisService.refreshEchartsCache({ env })
 		await oauthService.clearNoBindOathUser({ env })
+		await securityRateLimit.cleanup({ env })
 	},
 };

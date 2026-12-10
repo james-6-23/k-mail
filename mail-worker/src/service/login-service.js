@@ -19,6 +19,7 @@ import dayjs from 'dayjs';
 import { toUtc } from '../utils/date-uitil';
 import { t } from '../i18n/i18n.js';
 import verifyRecordService from './verify-record-service';
+import securityRateLimit from './security-rate-limit-service';
 
 const loginService = {
 
@@ -230,6 +231,7 @@ const loginService = {
 		}
 
 		if (!noVerifyPwd) {
+			await securityRateLimit.loginCredentials(c, email);
 			const { loginVerify, loginVerifyCount = 1 } = await settingService.query(c);
 			if (loginVerify === settingConst.loginVerify.OPEN ||
 				(loginVerify === settingConst.loginVerify.COUNT && !await verifyRecordService.consumeLoginAttempt(c, loginVerifyCount))) {
@@ -253,6 +255,15 @@ const loginService = {
 
 		if (!await cryptoUtils.verifyPassword(password, userRow.salt, userRow.password) && !noVerifyPwd) {
 			throw new BizError(t('IncorrectPwd'));
+		}
+
+		if (!noVerifyPwd) {
+			await securityRateLimit.loginSuccess(c, email);
+			// 旧版 SHA-256 哈希在登录成功时静默升级为 PBKDF2。
+			const upgraded = await userService.upgradePasswordHash(c, userRow, password);
+			if (upgraded) {
+				Object.assign(userRow, upgraded);
+			}
 		}
 
 		const uuid = uuidv4();

@@ -3,8 +3,12 @@ const app = new Hono();
 
 import result from '../model/result';
 import { cors } from 'hono/cors';
+import { allowedApiOrigin } from '../security/response-headers';
 
-app.use('*', cors());
+app.use('*', cors({
+	origin: (origin, c) => allowedApiOrigin(origin, c.req.url, c.env?.cors_allowed_origins),
+	maxAge: 86400
+}));
 
 app.onError((err, c) => {
 	if (err.name === 'BizError') {

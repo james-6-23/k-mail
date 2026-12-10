@@ -14,6 +14,7 @@ import { isDel, roleConst } from '../const/entity-const';
 import email from '../entity/email';
 import userService from './user-service';
 import KvConst from '../const/kv-const';
+import securityRateLimit from './security-rate-limit-service';
 
 const publicService = {
 
@@ -176,6 +177,8 @@ const publicService = {
 
 		const { email, password } = params
 
+		await securityRateLimit.loginCredentials(c, email);
+
 		const userRow = await userService.selectByEmailIncludeDel(c, email);
 
 		if (email !== c.env.admin) {
@@ -189,6 +192,9 @@ const publicService = {
 		if (!await cryptoUtils.verifyPassword(password, userRow.salt, userRow.password)) {
 			throw new BizError(t('IncorrectPwd'));
 		}
+
+		await securityRateLimit.loginSuccess(c, email);
+		await userService.upgradePasswordHash(c, userRow, password);
 	}
 
 }

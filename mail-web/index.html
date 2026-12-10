@@ -5,40 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <meta id="theme-color-meta" name="theme-color" content="#0e1726" />
-    <script>
-      (function () {
-        try {
-          var mode = localStorage.getItem('kmail_theme') || 'dark';
-          var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var isDark = mode === 'dark' || (mode === 'system' && sysDark);
-          var root = document.documentElement;
-          root.classList.toggle('dark', isDark);
-          root.style.colorScheme = isDark ? 'dark' : 'light';
-          var raw = localStorage.getItem('kmail_ui_prefs_v1');
-          if (raw) {
-            var p = JSON.parse(raw);
-            if (p.visualStyle) root.dataset.style = p.visualStyle;
-            if (p.accentColor) root.dataset.accent = p.accentColor;
-            if (p.glassIntensity) root.dataset.glassIntensity = p.glassIntensity;
-            if (typeof p.ambientGlow === 'boolean') root.dataset.ambient = String(p.ambientGlow);
-            if (p.uiDensity) root.dataset.density = p.uiDensity;
-            if (p.fontScale) root.dataset.fontScale = p.fontScale;
-            if (p.navLayout) root.dataset.navLayout = p.navLayout;
-            var ct = isDark ? (p.darkColorTheme || 'midnight') : (p.lightColorTheme || 'skyLight');
-            root.dataset.colorTheme = ct;
-          } else {
-            root.dataset.style = 'liquidGlass';
-            root.dataset.colorTheme = isDark ? 'midnight' : 'skyLight';
-            root.dataset.accent = 'indigo';
-            root.dataset.glassIntensity = 'balanced';
-            root.dataset.ambient = 'true';
-            root.dataset.density = 'comfortable';
-            root.dataset.fontScale = 'default';
-            root.dataset.navLayout = 'topCapsules';
-          }
-        } catch (e) {}
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
     <title>K-Mail</title>
     <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />

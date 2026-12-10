@@ -2,6 +2,7 @@ import jwtUtils from '../utils/jwt-utils';
 import constant from '../const/constant';
 import KvConst from '../const/kv-const';
 import permService from '../service/perm-service';
+import { isLocalHostname } from '../security/response-headers';
 
 // 校验握手 token（query 或 Authorization），确认会话仍在 KV 中。
 export async function getWsUser(env, token) {
@@ -59,6 +60,3 @@ export function hasValidWsOrigin(request) {
 	}
 }
 
-function isLocalHostname(host) {
-	return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.local');
-}
