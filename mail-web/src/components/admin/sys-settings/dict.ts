@@ -250,6 +250,8 @@ const zh = {
   translateCacheCleared: '已清除 {n} 条译文',
   refresh: '刷新',
   testSuccess: '连接成功，用时 {ms} ms',
+  testSampleInput: '示例原文',
+  testSampleOutput: '试译结果',
 
   oauthSetting: 'OAuth 设置',
   clientId: '客户端 ID',
@@ -572,6 +574,8 @@ const en: Record<DictKey, string> = {
   translateCacheCleared: 'Cleared {n} translations',
   refresh: 'Refresh',
   testSuccess: 'Connected in {ms} ms',
+  testSampleInput: 'Sample text',
+  testSampleOutput: 'Translation',
 
   oauthSetting: 'OAuth settings',
   clientId: 'Client ID',

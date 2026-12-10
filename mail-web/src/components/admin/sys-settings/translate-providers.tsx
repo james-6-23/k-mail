@@ -23,6 +23,7 @@ const hostOf = (url: string) => {
 interface TranslateTestResp {
   provider: string
   model: string
+  input: string
   output: string
   ms: number
 }
@@ -49,7 +50,7 @@ function ProviderForm({
   const [model, setModel] = useState(provider?.model || '')
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
-  const [result, setResult] = useState<{ ok: boolean; text: string; ms?: number } | null>(null)
+  const [result, setResult] = useState<{ ok: boolean; text: string; input?: string; ms?: number } | null>(null)
   const [models, setModels] = useState<string[] | null>(null)
   const [loadingModels, setLoadingModels] = useState(false)
   const [modelListOpen, setModelListOpen] = useState(false)
@@ -82,7 +83,7 @@ function ProviderForm({
     setResult(null)
     try {
       const r = await http.post<TranslateTestResp>('/setting/translateTest', form())
-      setResult({ ok: true, text: r.output, ms: r.ms })
+      setResult({ ok: true, text: r.output, input: r.input, ms: r.ms })
     } catch (err) {
       setResult({ ok: false, text: errText(err) })
     } finally {
@@ -202,7 +203,18 @@ function ProviderForm({
             {result.ok ? (
               <>
                 <div className="font-medium">{fmt(tt('testSuccess'), { ms: result.ms ?? 0 })}</div>
-                <div className="mt-1 whitespace-pre-wrap break-words text-fg-2">{result.text}</div>
+                <dl className="mt-2 grid gap-2 text-fg-2">
+                  {result.input && (
+                    <div>
+                      <dt className="text-[11.5px] font-medium text-fg-3">{tt('testSampleInput')}</dt>
+                      <dd className="mt-0.5 whitespace-pre-wrap break-words">{result.input}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt className="text-[11.5px] font-medium text-fg-3">{tt('testSampleOutput')}</dt>
+                    <dd className="mt-0.5 whitespace-pre-wrap break-words text-fg">{result.text}</dd>
+                  </div>
+                </dl>
               </>
             ) : (
               <div className="whitespace-pre-wrap break-words">{result.text}</div>
