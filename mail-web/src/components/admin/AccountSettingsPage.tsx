@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import DOMPurify from 'dompurify'
 import {
   Check,
-  ChevronDown,
   Columns2,
+  Info,
   Loader2,
   Lock,
   Megaphone,
@@ -14,7 +13,6 @@ import {
   Pencil,
   RotateCcw,
   Search,
-  Sparkles,
   Sun,
   Trash2,
   UserCog,
@@ -39,10 +37,7 @@ import {
 } from '@/lib/preferences'
 import { cn, getAvatarTone, getInitials } from '@/lib/utils'
 import { Button, Input, Modal } from '@/components/ui'
-import {
-  MaterialArtwork,
-  ThemeMoonSunBadge,
-} from '@/components/AppearancePopover'
+import { MaterialArtwork } from '@/components/AppearancePopover'
 import { Badge, Field, Switch, pick, useConfirm, type AdminPageProps } from './kit'
 
 type StudioSection = 'appearance' | 'reading' | 'profile'
@@ -56,71 +51,76 @@ function readTabFromHash(): StudioSection {
 
 const DICT = {
   zh: {
-    searchPlaceholder: '搜索外观、主题、布局或账户设置…',
+    searchPlaceholder: '搜索设置…',
     noMatch: '未找到匹配的设置分组',
-    instantApply: '所有改动毫秒级即时生效',
-    secAppearance: '外观工作室',
-    secAppearanceDesc: '实时调校液态玻璃折射、12 套流光主题与强调色。',
+    instantApply: '改动会自动保存并立即生效',
+    secAppearance: '外观',
+    secAppearanceDesc: '主题、强调色、字号与界面材质',
     secReading: '阅读与布局',
-    secReadingDesc: '定制邮件工作台分栏视图形态、多邮箱侧栏与富文本信纸底色。',
+    secReadingDesc: '邮件工作台的侧栏与 HTML 邮件显示方式',
     secProfile: '账户与安全',
-    secProfileDesc: '管理你的用户名、角色配额、登录密码、站点公告与账户注销。',
-    resetBtn: '恢复默认外观',
-    resetToast: '已恢复默认外观与主题设置',
+    secProfileDesc: '用户名、登录密码、站点公告与账户注销',
+    resetBtn: '恢复默认',
+    resetToast: '已恢复默认外观',
+    undo: '撤销',
 
-    // Group A
-    colorModeGroup: '明暗模式与流光主题',
-    followSystem: '跟随系统外观',
-    followSystemDesc: '根据操作系统日夜变化自动切换已配对的深浅主题',
-    modeLabel: '外观明暗模式',
+    // 主题
+    themeGroup: '主题',
+    modeLabel: '明暗模式',
     modeSystem: '跟随系统',
-    modeLight: '浅色日光',
-    modeDark: '深色暗夜',
-    themeLabel: '主题与渐变质感',
-    themeSub: '内置 7 套深色流光/纯黑主题与 5 套浅色晨雾主题，点击即刻预览',
-    searchThemes: '筛选主题名称…',
-    darkThemesGroup: '深色与流光主题',
-    lightThemesGroup: '浅色与晨雾主题',
-    noThemeMatch: '没有匹配的主题',
-    accentLabel: '系统强调色',
-    densityLabel: '界面空间与圆角密度',
-    densityComfort: '舒展圆润',
-    densityCompact: '紧凑高密',
-    fontScaleLabel: '全局字号缩放',
-    fontSmall: '精致偏小',
-    fontDefault: '标准均衡',
-    fontLarge: '舒朗偏大',
+    modeLight: '浅色',
+    modeDark: '深色',
+    modeDescSystem: '跟随系统切换：浅色时用「{light}」，深色时用「{dark}」',
+    modeDescLight: '始终使用浅色主题「{light}」',
+    modeDescDark: '始终使用深色主题「{dark}」',
+    lightThemes: '浅色主题',
+    darkThemes: '深色主题',
+    themePickHint: '点选即可预览',
+    inUse: '使用中',
+    selected: '已选',
 
-    // Group B
-    materialGroup: '视觉材质流派',
+    // 颜色与文字
+    styleGroup: '颜色与文字',
+    accentLabel: '强调色',
+    accentDesc: '按钮、选中状态和链接使用的颜色',
+    densityLabel: '界面密度',
+    densityDesc: '控制间距与圆角大小',
+    densityComfort: '舒适',
+    densityCompact: '紧凑',
+    fontScaleLabel: '字号',
+    fontSmall: '小',
+    fontDefault: '标准',
+    fontLarge: '大',
+
+    // 材质
+    materialGroup: '界面材质',
     matLiquidName: '液态玻璃',
-    matLiquidDesc: '高折射光学高光边缘、柔彩流光底韵与原生毛玻璃主岛层叠',
-    matFrostedName: '柔光磨砂水晶',
-    matFrostedDesc: '温润细腻的雾面半透明亚克力，专注长时邮件阅读与低视觉干扰',
-    matCrispName: '极简纯色工程',
-    matCrispDesc: '零模糊高对比实色表面与 1px 锐利分割线（Linear 极客风）',
+    matLiquidDesc: '通透的玻璃质感与高光边缘',
+    matFrostedName: '柔光磨砂',
+    matFrostedDesc: '柔和的磨砂半透明，适合长时间阅读',
+    matCrispName: '极简纯色',
+    matCrispDesc: '不透明实色表面与清晰分割线',
+    intensityLabel: '玻璃透明度',
+    intensityDesc: '越通透越能看到背后的光晕，越浓雾文字越清晰',
+    intAiry: '通透',
+    intBalanced: '均衡',
+    intDeep: '浓雾',
+    ambientLabel: '背景光晕',
+    ambientDesc: '在界面背后显示随主题变化的柔和光晕',
+    glassOnlyHint: '透明度与背景光晕仅在「液态玻璃」「柔光磨砂」材质下可调',
 
-    // Group C
-    opticsGroup: '液态玻璃光学细节',
-    intensityLabel: '玻璃通透与模糊深度',
-    intAiry: '灵动高透',
-    intBalanced: '均衡原厂',
-    intDeep: '沉稳浓雾',
-    ambientLabel: '极光环境流光折射',
-    ambientDesc: '在玻璃主岛底层注入随主题联动的柔和多径向光学散射场',
-
-    // Group D
-    localeGroup: '界面语言',
-    language: '显示语言',
+    // 语言
+    localeGroup: '语言',
+    language: '界面语言',
 
     // Reading & Shortcuts
-    readingGroup: '邮件工作台布局与信纸',
-    railOpenLabel: '默认展开多邮箱侧栏',
-    railOpenDesc: '在邮箱工作台左侧常驻显示所有临时邮箱与到期倒计时',
-    readerThemeLabel: 'HTML 富文本邮件底色',
-    readerThemeDesc: '控制深色主题下 HTML 邮件正文的渲染背景风格',
-    readerAuto: '深色柔和卡片',
-    readerLight: '始终白底信纸',
+    readingGroup: '邮件工作台',
+    railOpenLabel: '默认展开邮箱侧栏',
+    railOpenDesc: '在工作台左侧显示全部邮箱及剩余有效期',
+    readerThemeLabel: 'HTML 邮件底色',
+    readerThemeDesc: '深色主题下 HTML 邮件正文的显示背景',
+    readerAuto: '跟随深色',
+    readerLight: '始终白底',
 
     // Profile
     profile: '个人资料',
@@ -153,66 +153,71 @@ const DICT = {
     deleted: '账户已注销',
   },
   en: {
-    searchPlaceholder: 'Search appearance, themes, layout or account…',
+    searchPlaceholder: 'Search settings…',
     noMatch: 'No matching settings section',
-    instantApply: 'Changes apply live in real time',
-    secAppearance: 'Appearance Studio',
-    secAppearanceDesc: 'Customize Liquid Glass optics, 12 color themes, and accent jewels.',
+    instantApply: 'Changes are saved and applied instantly',
+    secAppearance: 'Appearance',
+    secAppearanceDesc: 'Theme, accent color, text size and surface material',
     secReading: 'Reading & Layout',
-    secReadingDesc: 'Configure mail workbench split layout, mailbox rail, and HTML email paper surface.',
+    secReadingDesc: 'Mailbox rail and how HTML emails are displayed',
     secProfile: 'Account & Security',
-    secProfileDesc: 'Manage your display name, role quota, password, site announcements, and account.',
-    resetBtn: 'Reset Defaults',
-    resetToast: 'Appearance preferences reset to defaults',
+    secProfileDesc: 'Username, password, site announcement and account deletion',
+    resetBtn: 'Reset',
+    resetToast: 'Appearance reset to defaults',
+    undo: 'Undo',
 
-    colorModeGroup: 'Appearance Mode & Color Themes',
-    followSystem: 'Follow System Appearance',
-    followSystemDesc: 'Automatically switch between your paired light and dark themes with OS',
-    modeLabel: 'Color Mode',
-    modeSystem: 'Auto',
+    themeGroup: 'Theme',
+    modeLabel: 'Color mode',
+    modeSystem: 'System',
     modeLight: 'Light',
     modeDark: 'Dark',
-    themeLabel: 'Theme & Silk Gradient',
-    themeSub: '7 dark silk/OLED themes and 5 light morning themes with instant preview',
-    searchThemes: 'Filter themes…',
-    darkThemesGroup: 'Dark & Nebula Themes',
-    lightThemesGroup: 'Light & Morning Themes',
-    noThemeMatch: 'No matching themes',
-    accentLabel: 'System Accent Color',
-    densityLabel: 'Spacing & Corner Density',
+    modeDescSystem: 'Follows your system: "{light}" in light mode, "{dark}" in dark mode',
+    modeDescLight: 'Always uses the light theme "{light}"',
+    modeDescDark: 'Always uses the dark theme "{dark}"',
+    lightThemes: 'Light themes',
+    darkThemes: 'Dark themes',
+    themePickHint: 'Click to preview',
+    inUse: 'In use',
+    selected: 'Selected',
+
+    styleGroup: 'Color & Text',
+    accentLabel: 'Accent color',
+    accentDesc: 'Used for buttons, selection and links',
+    densityLabel: 'Density',
+    densityDesc: 'Controls spacing and corner radius',
     densityComfort: 'Comfortable',
-    densityCompact: 'Compact Pro',
-    fontScaleLabel: 'Interface Font Scale',
-    fontSmall: 'Compact',
+    densityCompact: 'Compact',
+    fontScaleLabel: 'Text size',
+    fontSmall: 'Small',
     fontDefault: 'Default',
     fontLarge: 'Large',
 
-    materialGroup: 'Surface Material',
+    materialGroup: 'Surface material',
     matLiquidName: 'Liquid Glass',
-    matLiquidDesc: 'Optical specular rims, ambient silk refraction wash, and translucent glass islands',
-    matFrostedName: 'Frosted Crystal',
-    matFrostedDesc: 'Calm satin-matte translucent acrylic tuned for long, low-distraction mail reading',
+    matLiquidDesc: 'Clear glass with bright edges',
+    matFrostedName: 'Frosted',
+    matFrostedDesc: 'Soft satin translucency for long reading',
     matCrispName: 'Crisp Studio',
-    matCrispDesc: 'Zero-blur high-contrast opaque surfaces with razor-sharp 1px hairlines',
-
-    opticsGroup: 'Liquid Glass Optical Fine-Tuning',
-    intensityLabel: 'Translucency & Blur Depth',
-    intAiry: 'Airy & Clear',
+    matCrispDesc: 'Opaque solid surfaces with sharp hairlines',
+    intensityLabel: 'Glass transparency',
+    intensityDesc: 'Clearer shows more background glow; deeper keeps text crisper',
+    intAiry: 'Clear',
     intBalanced: 'Balanced',
-    intDeep: 'Deep Frost',
-    ambientLabel: 'Ambient Refraction Glow',
-    ambientDesc: 'Infuse multi-radial theme silk gradient wash behind translucent glass islands',
+    intDeep: 'Deep',
+    ambientLabel: 'Background glow',
+    ambientDesc: 'Soft glow behind the interface that follows the theme',
+    glassOnlyHint: 'Transparency and background glow are available with Liquid Glass and Frosted',
 
     localeGroup: 'Language',
-    language: 'Display Language',
+    language: 'Interface language',
 
-    readingGroup: 'Mail Workbench Layout & Reader',
-    railOpenLabel: 'Expand Mailbox Rail by Default',
-    railOpenDesc: 'Show all temporary mailboxes and TTL timers alongside the message list',
-    readerThemeLabel: 'Rich HTML Email Paper',
-    readerThemeDesc: 'Choose how HTML email bodies are framed when using dark themes',
-    readerAuto: 'Soft Dark Frame',
-    readerLight: 'Classic White Paper',
+    readingGroup: 'Mail workbench',
+    railOpenLabel: 'Show mailbox rail by default',
+    railOpenDesc: 'Show all mailboxes and their remaining time on the left',
+    readerThemeLabel: 'HTML email background',
+    readerThemeDesc: 'How HTML email bodies are shown in dark themes',
+    readerAuto: 'Match dark',
+    readerLight: 'Always white',
 
     profile: 'Profile',
     username: 'Username',
@@ -263,8 +268,6 @@ export default function AccountSettingsPage({
 
   const [section, setSection] = useState<StudioSection>(readTabFromHash)
   const [searchQuery, setSearchQuery] = useState('')
-  const [themeMenuOpen, setThemeMenuOpen] = useState(false)
-  const [themeFilter, setThemeFilter] = useState('')
 
   useEffect(() => {
     const onHash = () => setSection(readTabFromHash())
@@ -350,30 +353,38 @@ export default function AccountSettingsPage({
   }
 
   const effectiveColorTheme = resolveEffectiveColorTheme(uiPrefs, isDark)
-  const activeThemeMeta =
-    GRADIENT_THEMES.find((item) => item.id === effectiveColorTheme) ?? GRADIENT_THEMES[0]
+  const lightThemes = GRADIENT_THEMES.filter((item) => item.mode === 'light')
+  const darkThemes = GRADIENT_THEMES.filter((item) => item.mode === 'dark')
+  const themeName = (id: ColorThemePref) =>
+    GRADIENT_THEMES.find((item) => item.id === id)?.shortName[lang] ?? id
+  const modeDesc = (
+    mode === 'system' ? tt('modeDescSystem') : mode === 'light' ? tt('modeDescLight') : tt('modeDescDark')
+  )
+    .replace('{light}', themeName(uiPrefs.lightColorTheme))
+    .replace('{dark}', themeName(uiPrefs.darkColorTheme))
+  // 当前显示的明暗对应的主题组排在前面
+  const themeGroups = [
+    { key: 'light' as const, label: tt('lightThemes'), items: lightThemes, chosen: uiPrefs.lightColorTheme as ColorThemePref },
+    { key: 'dark' as const, label: tt('darkThemes'), items: darkThemes, chosen: uiPrefs.darkColorTheme as ColorThemePref },
+  ]
+  if (isDark) themeGroups.reverse()
 
-  const handleSelectColorTheme = (themeId: ColorThemePref) => {
-    applyColorTheme(themeId)
-    setThemeMenuOpen(false)
-    setThemeFilter('')
+  // 恢复默认会一次清掉所有外观选择，提供撤销
+  const resetAppearance = () => {
+    const prevPrefs = { ...uiPrefs }
+    const prevMode = mode
+    resetUiPreferences()
+    setMode('dark')
+    toast.success(tt('resetToast'), {
+      action: {
+        label: tt('undo'),
+        onClick: () => {
+          updateUiPreferences(prevPrefs)
+          setMode(prevMode)
+        },
+      },
+    })
   }
-
-  const normalizedThemeFilter = themeFilter.trim().toLowerCase()
-  const filteredDarkThemes = GRADIENT_THEMES.filter(
-    (item) =>
-      item.mode === 'dark' &&
-      (!normalizedThemeFilter ||
-        item.id.toLowerCase().includes(normalizedThemeFilter) ||
-        item.name[lang].toLowerCase().includes(normalizedThemeFilter))
-  )
-  const filteredLightThemes = GRADIENT_THEMES.filter(
-    (item) =>
-      item.mode === 'light' &&
-      (!normalizedThemeFilter ||
-        item.id.toLowerCase().includes(normalizedThemeFilter) ||
-        item.name[lang].toLowerCase().includes(normalizedThemeFilter))
-  )
 
   const sections: Array<{
     id: StudioSection
@@ -498,7 +509,7 @@ export default function AccountSettingsPage({
 
         <nav
           role="tablist"
-          className="flex gap-1 overflow-x-auto px-2.5 pb-2.5 md:flex-1 md:flex-col md:overflow-y-auto md:overflow-x-hidden"
+          className="admin-nav-strip flex gap-1 overflow-x-auto px-2.5 pb-2.5 md:flex-1 md:flex-col md:overflow-y-auto md:overflow-x-hidden"
         >
           {visibleSections.map((s) => {
             const Icon = s.icon
@@ -529,7 +540,7 @@ export default function AccountSettingsPage({
       {/* 右侧 Raycast 丝绸内容画布 */}
       <div className="rc-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 lg:px-10">
-          <div className="mx-auto flex w-full max-w-[700px] flex-col gap-6 pb-10">
+          <div className="mx-auto flex w-full max-w-[780px] flex-col gap-6 pb-10">
             {/* 顶部流派横幅卡 */}
             <div className="rc-group flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
               <div className="flex min-w-0 items-center gap-3.5">
@@ -555,11 +566,7 @@ export default function AccountSettingsPage({
               {section === 'appearance' && (
                 <button
                   type="button"
-                  onClick={() => {
-                    resetUiPreferences()
-                    setMode('dark')
-                    toast.success(tt('resetToast'))
-                  }}
+                  onClick={resetAppearance}
                   className="rc-pill-btn shrink-0 text-[12px]"
                 >
                   <RotateCcw className="h-3.5 w-3.5 opacity-75" />
@@ -573,426 +580,245 @@ export default function AccountSettingsPage({
             {/* ============================================================== */}
             {section === 'appearance' && (
               <div className="flex flex-col gap-6">
-                {/* Group A: 明暗模式与 12 套主题画廊 */}
-                <div>
-                  <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">
-                    {tt('colorModeGroup')}
-                  </h3>
-                  <div className="rc-group">
-                    {/* 明暗模式分段器 */}
-                    <div className="rc-row flex-wrap">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium text-fg">{tt('modeLabel')}</div>
-                        <p className="mt-0.5 text-[11.5px] text-fg-3">{tt('followSystemDesc')}</p>
+                {/* 主题：明暗模式 + 浅色 / 深色各选一套 */}
+                <SettingsGroup title={tt('themeGroup')}>
+                  <div className="rc-row flex-wrap">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-medium text-fg">{tt('modeLabel')}</div>
+                      <p className="mt-0.5 text-[12px] text-fg-3">{modeDesc}</p>
+                    </div>
+                    <div className="seg-track">
+                      {(
+                        [
+                          { id: 'system' as ThemeMode, label: tt('modeSystem'), Icon: Monitor },
+                          { id: 'light' as ThemeMode, label: tt('modeLight'), Icon: Sun },
+                          { id: 'dark' as ThemeMode, label: tt('modeDark'), Icon: Moon },
+                        ] as const
+                      ).map(({ id, label, Icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          data-active={mode === id}
+                          onClick={() => setMode(id)}
+                          className="seg-item"
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {themeGroups.map((group) => (
+                    <div key={group.key} className="rc-row flex-col !items-stretch gap-3">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
+                          {group.key === 'light' ? (
+                            <Sun className="h-3.5 w-3.5 text-fg-3" />
+                          ) : (
+                            <Moon className="h-3.5 w-3.5 text-fg-3" />
+                          )}
+                          {group.label}
+                        </div>
+                        <span className="text-[11.5px] text-fg-3">{tt('themePickHint')}</span>
                       </div>
-                      <div className="seg-track">
-                        {(
-                          [
-                            { id: 'system' as ThemeMode, label: tt('modeSystem'), Icon: Monitor },
-                            { id: 'light' as ThemeMode, label: tt('modeLight'), Icon: Sun },
-                            { id: 'dark' as ThemeMode, label: tt('modeDark'), Icon: Moon },
-                          ] as const
-                        ).map(({ id, label, Icon }) => (
-                          <button
-                            key={id}
-                            type="button"
-                            data-active={mode === id}
-                            onClick={() => setMode(id)}
-                            className="seg-item"
-                          >
-                            <Icon className="h-3.5 w-3.5" />
-                            <span>{label}</span>
-                          </button>
+                      <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7">
+                        {group.items.map((item) => (
+                          <ThemeCard
+                            key={item.id}
+                            name={item.shortName[lang]}
+                            gradient={item.swatchGradient}
+                            dark={item.mode === 'dark'}
+                            chosen={group.chosen === item.id}
+                            inUse={effectiveColorTheme === item.id}
+                            inUseLabel={tt('inUse')}
+                            onSelect={() => applyColorTheme(item.id)}
+                          />
                         ))}
                       </div>
                     </div>
+                  ))}
+                </SettingsGroup>
 
-                    {/* Raycast 可搜索主题下拉 + 12 套流光主题一键色板 */}
-                    <div className="rc-row flex-col !items-stretch gap-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div className="min-w-0">
-                          <div className="text-[13px] font-medium text-fg">{tt('themeLabel')}</div>
-                          <p className="mt-0.5 text-[11.5px] text-fg-3">{tt('themeSub')}</p>
-                        </div>
-
-                        <DropdownMenu.Root
-                          open={themeMenuOpen}
-                          onOpenChange={(open) => {
-                            setThemeMenuOpen(open)
-                            if (!open) setThemeFilter('')
-                          }}
-                        >
-                          <DropdownMenu.Trigger asChild>
-                            <button type="button" className="rc-pill-btn h-[32px] shrink-0 gap-2 px-3">
-                              <ThemeMoonSunBadge meta={activeThemeMeta} />
-                              <span>{activeThemeMeta.name[lang]}</span>
-                              <ChevronDown
-                                className={cn(
-                                  'h-3.5 w-3.5 opacity-65 transition-transform duration-150',
-                                  themeMenuOpen && 'rotate-180'
-                                )}
-                              />
-                            </button>
-                          </DropdownMenu.Trigger>
-
-                          <DropdownMenu.Portal>
-                            <DropdownMenu.Content
-                              align="end"
-                              sideOffset={6}
-                              collisionPadding={10}
-                              className="rc-frosted-popover z-[70] w-[264px] overflow-hidden rounded-[16px] p-0 outline-none"
-                            >
-                              <div className="border-b border-line px-3 py-2">
-                                <input
-                                  type="text"
-                                  autoFocus
-                                  value={themeFilter}
-                                  onChange={(e) => setThemeFilter(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (
-                                      e.key !== 'Escape' &&
-                                      e.key !== 'ArrowDown' &&
-                                      e.key !== 'ArrowUp' &&
-                                      e.key !== 'Enter'
-                                    ) {
-                                      e.stopPropagation()
-                                    }
-                                  }}
-                                  placeholder={tt('searchThemes')}
-                                  className="w-full border-0 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-fg-3"
-                                />
-                              </div>
-
-                              <div className="max-h-[300px] overflow-y-auto p-1.5">
-                                {filteredDarkThemes.length > 0 && (
-                                  <div className="mb-1.5">
-                                    <div className="px-2.5 py-1 text-[11px] font-medium text-fg-3">
-                                      {tt('darkThemesGroup')}
-                                    </div>
-                                    {filteredDarkThemes.map((item) => {
-                                      const active = effectiveColorTheme === item.id
-                                      return (
-                                        <DropdownMenu.Item
-                                          key={item.id}
-                                          onSelect={() => handleSelectColorTheme(item.id)}
-                                          className={cn(
-                                            'flex cursor-pointer select-none items-center gap-2.5 rounded-[9px] px-2.5 py-1.5 text-[12.5px] text-fg outline-none transition-colors focus:bg-surface-3/80',
-                                            active && 'bg-accent-soft font-semibold text-accent-ink'
-                                          )}
-                                        >
-                                          <ThemeMoonSunBadge meta={item} />
-                                          <span className="flex-1 truncate">{item.name[lang]}</span>
-                                          <span
-                                            className="h-3.5 w-6 shrink-0 rounded-full ring-1 ring-white/20"
-                                            style={{ background: item.swatchGradient }}
-                                          />
-                                        </DropdownMenu.Item>
-                                      )
-                                    })}
-                                  </div>
-                                )}
-
-                                {filteredLightThemes.length > 0 && (
-                                  <div>
-                                    <div className="px-2.5 py-1 text-[11px] font-medium text-fg-3">
-                                      {tt('lightThemesGroup')}
-                                    </div>
-                                    {filteredLightThemes.map((item) => {
-                                      const active = effectiveColorTheme === item.id
-                                      return (
-                                        <DropdownMenu.Item
-                                          key={item.id}
-                                          onSelect={() => handleSelectColorTheme(item.id)}
-                                          className={cn(
-                                            'flex cursor-pointer select-none items-center gap-2.5 rounded-[9px] px-2.5 py-1.5 text-[12.5px] text-fg outline-none transition-colors focus:bg-surface-3/80',
-                                            active && 'bg-accent-soft font-semibold text-accent-ink'
-                                          )}
-                                        >
-                                          <ThemeMoonSunBadge meta={item} />
-                                          <span className="flex-1 truncate">{item.name[lang]}</span>
-                                          <span
-                                            className="h-3.5 w-6 shrink-0 rounded-full ring-1 ring-black/10"
-                                            style={{ background: item.swatchGradient }}
-                                          />
-                                        </DropdownMenu.Item>
-                                      )
-                                    })}
-                                  </div>
-                                )}
-
-                                {filteredDarkThemes.length === 0 &&
-                                  filteredLightThemes.length === 0 && (
-                                    <div className="py-5 text-center text-xs text-fg-3">
-                                      {tt('noThemeMatch')}
-                                    </div>
-                                  )}
-                              </div>
-                            </DropdownMenu.Content>
-                          </DropdownMenu.Portal>
-                        </DropdownMenu.Root>
+                {/* 颜色与文字 */}
+                <SettingsGroup title={tt('styleGroup')}>
+                  <div className="rc-row flex-wrap">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-medium text-fg">
+                        {tt('accentLabel')}
+                        <span className="ml-2 text-[12px] font-normal text-fg-3">
+                          {ACCENT_SWATCHES.find((sw) => sw.id === uiPrefs.accentColor)?.name[lang]}
+                        </span>
                       </div>
-
-                      {/* 12 套主题可视化直选画廊 */}
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        {GRADIENT_THEMES.map((item) => {
-                          const active = effectiveColorTheme === item.id
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => handleSelectColorTheme(item.id)}
-                              className={cn(
-                                'group flex items-center gap-2.5 rounded-[11px] border px-2.5 py-2 text-left transition-all duration-150 cursor-pointer',
-                                active
-                                  ? 'border-accent/70 bg-accent-soft shadow-sm'
-                                  : 'border-line bg-surface/50 hover:border-line-strong hover:bg-surface-2'
-                              )}
-                            >
-                              <span
-                                className="h-6 w-6 shrink-0 rounded-[7px] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_1px_2px_rgba(0,0,0,0.2)] ring-1 ring-black/10 dark:ring-white/15"
-                                style={{ background: item.swatchGradient }}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div
-                                  className={cn(
-                                    'truncate text-[12px] font-medium leading-tight',
-                                    active ? 'font-semibold text-fg' : 'text-fg-2 group-hover:text-fg'
-                                  )}
-                                >
-                                  {item.shortName[lang]}
-                                </div>
-                                <div className="mt-0.5 text-[10px] text-fg-3">
-                                  {item.mode === 'dark' ? 'Dark' : 'Light'}
-                                </div>
-                              </div>
-                            </button>
-                          )
-                        })}
-                      </div>
+                      <p className="mt-0.5 text-[12px] text-fg-3">{tt('accentDesc')}</p>
                     </div>
-
-                    {/* 8 种系统强调色宝石 */}
-                    <div className="rc-row flex-wrap">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium text-fg">{tt('accentLabel')}</div>
-                        <div className="mt-0.5 text-[11.5px] text-fg-3">
-                          {ACCENT_SWATCHES.find((s) => s.id === uiPrefs.accentColor)?.name[lang]}
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        {ACCENT_SWATCHES.map((sw) => {
-                          const active = uiPrefs.accentColor === sw.id
-                          return (
-                            <button
-                              key={sw.id}
-                              type="button"
-                              title={sw.name[lang]}
-                              aria-label={sw.name[lang]}
-                              aria-pressed={active}
-                              onClick={() => updateUiPreferences({ accentColor: sw.id })}
-                              className={cn(
-                                'relative flex h-6 w-6 items-center justify-center rounded-full shadow-[inset_0_1px_1px_rgba(255,255,255,0.5),0_1px_3px_rgba(0,0,0,0.28)] transition-transform duration-150 hover:scale-110 cursor-pointer',
-                                sw.bgClass,
-                                active &&
-                                  `scale-110 ring-2 ring-offset-2 ring-offset-canvas ${sw.ringClass}`
-                              )}
-                            >
-                              {active && (
-                                <Check className="h-3 w-3 text-white drop-shadow" strokeWidth={2.5} />
-                              )}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                    {/* 空间圆角密度 */}
-                    <div className="rc-row flex-wrap">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium text-fg">{tt('densityLabel')}</div>
-                        <div className="mt-0.5 text-[11.5px] text-fg-3">
-                          {uiPrefs.uiDensity === 'comfortable'
-                            ? tt('densityComfort')
-                            : tt('densityCompact')}
-                        </div>
-                      </div>
-                      <div className="seg-track">
-                        {(['compact', 'comfortable'] as UiDensityPref[]).map((den) => (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {ACCENT_SWATCHES.map((sw) => {
+                        const active = uiPrefs.accentColor === sw.id
+                        return (
                           <button
-                            key={den}
+                            key={sw.id}
                             type="button"
-                            data-active={uiPrefs.uiDensity === den}
-                            onClick={() => updateUiPreferences({ uiDensity: den })}
-                            className="seg-item"
+                            title={sw.name[lang]}
+                            aria-label={sw.name[lang]}
+                            aria-pressed={active}
+                            onClick={() => updateUiPreferences({ accentColor: sw.id })}
+                            className={cn(
+                              'relative flex h-7 w-7 items-center justify-center rounded-full shadow-[inset_0_1px_1px_rgba(255,255,255,0.5),0_1px_3px_rgba(0,0,0,0.28)] transition-transform duration-150 hover:scale-110 cursor-pointer',
+                              sw.bgClass,
+                              active && `ring-2 ring-offset-2 ring-offset-canvas ${sw.ringClass}`
+                            )}
                           >
+                            {active && <Check className="h-3.5 w-3.5 text-white drop-shadow" strokeWidth={2.5} />}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="rc-row flex-wrap">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-medium text-fg">{tt('densityLabel')}</div>
+                      <p className="mt-0.5 text-[12px] text-fg-3">{tt('densityDesc')}</p>
+                    </div>
+                    <div className="seg-track">
+                      {(['compact', 'comfortable'] as UiDensityPref[]).map((den) => (
+                        <button
+                          key={den}
+                          type="button"
+                          data-active={uiPrefs.uiDensity === den}
+                          onClick={() => updateUiPreferences({ uiDensity: den })}
+                          className="seg-item"
+                        >
+                          {den === 'compact' ? tt('densityCompact') : tt('densityComfort')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rc-row flex-wrap">
+                    <div className="min-w-0 flex-1 text-[13px] font-medium text-fg">{tt('fontScaleLabel')}</div>
+                    <div className="seg-track">
+                      {(
+                        [
+                          { id: 'small' as FontScalePref, label: tt('fontSmall'), size: 'text-[11px]' },
+                          { id: 'default' as FontScalePref, label: tt('fontDefault'), size: 'text-[12.5px]' },
+                          { id: 'large' as FontScalePref, label: tt('fontLarge'), size: 'text-[14px]' },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          data-active={uiPrefs.fontScale === f.id}
+                          onClick={() => updateUiPreferences({ fontScale: f.id })}
+                          className="seg-item"
+                        >
+                          <span className={cn('font-semibold opacity-70', f.size)}>Aa</span>
+                          <span>{f.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </SettingsGroup>
+
+                {/* 界面材质（含玻璃效果细调） */}
+                <SettingsGroup title={tt('materialGroup')}>
+                  <div className="rc-row !items-stretch">
+                    <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-3">
+                      {VISUAL_STYLES.map((st) => {
+                        const active = uiPrefs.visualStyle === st
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => updateUiPreferences({ visualStyle: st })}
+                            className="group flex flex-col items-center gap-2 text-center cursor-pointer"
+                          >
+                            <MaterialArtwork style={st} active={active} />
                             <span
                               className={cn(
-                                'font-semibold opacity-75',
-                                den === 'compact' ? 'text-[11px]' : 'text-[13.5px]'
+                                'text-[12.5px] font-medium transition-colors',
+                                active ? 'text-accent' : 'text-fg-2 group-hover:text-fg'
                               )}
                             >
-                              Aa
+                              {materialMeta[st].name}
                             </span>
-                            <span>
-                              {den === 'compact' ? tt('densityCompact') : tt('densityComfort')}
+                            <span className="-mt-1.5 text-[11px] leading-snug text-fg-3">
+                              {materialMeta[st].desc}
                             </span>
                           </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* 全局字号缩放 */}
-                    <div className="rc-row flex-wrap">
-                      <div className="text-[13px] font-medium text-fg">{tt('fontScaleLabel')}</div>
-                      <div className="seg-track">
-                        {(
-                          [
-                            { id: 'small' as FontScalePref, label: tt('fontSmall') },
-                            { id: 'default' as FontScalePref, label: tt('fontDefault') },
-                            { id: 'large' as FontScalePref, label: tt('fontLarge') },
-                          ] as const
-                        ).map((f) => (
-                          <button
-                            key={f.id}
-                            type="button"
-                            data-active={uiPrefs.fontScale === f.id}
-                            onClick={() => updateUiPreferences({ fontScale: f.id })}
-                            className="seg-item"
-                          >
-                            {f.label}
-                          </button>
-                        ))}
-                      </div>
+                        )
+                      })}
                     </div>
                   </div>
-                </div>
 
-                {/* Group B: 视觉材质流派 */}
-                <div>
-                  <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">
-                    {tt('materialGroup')}
-                  </h3>
-                  <div className="rc-group">
-                    <div className="rc-row flex-col !items-stretch gap-3.5 py-4">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <div>
-                          <div className="text-[13px] font-medium text-fg">
-                            {materialMeta[uiPrefs.visualStyle].name}
-                          </div>
-                          <p className="mt-0.5 text-[12px] text-fg-3">
-                            {materialMeta[uiPrefs.visualStyle].desc}
-                          </p>
+                  {isGlassActive ? (
+                    <>
+                      <div className="rc-row flex-wrap">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-medium text-fg">{tt('intensityLabel')}</div>
+                          <p className="mt-0.5 text-[12px] text-fg-3">{tt('intensityDesc')}</p>
                         </div>
-                        <Sparkles className="h-4 w-4 shrink-0 text-accent" />
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                        {VISUAL_STYLES.map((st) => {
-                          const active = uiPrefs.visualStyle === st
-                          return (
-                            <button
-                              key={st}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => updateUiPreferences({ visualStyle: st })}
-                              className="group flex flex-col items-center gap-2 text-center cursor-pointer"
-                            >
-                              <MaterialArtwork style={st} active={active} />
-                              <span
-                                className={cn(
-                                  'inline-flex items-center rounded-[7px] px-2.5 py-0.5 text-[12px] font-medium transition-all',
-                                  active
-                                    ? 'bg-accent-soft font-semibold text-accent-ink'
-                                    : 'text-fg-2 group-hover:text-fg'
-                                )}
-                              >
-                                {materialMeta[st].name}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                  </div>
-                </div>
-
-                {/* Group C: 液态玻璃光学细节 */}
-                <div className={cn(!isGlassActive && 'opacity-50')}>
-                  <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">
-                    {tt('opticsGroup')}
-                  </h3>
-                  <div className="rc-group">
-                    <div className="rc-row flex-wrap">
-                      <div className="text-[13px] font-medium text-fg">{tt('intensityLabel')}</div>
-                      <div className="seg-track">
-                        {GLASS_INTENSITIES.map((lvl) => {
-                          const label =
-                            lvl === 'airy'
-                              ? tt('intAiry')
-                              : lvl === 'balanced'
-                                ? tt('intBalanced')
-                                : tt('intDeep')
-                          return (
+                        <div className="seg-track">
+                          {GLASS_INTENSITIES.map((lvl) => (
                             <button
                               key={lvl}
                               type="button"
-                              disabled={!isGlassActive}
                               data-active={uiPrefs.glassIntensity === lvl}
                               onClick={() => updateUiPreferences({ glassIntensity: lvl })}
-                              className="seg-item disabled:cursor-not-allowed"
+                              className="seg-item"
                             >
-                              {label}
+                              {lvl === 'airy' ? tt('intAiry') : lvl === 'balanced' ? tt('intBalanced') : tt('intDeep')}
                             </button>
-                          )
-                        })}
+                          ))}
+                        </div>
                       </div>
-                    </div>
-
+                      <div className="rc-row">
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-medium text-fg">{tt('ambientLabel')}</div>
+                          <p className="mt-0.5 text-[12px] text-fg-3">{tt('ambientDesc')}</p>
+                        </div>
+                        <Switch
+                          checked={uiPrefs.ambientGlow}
+                          onChange={(checked) => updateUiPreferences({ ambientGlow: checked })}
+                        />
+                      </div>
+                    </>
+                  ) : (
                     <div className="rc-row">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium text-fg">{tt('ambientLabel')}</div>
-                        <p className="mt-0.5 text-[12px] text-fg-3">{tt('ambientDesc')}</p>
-                      </div>
-                      <Switch
-                        disabled={!isGlassActive}
-                        checked={uiPrefs.ambientGlow}
-                        onChange={(checked) => updateUiPreferences({ ambientGlow: checked })}
-                      />
+                      <p className="flex items-center gap-1.5 text-[12px] text-fg-3">
+                        <Info className="h-3.5 w-3.5 shrink-0" />
+                        {tt('glassOnlyHint')}
+                      </p>
+                    </div>
+                  )}
+                </SettingsGroup>
+
+                {/* 语言 */}
+                <SettingsGroup title={tt('localeGroup')}>
+                  <div className="rc-row">
+                    <div className="text-[13px] font-medium text-fg">{tt('language')}</div>
+                    <div className="seg-track">
+                      {(
+                        [
+                          { id: 'zh' as const, label: '简体中文' },
+                          { id: 'en' as const, label: 'English' },
+                        ] as const
+                      ).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-active={lang === item.id}
+                          onClick={() => onChangeLang(item.id)}
+                          className="seg-item px-3.5"
+                        >
+                          {item.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                </div>
-
-                {/* Group D: 界面语言 */}
-                <div>
-                  <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">
-                    {tt('localeGroup')}
-                  </h3>
-                  <div className="rc-group">
-                    <div className="rc-row">
-                      <div className="text-[13px] font-medium text-fg">{tt('language')}</div>
-                      <div className="seg-track">
-                        {(
-                          [
-                            { id: 'zh' as const, label: '简体中文' },
-                            { id: 'en' as const, label: 'English' },
-                          ] as const
-                        ).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            data-active={lang === item.id}
-                            onClick={() => onChangeLang(item.id)}
-                            className="seg-item px-3.5"
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                </SettingsGroup>
               </div>
             )}
 
@@ -1262,5 +1088,70 @@ export default function AccountSettingsPage({
 
       {confirmElement}
     </div>
+  )
+}
+
+function SettingsGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">{title}</h3>
+      <div className="rc-group">{children}</div>
+    </section>
+  )
+}
+
+/** 主题卡：用主题配色画一个迷你窗口，比单个色块更直观 */
+function ThemeCard({
+  name,
+  gradient,
+  dark,
+  chosen,
+  inUse,
+  inUseLabel,
+  onSelect,
+}: {
+  name: string
+  gradient: string
+  dark: boolean
+  chosen: boolean
+  inUse: boolean
+  inUseLabel: string
+  onSelect: () => void
+}) {
+  const ink = dark ? 'bg-white' : 'bg-slate-900'
+  return (
+    <button
+      type="button"
+      aria-pressed={chosen}
+      onClick={onSelect}
+      className={cn(
+        'group rounded-[12px] border p-1.5 text-left transition-all duration-150 cursor-pointer',
+        chosen
+          ? 'border-accent/70 bg-accent-soft shadow-sm'
+          : 'border-line bg-surface/50 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-sm'
+      )}
+    >
+      <div
+        className="relative h-[58px] overflow-hidden rounded-[8px] ring-1 ring-black/10 dark:ring-white/10"
+        style={{ background: gradient }}
+      >
+        <div className={cn('absolute inset-y-1.5 left-1.5 w-[24%] rounded-[4px]', ink, dark ? 'opacity-[0.12]' : 'opacity-[0.07]')} />
+        <div className={cn('absolute left-[33%] right-2 top-2 h-[5px] rounded-full', ink, dark ? 'opacity-40' : 'opacity-25')} />
+        <div className={cn('absolute left-[33%] right-6 top-[18px] h-[5px] rounded-full', ink, dark ? 'opacity-20' : 'opacity-[0.12]')} />
+        <div className={cn('absolute left-[33%] right-9 top-[28px] h-[5px] rounded-full', ink, dark ? 'opacity-20' : 'opacity-[0.12]')} />
+        <div className="absolute bottom-2 left-[33%] h-[9px] w-7 rounded-[3px] bg-accent" />
+        {chosen && (
+          <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-white shadow">
+            <Check className="h-2.5 w-2.5" strokeWidth={3} />
+          </span>
+        )}
+      </div>
+      <div className="mt-1.5 flex items-center justify-between gap-1 px-1 pb-0.5">
+        <span className={cn('truncate text-[12px]', chosen ? 'font-semibold text-fg' : 'font-medium text-fg-2 group-hover:text-fg')}>
+          {name}
+        </span>
+        {inUse && <span className="shrink-0 text-[10.5px] font-medium text-accent">{inUseLabel}</span>}
+      </div>
+    </button>
   )
 }
