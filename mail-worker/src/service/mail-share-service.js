@@ -221,6 +221,19 @@ const mailShareService = {
 
 		return { ...message, attList };
 	},
+
+	// 访客翻译：与 content 相同的校验，只取翻译需要的字段
+	async translateSource(c, params) {
+		const { token, emailId } = params || {};
+		const { digest } = await this.authorize(c, token);
+		if (!isId(emailId)) throw unavailable();
+
+		const message = await c.env.db.prepare(`SELECT e.email_id AS emailId, e.subject, e.content, e.text
+			${MAIL_JOINS} WHERE s.token_hash = ? AND ${ACTIVE} AND ${MAIL_SCOPE} AND e.email_id = ?`)
+			.bind(digest, Date.now(), Number(emailId)).first();
+		if (!message) throw unavailable();
+		return message;
+	},
 };
 
 export default mailShareService;

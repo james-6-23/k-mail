@@ -3,7 +3,6 @@ import { motion } from 'motion/react'
 import {
   BookOpen,
   Check,
-  Coffee,
   Github,
   ImageIcon,
   List,
@@ -11,7 +10,6 @@ import {
   Megaphone,
   Pencil,
   Plus,
-  Send,
   Settings2,
   Trash2,
   TriangleAlert,
@@ -62,7 +60,6 @@ import {
   useRuntimeInfo,
 } from './sys-settings/about'
 import {
-  AiFilterForm,
   AutoCleanForm,
   BackgroundForm,
   BlacklistForm,
@@ -76,6 +73,8 @@ import {
   S3Form,
   TelegramForm,
   TitleForm,
+  TranslateForm,
+  TranslateLimitForm,
   TurnstileForm,
   VerifyCountForm,
   WebhookForm,
@@ -99,7 +98,8 @@ type DialogState =
         | 's3'
         | 'turnstile'
         | 'notice'
-        | 'aiFilter'
+        | 'translate'
+        | 'translateLimit'
     }
   | { type: 'resend'; domain?: string }
   | { type: 'verify'; field: VerifyCountField }
@@ -502,6 +502,12 @@ export default function SystemSettingsPage({
     return ok
   }
 
+  const clearTranslate = async () => {
+    const ok = await save({ translateBaseUrl: '', translateModel: '', translateApiKey: '' })
+    if (ok) markRow('translate', 'saved')
+    return ok
+  }
+
   const showSavedNotice = () => {
     if (!setting) return
     if (setting.notice === 1) {
@@ -696,13 +702,15 @@ export default function SystemSettingsPage({
             />
           ),
         }
-      case 'aiFilter':
+      case 'translate':
         return {
-          title: tt('codeRecognitionRules'),
-          desc: tt('codeRecognitionRulesDesc'),
+          title: tt('translateService'),
+          desc: tt('translateServiceHint'),
           width: 'max-w-lg',
-          body: <AiFilterForm {...base} />,
+          body: <TranslateForm {...base} onClear={clearTranslate} />,
         }
+      case 'translateLimit':
+        return { title: tt('translateLimit'), body: <TranslateLimitForm {...base} /> }
       case 'oauth': {
         const p = OAUTH_PLATFORMS.find((x) => x.key === dialog.platform)
         return {
@@ -746,8 +754,13 @@ export default function SystemSettingsPage({
     splitList(s.blackFrom).length +
     splitList(s.blackSubject).length +
     splitList(s.blackContent).length
-  const aiFilterCount = splitList(s.aiCodeFilter).length
   const s3Configured = Boolean(s.bucket && s.endpoint)
+  const translateProvider =
+    s.translateBaseUrl && s.translateModel
+      ? 'api'
+      : s.translateFallbackAi === 0 && s.hasAi
+        ? 'ai'
+        : null
   const bgUrl = s.background ? getAssetUrl(s.background) : ''
 
   return (
@@ -1185,23 +1198,38 @@ export default function SystemSettingsPage({
             </SettingGroup>
           )}
 
-          {/* ==================== 8. Workers AI ==================== */}
+          {/* ==================== 8. AI 翻译 ==================== */}
           {activeSection === 'ai' && (
-            <SettingGroup id="aiExtraction" title={sg.aiExtraction}>
-              <SysRow id="aiCode" label={tt('codeRecognition')} hint={tt('codeRecognitionHint')}>
-                {sw('aiCode')}
+            <SettingGroup id="aiTranslate" title={sg.aiTranslate}>
+              <SysRow id="aiTranslate" label={tt('emailTranslate')} hint={tt('emailTranslateHint')}>
+                {s.aiTranslate === 0 && !translateProvider && (
+                  <Badge tone="amber">{tt('translateNoService')}</Badge>
+                )}
+                {sw('aiTranslate')}
               </SysRow>
-              <SysRow
-                id="aiFilter"
-                label={tt('codeRecognitionRules')}
-                hint={tt('codeRecognitionRulesDesc')}
-              >
+              <SysRow id="translate" label={tt('translateService')} hint={tt('translateServiceHint')}>
+                {translateProvider === 'api' ? (
+                  <Badge tone="green" className="max-w-40">
+                    <span className="truncate">{s.translateModel}</span>
+                  </Badge>
+                ) : translateProvider === 'ai' ? (
+                  <Badge tone="blue">{tt('translateUsingAi')}</Badge>
+                ) : (
+                  <span className="text-xs text-fg-3">{tt('notSet')}</span>
+                )}
+                {configBtn(() => openDialog({ type: 'translate' }))}
+              </SysRow>
+              <SysRow id="translateFallbackAi" label={tt('translateFallback')} hint={tt('translateFallbackHint')}>
+                {!s.hasAi && <Badge tone="amber">{tt('noAiBinding')}</Badge>}
+                {sw('translateFallbackAi')}
+              </SysRow>
+              <SysRow id="translateLimit" label={tt('translateLimit')} hint={tt('translateLimitHint')}>
                 <span className="text-xs text-fg-3">
-                  {aiFilterCount > 0
-                    ? fmt(tt('blackSummary'), { n: aiFilterCount })
-                    : tt('allSenders')}
+                  {s.translateDailyLimit > 0
+                    ? fmt(tt('translateLimitSummary'), { n: s.translateDailyLimit })
+                    : tt('unlimited')}
                 </span>
-                {configBtn(() => openDialog({ type: 'aiFilter' }))}
+                {configBtn(() => openDialog({ type: 'translateLimit' }))}
               </SysRow>
             </SettingGroup>
           )}
@@ -1251,24 +1279,6 @@ export default function SystemSettingsPage({
                     <Button variant="secondary" size="sm" tabIndex={-1}>
                       <Github className="h-3.5 w-3.5" />
                       GitHub
-                    </Button>
-                  </a>
-                  <a href="https://t.me/cloud_mail_tg" target="_blank" rel="noreferrer">
-                    <Button variant="secondary" size="sm" tabIndex={-1}>
-                      <Send className="h-3.5 w-3.5" />
-                      Telegram
-                    </Button>
-                  </a>
-                </SysRow>
-                <SysRow id="support" label={tt('support')}>
-                  <a
-                    href="https://docs.skymail.ink/support.html"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <Button variant="secondary" size="sm" tabIndex={-1}>
-                      <Coffee className="h-3.5 w-3.5" />
-                      {tt('supportDesc')}
                     </Button>
                   </a>
                 </SysRow>

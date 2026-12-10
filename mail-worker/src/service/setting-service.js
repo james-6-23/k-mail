@@ -10,6 +10,7 @@ import {t} from '../i18n/i18n'
 import verifyRecordService from './verify-record-service';
 import userContext from '../security/user-context';
 import domainUtils from '../utils/domain-uitls';
+import { normalizeBaseUrl, translateAvailable } from '../utils/translate-utils';
 
 const settingService = {
 
@@ -86,8 +87,10 @@ const settingService = {
 		settingRow.s3AccessKey = settingRow.s3AccessKey ? `${settingRow.s3AccessKey.slice(0, 12)}******` : null;
 		settingRow.s3SecretKey = settingRow.s3SecretKey ? `${settingRow.s3SecretKey.slice(0, 12)}******` : null;
 		settingRow.tgBotToken = settingRow.tgBotToken ? `${settingRow.tgBotToken.slice(0, 20)}******` : null;
+		settingRow.translateApiKey = settingRow.translateApiKey ? `${settingRow.translateApiKey.slice(0, 6)}******` : '';
 		settingRow.hasR2 = !!c.env.r2
 		settingRow.hasCfEmail = !!c.env.email
+		settingRow.hasAi = !!c.env.ai
 
 		let regVerifyOpen = false
 		let addVerifyOpen = false
@@ -140,10 +143,6 @@ const settingService = {
 			params.emailPrefixFilter = params.emailPrefixFilter + '';
 		}
 
-		if (Array.isArray(params.aiCodeFilter)) {
-			params.aiCodeFilter = params.aiCodeFilter + '';
-		}
-
 		if (params.webhookUrl !== undefined) {
 			params.webhookUrl = domainUtils.toOssDomain(params.webhookUrl) || '';
 		}
@@ -156,6 +155,23 @@ const settingService = {
 
 		if (params.loginVerifyCount !== undefined && (!Number.isSafeInteger(params.loginVerifyCount) || params.loginVerifyCount < 1)) {
 			params.loginVerifyCount = 1;
+		}
+
+		if (params.translateBaseUrl !== undefined) {
+			params.translateBaseUrl = normalizeBaseUrl(params.translateBaseUrl);
+		}
+
+		if (params.translateModel !== undefined) {
+			params.translateModel = String(params.translateModel ?? '').trim();
+		}
+
+		if (params.translateApiKey !== undefined) {
+			params.translateApiKey = String(params.translateApiKey ?? '').trim();
+		}
+
+		if (params.translateDailyLimit !== undefined) {
+			const limit = Number(params.translateDailyLimit);
+			params.translateDailyLimit = Number.isSafeInteger(limit) && limit >= 0 ? Math.min(limit, 100000) : 50;
 		}
 
 		await orm(c).update(setting).set({ ...params }).returning().get();
@@ -255,7 +271,8 @@ const settingService = {
 			googleClientId: settingRow.googleClientId,
 			googleSwitch: settingRow.googleSwitch,
 			minEmailPrefix: settingRow.minEmailPrefix,
-			projectLink: settingRow.projectLink
+			projectLink: settingRow.projectLink,
+			translate: translateAvailable(c.env, settingRow)
 		};
 	},
 

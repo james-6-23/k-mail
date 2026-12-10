@@ -66,8 +66,10 @@ export const SEARCH_ENTRIES: SearchEntry[] = [
   { id: 'noticePopup', section: 'notice', group: 'noticeConfig', label: 'noticePopup', hint: 'noticePopupHint', keywords: 'announcement notice 公告' },
   { id: 'popUp', section: 'notice', group: 'noticeConfig', label: 'popUp', hint: 'popUpHint', keywords: 'preview 预览' },
 
-  { id: 'aiCode', section: 'ai', group: 'aiExtraction', label: 'codeRecognition', hint: 'codeRecognitionHint', keywords: 'otp code ai 验证码' },
-  { id: 'aiFilter', section: 'ai', group: 'aiExtraction', label: 'codeRecognitionRules', hint: 'codeRecognitionRulesDesc' },
+  { id: 'aiTranslate', section: 'ai', group: 'aiTranslate', label: 'emailTranslate', hint: 'emailTranslateHint', keywords: 'translate translation 翻译 译文' },
+  { id: 'translate', section: 'ai', group: 'aiTranslate', label: 'translateService', hint: 'translateServiceHint', keywords: 'openai deepseek api key model base url 接口 模型 密钥' },
+  { id: 'translateFallbackAi', section: 'ai', group: 'aiTranslate', label: 'translateFallback', hint: 'translateFallbackHint', keywords: 'workers ai fallback 回退' },
+  { id: 'translateLimit', section: 'ai', group: 'aiTranslate', label: 'translateLimit', hint: 'translateLimitHint', keywords: 'quota limit 次数 限额' },
 
   oauth('google', 'Google'),
   oauth('github', 'GitHub'),
@@ -81,8 +83,7 @@ export const SEARCH_ENTRIES: SearchEntry[] = [
   { id: 'runtime-ai', section: 'about', group: 'runtimeEnv', label: 'runtimeAi', hint: 'runtimeAiHint', keywords: 'ai binding 绑定' },
   { id: 'runtime-send', section: 'about', group: 'runtimeEnv', label: 'runtimeSend', hint: 'runtimeSendHint', keywords: 'resend cloudflare email 发信' },
   { id: 'runtime-domains', section: 'about', group: 'runtimeEnv', label: 'runtimeDomains', hint: 'runtimeDomainsHint', keywords: 'domain 域名' },
-  { id: 'community', section: 'about', group: 'aboutInfo', label: 'community', keywords: 'github telegram 社区' },
-  { id: 'support', section: 'about', group: 'aboutInfo', label: 'support', hint: 'supportDesc', keywords: 'donate sponsor 赞助' },
+  { id: 'community', section: 'about', group: 'aboutInfo', label: 'community', keywords: 'github 社区' },
   { id: 'help', section: 'about', group: 'aboutInfo', label: 'help', hint: 'document', keywords: 'docs documentation 文档' },
 ]
 

@@ -82,6 +82,7 @@ import {
   DropdownTrigger,
 } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
+import { translateOwnEmail } from '@/lib/translate'
 import { showMailToast } from '@/components/MailToast'
 import {
   CodeChip,
@@ -2968,6 +2969,7 @@ export function Workspace({
                                   onToggleStar={handleToggleStar}
                                   onDelete={handleDeleteEmail}
                                   onReply={canSendEmail ? openReply : undefined}
+                                  onTranslate={config.translate ? translateOwnEmail : undefined}
                                 />
                               </motion.div>
                             </>
@@ -3021,6 +3023,7 @@ export function Workspace({
                             onToggleStar={tab === 'sent' ? undefined : handleToggleStar}
                             onDelete={handleDeleteEmail}
                             onReply={canSendEmail ? openReply : undefined}
+                            onTranslate={config.translate ? translateOwnEmail : undefined}
                           />
                         </div>
                       </div>

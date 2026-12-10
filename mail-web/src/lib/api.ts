@@ -36,6 +36,8 @@ export interface WebsiteConfig {
   googleClientId?: string
   googleSwitch?: number
   projectLink?: boolean
+  /** 邮件翻译是否可用（已开启且有可用的翻译服务） */
+  translate?: boolean
 }
 
 export interface AccountItem {
@@ -120,12 +122,22 @@ export interface SharedInboxData {
   list: SharedMailSummary[]
   hasMore: boolean
   nextCursor: number | null
+  translate?: boolean
 }
 
 export interface SharedMailContent extends Omit<SharedMailSummary, 'listText'> {
   content: string | null
   text: string | null
   attList: AttachmentItem[]
+}
+
+export interface TranslateResult {
+  subject: string
+  text: string
+  /** 正文过长，只翻译了前一部分 */
+  truncated: boolean
+  lang: string
+  cached?: boolean
 }
 
 export class ApiError extends Error {
@@ -363,6 +375,9 @@ export const api = {
       },
     }),
 
+  translateEmail: (emailId: number, lang: string) =>
+    request<TranslateResult>('/email/translate', { method: 'POST', body: { emailId, lang } }),
+
   getStarredEmails: (emailId = 0, size = 30) =>
     request<{ list: EmailItem[]; total: number }>('/star/list', {
       params: { emailId, size, full: 1 },
@@ -429,4 +444,6 @@ export const shareApi = {
     shareRequest<SharedInboxData>('/mail-share/read', { token, ...cursor }),
   content: (token: string, emailId: number) =>
     shareRequest<SharedMailContent>('/mail-share/content', { token, emailId }),
+  translate: (token: string, emailId: number, lang: string) =>
+    shareRequest<TranslateResult>('/mail-share/translate', { token, emailId, lang }),
 }

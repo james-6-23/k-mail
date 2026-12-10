@@ -1,0 +1,44 @@
+import app from '../hono/hono';
+import result from '../model/result';
+import userContext from '../security/user-context';
+import translateService from '../service/translate-service';
+import mailShareService from '../service/mail-share-service';
+
+const body = c => c.req.json().catch(() => ({}));
+
+// 站点管理员不计每日次数
+const userQuota = (c, user) => user.email === c.env.admin ? null : { scope: 'translate-user', subject: user.userId };
+
+app.post('/email/translate', async (c) => {
+	const params = await body(c);
+	const user = userContext.getUser(c);
+	const email = await translateService.userEmail(c, params.emailId, user.userId);
+	const data = await translateService.translate(c, email, params.lang, userQuota(c, user));
+	return c.json(result.ok(data));
+});
+
+app.post('/allEmail/translate', async (c) => {
+	const params = await body(c);
+	const email = await translateService.anyEmail(c, params.emailId);
+	const data = await translateService.translate(c, email, params.lang, userQuota(c, userContext.getUser(c)));
+	return c.json(result.ok(data));
+});
+
+// 免登录，凭分享 token 访问，按 IP 计每日次数
+app.post('/mail-share/translate', async (c) => {
+	const params = await body(c);
+	const email = await mailShareService.translateSource(c, params);
+	const quota = { scope: 'translate-share-ip', subject: c.req.header('CF-Connecting-IP') || 'unknown' };
+	const data = await translateService.translate(c, email, params.lang, quota);
+	return c.json(result.ok(data));
+});
+
+app.post('/setting/translateModels', async (c) => {
+	const data = await translateService.models(c, await body(c));
+	return c.json(result.ok(data));
+});
+
+app.post('/setting/translateTest', async (c) => {
+	const data = await translateService.test(c, await body(c));
+	return c.json(result.ok(data));
+});

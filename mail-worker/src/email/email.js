@@ -10,7 +10,7 @@ import emailUtils from '../utils/email-utils';
 import roleService from '../service/role-service';
 import userService from '../service/user-service';
 import telegramService from '../service/telegram-service';
-import aiService from '../service/ai-service';
+import { extractVerificationCode } from '../utils/code-extractor';
 import webhookService from '../service/webhook-service';
 import { notifyMailWs } from '../websocket/notify';
 import tempMailUtils from '../utils/temp-mail-utils';
@@ -35,9 +35,7 @@ export async function email(message, env, ctx) {
 			noRecipient,
 			blackSubject,
 			blackContent,
-			blackFrom,
-			aiCode,
-			aiCodeFilter
+			blackFrom
 		} = await settingService.query({ env });
 
 		if (receive === settingConst.receive.CLOSE) {
@@ -104,7 +102,11 @@ export async function email(message, env, ctx) {
 		}
 
 		const toName = email.to.find(item => item.address === message.to)?.name || '';
-		const code = await aiService.extractCode({ env }, email, { aiCode, aiCodeFilter });
+		const code = extractVerificationCode({
+			subject: email.subject || '',
+			text: emailUtils.formatText(email.text || ''),
+			html: email.html || ''
+		});
 		const fromAddress = email.from?.address || '';
 
 		const params = {

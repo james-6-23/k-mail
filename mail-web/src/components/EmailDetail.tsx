@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ArrowLeft,
@@ -12,7 +12,9 @@ import {
   FileText,
   Inbox,
   KeyRound,
+  Languages,
   Link2,
+  Loader2,
   MailOpen,
   Maximize2,
   Moon,
@@ -21,11 +23,17 @@ import {
   Sun,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { getAssetUrl, type EmailItem } from '@/lib/api'
+import { getAssetUrl, type EmailItem, type TranslateResult } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
 import { useUiPreferences } from '@/lib/preferences'
 import { ACTION_LINK_LABEL_KEY, getMailInsight } from '@/lib/mail-insight'
+import {
+  getCachedTranslation,
+  isLikelyLang,
+  rememberTranslation,
+  type EmailTranslator,
+} from '@/lib/translate'
 import {
   cn,
   copyToClipboard,
@@ -133,6 +141,8 @@ export interface EmailDetailProps {
   onDelete: (email: EmailItem) => void
   /** 不传则不显示回复按钮（例如没有发件权限时） */
   onReply?: (email: EmailItem) => void
+  /** 不传则不显示翻译按钮（翻译未开启时） */
+  onTranslate?: EmailTranslator
 }
 
 export function EmailDetail({
@@ -144,6 +154,7 @@ export function EmailDetail({
   onToggleStar,
   onDelete,
   onReply,
+  onTranslate,
 }: EmailDetailProps) {
   const t = (k: Parameters<typeof getText>[1]) => getText(lang, k)
   const { isDark } = useTheme()
@@ -158,6 +169,10 @@ export function EmailDetail({
   const [copiedBody, setCopiedBody] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [translation, setTranslation] = useState<TranslateResult | null>(null)
+  const [showTranslation, setShowTranslation] = useState(false)
+  const [translating, setTranslating] = useState(false)
+  const translateReq = useRef(0)
 
   useEffect(() => {
     setCopiedCode(false)
@@ -168,6 +183,14 @@ export function EmailDetail({
     setPaperOverride(null)
   }, [email?.emailId])
 
+  // 换邮件或切换界面语言时丢弃当前译文，进行中的请求结果也不再采用
+  useEffect(() => {
+    translateReq.current++
+    setTranslation(null)
+    setShowTranslation(false)
+    setTranslating(false)
+  }, [email?.emailId, lang])
+
   const effectivePaper: 'auto' | 'light' | 'dark' =
     paperOverride ?? (uiPrefs.readerTheme === 'lightPaper' ? 'light' : 'auto')
 
@@ -177,6 +200,14 @@ export function EmailDetail({
     () => (email ? email.text?.trim() || htmlToPlainText(email.content) : ''),
     [email]
   )
+
+  const alreadyInLang = useMemo(
+    () => (email ? isLikelyLang(`${email.subject || ''}\n${plainText}`, lang) : false),
+    [email, plainText, lang]
+  )
+  const canTranslate =
+    Boolean(onTranslate) && Boolean(email && (plainText || email.subject)) && (!alreadyInLang || Boolean(translation))
+  const showingTranslation = Boolean(translation && showTranslation)
 
   if (!email) {
     return (
@@ -224,8 +255,35 @@ export function EmailDetail({
     }
   }
 
+  const handleTranslate = async () => {
+    if (!onTranslate || translating) return
+    if (translation) {
+      setShowTranslation((v) => !v)
+      return
+    }
+    const cached = getCachedTranslation(email.emailId, lang)
+    if (cached) {
+      setTranslation(cached)
+      setShowTranslation(true)
+      return
+    }
+    const req = ++translateReq.current
+    setTranslating(true)
+    try {
+      const result = await onTranslate(email, lang)
+      rememberTranslation(email.emailId, lang, result)
+      if (req !== translateReq.current) return
+      setTranslation(result)
+      setShowTranslation(true)
+    } catch (err) {
+      if (req === translateReq.current) toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (req === translateReq.current) setTranslating(false)
+    }
+  }
+
   const handleCopyBody = async () => {
-    const plain = plainText
+    const plain = showingTranslation && translation ? translation.text : plainText
     if (!plain) return
     const ok = await copyToClipboard(plain)
     if (ok) {
@@ -236,7 +294,20 @@ export function EmailDetail({
   }
 
   const bodyContent =
-    email.content && viewMode === 'html' ? (
+    showingTranslation && translation ? (
+      <div>
+        <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-3">
+          <Languages className="h-3.5 w-3.5 shrink-0 text-accent" />
+          <span>{t('translateNote')}</span>
+          {translation.truncated && (
+            <span className="text-amber-600 dark:text-amber-400">{t('translateTruncated')}</span>
+          )}
+        </div>
+        <pre className="whitespace-pre-wrap break-words font-sans text-[13.5px] leading-relaxed text-fg">
+          {translation.text || '(Empty)'}
+        </pre>
+      </div>
+    ) : email.content && viewMode === 'html' ? (
       <ShadowHtml html={email.content} forcePaper={effectivePaper} />
     ) : (
       <pre className="whitespace-pre-wrap break-words font-sans text-[13.5px] leading-relaxed text-fg">
@@ -281,6 +352,12 @@ export function EmailDetail({
                 <h1 className="break-words text-[16px] font-semibold leading-snug tracking-tight text-fg">
                   {email.subject || t('noSubject')}
                 </h1>
+                {showingTranslation && translation?.subject && (
+                  <p className="mt-0.5 flex items-start gap-1.5 break-words text-[13px] leading-snug text-fg-2">
+                    <Languages className="mt-[3px] h-3 w-3 shrink-0 text-accent" />
+                    <span>{translation.subject}</span>
+                  </p>
+                )}
                 <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
                   {email.name && <span className="font-medium text-fg">{email.name}</span>}
                   <button
@@ -496,7 +573,13 @@ export function EmailDetail({
           <div className="surface-card overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2">
               <div className="flex items-center gap-2 text-xs font-medium text-fg-2">
-                <span>{viewMode === 'html' && email.content ? t('htmlView') : t('textView')}</span>
+                <span>
+                  {showingTranslation
+                    ? t('translatedView')
+                    : viewMode === 'html' && email.content
+                      ? t('htmlView')
+                      : t('textView')}
+                </span>
                 {email.attList && email.attList.length > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-fg-3">
                     <Paperclip className="h-3 w-3" />
@@ -506,7 +589,7 @@ export function EmailDetail({
               </div>
 
               <div className="flex items-center gap-2">
-                {isDark && email.content && viewMode === 'html' && (
+                {isDark && email.content && viewMode === 'html' && !showingTranslation && (
                   <button
                     type="button"
                     onClick={() =>
@@ -531,7 +614,7 @@ export function EmailDetail({
                   </button>
                 )}
 
-                {email.content && (
+                {email.content && !showingTranslation && (
                   <div role="tablist" aria-label="Message view mode" className="seg-track">
                     {(
                       [
@@ -555,6 +638,36 @@ export function EmailDetail({
                   </div>
                 )}
 
+                {canTranslate && (
+                  <button
+                    type="button"
+                    onClick={handleTranslate}
+                    disabled={translating}
+                    aria-pressed={showingTranslation}
+                    className={cn(
+                      'inline-flex h-[26px] items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-wait',
+                      showingTranslation
+                        ? 'border-accent/40 bg-accent-soft text-accent-ink'
+                        : 'border-line bg-surface-2/70 text-fg-2 hover:text-fg'
+                    )}
+                  >
+                    {translating ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Languages className="h-3 w-3" />
+                    )}
+                    <span>
+                      {translating
+                        ? t('translating')
+                        : showingTranslation
+                          ? t('showOriginal')
+                          : translation
+                            ? t('showTranslation')
+                            : t('translate')}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setExpanded(true)}
@@ -573,7 +686,7 @@ export function EmailDetail({
           <Modal
             open={expanded}
             onOpenChange={setExpanded}
-            title={email.subject || t('noSubject')}
+            title={(showingTranslation && translation?.subject) || email.subject || t('noSubject')}
             description={email.name ? `${email.name} <${email.sendEmail}>` : email.sendEmail}
             icon={<MailOpen className="h-5 w-5" />}
             maxWidth="max-w-5xl"

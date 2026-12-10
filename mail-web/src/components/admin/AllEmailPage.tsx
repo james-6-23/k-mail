@@ -36,6 +36,7 @@ import { createAllEmailRealtime } from './all-email/realtime'
 import { Highlight, StatusBadges, localDateToUtc, type AdminEmail, type AllEmailListResp } from './all-email/shared'
 import { ClearEmailModal } from './all-email/ClearEmailModal'
 import { EmailDrawer } from './all-email/EmailDrawer'
+import { translateAnyEmail } from '@/lib/translate'
 
 const DICT = {
   zh: {
@@ -1111,6 +1112,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
         onDelete={async (email) => {
           if (await deleteEmails([email.emailId])) closeDetail()
         }}
+        onTranslate={config.translate ? translateAnyEmail : undefined}
       />
 
       {canDelete && (

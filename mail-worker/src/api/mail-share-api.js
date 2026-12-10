@@ -2,6 +2,7 @@ import app from '../hono/hono';
 import result from '../model/result';
 import userContext from '../security/user-context';
 import mailShareService from '../service/mail-share-service';
+import translateService from '../service/translate-service';
 
 app.use('/mail-share/*', async (c, next) => {
 	c.header('Cache-Control', 'no-store');
@@ -27,6 +28,7 @@ app.delete('/mail-share/revoke', async (c) => {
 // 以下两个接口免登录，凭分享 token 访问；token 放在请求体里，不进 URL 和访问日志。
 app.post('/mail-share/read', async (c) => {
 	const data = await mailShareService.read(c, await c.req.json().catch(() => ({})));
+	data.translate = await translateService.available(c);
 	return c.json(result.ok(data));
 });
 

@@ -60,9 +60,7 @@ export interface SettingData {
   blackSubject: string
   blackContent: string
   blackFrom: string
-  aiCode: number
   syncDelete: number
-  aiCodeFilter: string
   linuxdoClientId: string
   linuxdoClientSecret: string
   linuxdoSwitch: number
@@ -78,9 +76,17 @@ export interface SettingData {
   webhookStatus: number
   webhookRetry: number
   webhookSecret: string
+  aiTranslate: number
+  translateBaseUrl: string
+  /** 已脱敏，仅用于提示是否已设置 */
+  translateApiKey: string
+  translateModel: string
+  translateFallbackAi: number
+  translateDailyLimit: number
   domainList: string[]
   hasR2?: boolean
   hasCfEmail?: boolean
+  hasAi?: boolean
   storageType?: string
   projectLink?: boolean
 }

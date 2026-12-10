@@ -50,6 +50,7 @@ import {
 import { BrandLogo } from '@/components/BrandLogo'
 import { Button } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
+import { shareTranslator } from '@/lib/translate'
 import { CodeChip, LinkChip, MailListFooter, MailListSkeleton } from '@/components/MailTable'
 
 const TOKEN_RE = /^[a-f0-9]{64}$/
@@ -115,6 +116,10 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [reading, setReading] = useState<EmailItem | null>(null)
   const [readerLoading, setReaderLoading] = useState(false)
+  const translator = useMemo(
+    () => (data?.translate ? shareTranslator(token) : undefined),
+    [data?.translate, token]
+  )
 
   const dataRef = useRef<SharedInboxData | null>(null)
   const epochRef = useRef(0)
@@ -563,6 +568,7 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
                       onDelete={() => {}}
                       alwaysShowBack={!wide}
                       onBack={wide ? undefined : () => setSelectedId(null)}
+                      onTranslate={translator}
                     />
                   ) : (
                     <ReaderPlaceholder t={t} empty={data.list.length === 0} />

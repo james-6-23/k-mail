@@ -141,7 +141,11 @@ export const settingConst = {
 		OPEN: 0,
 		CLOSE: 1
 	},
-	aiCode: {
+	aiTranslate: {
+		OPEN: 0,
+		CLOSE: 1
+	},
+	translateFallbackAi: {
 		OPEN: 0,
 		CLOSE: 1
 	},

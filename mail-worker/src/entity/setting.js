@@ -52,9 +52,7 @@ export const setting = sqliteTable('setting', {
 	blackSubject: text('black_subject').default('').notNull(),
 	blackContent: text('black_content').default('').notNull(),
 	blackFrom: text('black_from').default('').notNull(),
-	aiCode: integer('ai_code').default(1).notNull(),
 	syncDelete: integer('sync_delete').default(1).notNull(),
-	aiCodeFilter: text('ai_code_filter').default('').notNull(),
 	linuxdoClientId: text('linuxdo_client_id').default('').notNull(),
 	linuxdoClientSecret: text('linuxdo_client_secret').default('').notNull(),
 	linuxdoSwitch: integer('linuxdo_switch').default(1).notNull(),
@@ -69,6 +67,12 @@ export const setting = sqliteTable('setting', {
 	webhookUrl: text('webhook_url').default('').notNull(),
 	webhookStatus: integer('webhook_status').default(1).notNull(),
 	webhookRetry: integer('webhook_retry').default(0).notNull(),
-	webhookSecret: text('webhook_secret').default('').notNull()
+	webhookSecret: text('webhook_secret').default('').notNull(),
+	aiTranslate: integer('ai_translate').default(1).notNull(),
+	translateBaseUrl: text('translate_base_url').default('').notNull(),
+	translateApiKey: text('translate_api_key').default('').notNull(),
+	translateModel: text('translate_model').default('').notNull(),
+	translateFallbackAi: integer('translate_fallback_ai').default(0).notNull(),
+	translateDailyLimit: integer('translate_daily_limit').default(50).notNull()
 });
 export default setting

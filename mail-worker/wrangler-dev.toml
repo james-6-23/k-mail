@@ -47,7 +47,6 @@ tag = "v1"
 new_sqlite_classes = ["MailHub"]
 
 [vars]
-ai_model = ""
 analysis_cache = false
 orm_log = true
 domain = ["example.com", "example2.com", "example3.com", "example4.com"]

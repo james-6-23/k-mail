@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { AtSign, CircleUser, Info, Loader2, X } from 'lucide-react'
 import { EmailDetail } from '@/components/EmailDetail'
 import type { Lang } from '@/lib/i18n'
+import type { EmailTranslator } from '@/lib/translate'
 import type { AllEmailT } from '../AllEmailPage'
 import { StatusBadges, type AdminEmail } from './shared'
 
@@ -17,6 +18,7 @@ export function EmailDrawer({
   tt,
   canDelete,
   onDelete,
+  onTranslate,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -29,6 +31,7 @@ export function EmailDrawer({
   tt: AllEmailT
   canDelete: boolean
   onDelete: (email: AdminEmail) => void
+  onTranslate?: EmailTranslator
 }) {
   const meta = email || row
 
@@ -109,6 +112,7 @@ export function EmailDrawer({
                       lang={lang}
                       canDelete={canDelete}
                       onDelete={() => onDelete(email)}
+                      onTranslate={onTranslate}
                     />
                   )}
                 </div>

@@ -38,6 +38,7 @@ const dbInit = {
 		await this.v3_7DB(c);
 		await this.v3_8DB(c);
 		await this.v3_9DB(c);
+		await this.v4_0DB(c);
 		await securityRateLimit.ensure(c);
 		// 历史收件补算验证码：部署时先跑一部分，剩下的交给定时任务
 		try {
@@ -48,6 +49,25 @@ const dbInit = {
 		await userService.initAdmin(c);
 		await settingService.refresh(c);
 		return c.text('success');
+	},
+
+	// 邮件翻译：开关、OpenAI 兼容接口配置、未配置时是否回退 Workers AI、每日次数上限
+	async v4_0DB(c) {
+		const stmts = [
+			`ALTER TABLE setting ADD COLUMN ai_translate INTEGER NOT NULL DEFAULT 1`,
+			`ALTER TABLE setting ADD COLUMN translate_base_url TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE setting ADD COLUMN translate_api_key TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE setting ADD COLUMN translate_model TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE setting ADD COLUMN translate_fallback_ai INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE setting ADD COLUMN translate_daily_limit INTEGER NOT NULL DEFAULT 50`
+		];
+		for (const sql of stmts) {
+			try {
+				await c.env.db.prepare(sql).run();
+			} catch (e) {
+				console.warn(`sql skip:${e.message}`);
+			}
+		}
 	},
 
 	// 未读统计与「仅未读」列表分页使用部分索引，避免逐行回表读大字段之后的 unread 列。
