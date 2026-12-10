@@ -1,9 +1,9 @@
 import BizError from '../error/biz-error';
 import { t } from '../i18n/i18n';
-import KvConst from '../const/kv-const';
 import { settingConst } from '../const/entity-const';
 import settingService from './setting-service';
 import securityRateLimit from './security-rate-limit-service';
+import translateCacheService from './translate-cache-service';
 import emailUtils from '../utils/email-utils';
 import {
 	TRANSLATE_LANGS,
@@ -19,7 +19,6 @@ import { batchSegments, extractSegments, parseJsonArray, sameStructure } from '.
 
 const CHUNK_SIZE = 3000;
 const MAX_CHARS = 15000;
-const CACHE_TTL = 7 * 86400;
 const REQUEST_TIMEOUT = 45_000;
 const BATCH_CHARS = 2500;
 const BATCH_COUNT = 40;
@@ -82,18 +81,32 @@ const translateService = {
 		if (!provider) throw new BizError(t('translateNotConfigured'));
 
 		const html = format === 'html' && !!email.content;
-		const cacheKey = html
-			? `${KvConst.TRANSLATE}html:v1:${email.emailId}:${lang}`
-			: `${KvConst.TRANSLATE}${email.emailId}:${lang}`;
-		const cached = await c.env.kv.get(cacheKey, { type: 'json' });
+		// html 请求的缓存里可能是退回的纯文本译文，所以按请求的格式存取
+		const cacheFormat = html ? 'html' : 'text';
+		const cached = await translateCacheService.get(c, email.emailId, lang, cacheFormat, setting.translateCacheDays);
 		if (cached) return { format: 'text', ...cached, lang, cached: true };
 
 		if (quota) await this.consumeQuota(c, setting, quota);
 
 		const result = (html && await this.translateHtml(c, provider, lang, email))
 			|| { format: 'text', ...await this.translateContent(c, provider, lang, email) };
-		await c.env.kv.put(cacheKey, JSON.stringify(result), { expirationTtl: CACHE_TTL });
+		await translateCacheService.put(c, email.emailId, lang, cacheFormat, result);
 		return { ...result, lang, cached: false };
+	},
+
+	async cacheStats(c) {
+		const setting = await settingService.query(c);
+		return { ...await translateCacheService.stats(c), days: setting.translateCacheDays ?? 7 };
+	},
+
+	async clearCache(c) {
+		return { cleared: await translateCacheService.clear(c) };
+	},
+
+	// 定时任务调用：按当前设置的天数清理
+	async cleanupCache(c) {
+		const setting = await settingService.query(c);
+		await translateCacheService.cleanup(c, setting.translateCacheDays);
 	},
 
 	async consumeQuota(c, setting, { scope, subject }) {

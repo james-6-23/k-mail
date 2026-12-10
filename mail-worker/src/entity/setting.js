@@ -73,6 +73,7 @@ export const setting = sqliteTable('setting', {
 	translateApiKey: text('translate_api_key').default('').notNull(),
 	translateModel: text('translate_model').default('').notNull(),
 	translateFallbackAi: integer('translate_fallback_ai').default(0).notNull(),
-	translateDailyLimit: integer('translate_daily_limit').default(50).notNull()
+	translateDailyLimit: integer('translate_daily_limit').default(50).notNull(),
+	translateCacheDays: integer('translate_cache_days').default(7).notNull()
 });
 export default setting

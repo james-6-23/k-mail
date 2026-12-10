@@ -5,6 +5,7 @@ import cryptoUtils from '../utils/crypto-utils';
 import { isSecureSecret } from '../utils/secret-policy';
 import mailShareService from '../service/mail-share-service';
 import codeBackfillService from '../service/code-backfill-service';
+import translateCacheService from '../service/translate-cache-service';
 
 const dbInit = {
 	async init(c) {
@@ -39,6 +40,7 @@ const dbInit = {
 		await this.v3_8DB(c);
 		await this.v3_9DB(c);
 		await this.v4_0DB(c);
+		await this.v4_1DB(c);
 		await securityRateLimit.ensure(c);
 		// 历史收件补算验证码：部署时先跑一部分，剩下的交给定时任务
 		try {
@@ -49,6 +51,16 @@ const dbInit = {
 		await userService.initAdmin(c);
 		await settingService.refresh(c);
 		return c.text('success');
+	},
+
+	// 翻译缓存改存 D1，缓存天数可在后台设置
+	async v4_1DB(c) {
+		try {
+			await c.env.db.prepare(`ALTER TABLE setting ADD COLUMN translate_cache_days INTEGER NOT NULL DEFAULT 7`).run();
+		} catch (e) {
+			console.warn(`sql skip:${e.message}`);
+		}
+		await translateCacheService.ensure(c);
 	},
 
 	// 邮件翻译：开关、OpenAI 兼容接口配置、未配置时是否回退 Workers AI、每日次数上限

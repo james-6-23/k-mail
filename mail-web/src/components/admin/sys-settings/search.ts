@@ -69,6 +69,9 @@ export const SEARCH_ENTRIES: SearchEntry[] = [
   { id: 'aiTranslate', section: 'ai', group: 'aiTranslate', label: 'emailTranslate', hint: 'emailTranslateHint', keywords: 'translate translation 翻译 译文' },
   { id: 'translate', section: 'ai', group: 'aiTranslate', label: 'translateService', hint: 'translateServiceHint', keywords: 'openai deepseek api key model base url 接口 模型 密钥' },
   { id: 'translateFallbackAi', section: 'ai', group: 'aiTranslate', label: 'translateFallback', hint: 'translateFallbackHint', keywords: 'workers ai fallback 回退' },
+  { id: 'translateCacheDays', section: 'ai', group: 'translateCache', label: 'translateCacheDays', hint: 'translateCacheDaysHint', keywords: 'cache ttl expire 缓存 时长 过期' },
+  { id: 'translateCacheUsage', section: 'ai', group: 'translateCache', label: 'translateCacheUsage', hint: 'translateCacheUsageHint', keywords: 'cache storage size d1 缓存 空间 占用 存储' },
+  { id: 'translateCacheClear', section: 'ai', group: 'translateCache', label: 'translateCacheClear', hint: 'translateCacheClearHint', keywords: 'cache clear purge 缓存 清除 清空' },
   { id: 'translateLimit', section: 'ai', group: 'aiTranslate', label: 'translateLimit', hint: 'translateLimitHint', keywords: 'quota limit 次数 限额' },
 
   oauth('google', 'Google'),

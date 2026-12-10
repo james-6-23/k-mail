@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import translateService from '../src/service/translate-service';
+import translateCacheService from '../src/service/translate-cache-service';
 import settingService from '../src/service/setting-service';
 import {
 	cleanOutput,
@@ -19,21 +20,6 @@ function fakeD1(db) {
 		all: async () => ({ results: db.prepare(sql).all(...args) }),
 	});
 	return { prepare };
-}
-
-function fakeKV() {
-	const store = new Map();
-	return {
-		store,
-		get: async (key, opts) => {
-			const value = store.get(key);
-			if (value == null) return null;
-			return opts?.type === 'json' ? JSON.parse(value) : value;
-		},
-		put: async (key, value) => {
-			store.set(key, value);
-		},
-	};
 }
 
 const apiSetting = (extra = {}) => ({
@@ -105,7 +91,7 @@ describe('translateService', () => {
 				(3, 2, 'Other', 'Not yours', '');
 			INSERT INTO email (email_id, user_id, subject, text, is_del) VALUES (4, 1, 'Deleted', 'x', 1);
 		`);
-		c = { env: { db: fakeD1(db), kv: fakeKV() }, req: { header: () => '203.0.113.9' } };
+		c = { env: { db: fakeD1(db) }, req: { header: () => '203.0.113.9' } };
 		setting = apiSetting();
 		vi.spyOn(settingService, 'query').mockImplementation(async () => setting);
 		fetchMock = vi.fn(async (url, init) => {
@@ -120,6 +106,8 @@ describe('translateService', () => {
 		vi.unstubAllGlobals();
 		db.close();
 	});
+
+	const cacheRows = () => db.prepare('SELECT COUNT(*) AS n FROM translate_cache').get().n;
 
 	it('userEmail 只能取自己未删除的邮件', async () => {
 		expect((await translateService.userEmail(c, 1, 1)).subject).toBe('Hi');
@@ -192,7 +180,7 @@ describe('translateService', () => {
 		fetchMock.mockImplementation(async () => new Response('{"error":"bad key"}', { status: 401 }));
 		const email = await translateService.userEmail(c, 1, 1);
 		await expect(translateService.translate(c, email, 'zh', null)).rejects.toMatchObject({ name: 'BizError' });
-		expect(c.env.kv.store.size).toBe(0);
+		expect(cacheRows()).toBe(0);
 	});
 
 	describe('HTML 就地翻译', () => {
@@ -227,7 +215,7 @@ describe('translateService', () => {
 			expect(again).toMatchObject({ format: 'html', cached: true });
 			// 纯文本翻译另有缓存
 			await translateService.translate(c, htmlEmail, 'zh', null, 'text');
-			expect(c.env.kv.store.size).toBe(2);
+			expect(cacheRows()).toBe(2);
 		});
 
 		it('占位符被弄乱的条目单独重试，仍失败则丢弃', async () => {
@@ -275,6 +263,57 @@ describe('translateService', () => {
 			const quota = { scope: 'translate-user', subject: 1 };
 			await translateService.translate(c, htmlEmail, 'zh', quota, 'html');
 			await expect(translateService.translate(c, { ...htmlEmail, emailId: 23 }, 'zh', quota, 'html')).rejects.toMatchObject({ code: 429 });
+		});
+	});
+
+	describe('翻译缓存', () => {
+		it('按设置的天数判断过期，改短后立即不再命中', async () => {
+			const email = await translateService.userEmail(c, 1, 1);
+			await translateService.translate(c, email, 'zh', null);
+			db.prepare('UPDATE translate_cache SET created_at = ?').run(Date.now() - 5 * 86400_000);
+
+			setting = apiSetting({ translateCacheDays: 7 });
+			expect((await translateService.translate(c, email, 'zh', null)).cached).toBe(true);
+
+			setting = apiSetting({ translateCacheDays: 3 });
+			expect((await translateService.translate(c, email, 'zh', null)).cached).toBe(false);
+		});
+
+		it('永久保留时不过期', async () => {
+			setting = apiSetting({ translateCacheDays: 0 });
+			const email = await translateService.userEmail(c, 1, 1);
+			await translateService.translate(c, email, 'zh', null);
+			db.prepare('UPDATE translate_cache SET created_at = 1').run();
+			expect((await translateService.translate(c, email, 'zh', null)).cached).toBe(true);
+		});
+
+		it('统计条数和大小，按译文类型分开', async () => {
+			await translateService.translate(c, await translateService.userEmail(c, 1, 1), 'zh', null);
+			await translateService.translate(c, await translateService.userEmail(c, 2, 1), 'en', null);
+			const stats = await translateService.cacheStats(c);
+			expect(stats).toMatchObject({ count: 2, text: { count: 2 }, html: { count: 0, size: 0 }, days: 7 });
+			expect(stats.size).toBeGreaterThan(0);
+			expect(stats.size).toBe(stats.text.size);
+			expect(stats.oldest).toBeTypeOf('number');
+		});
+
+		it('全部清除', async () => {
+			await translateService.translate(c, await translateService.userEmail(c, 1, 1), 'zh', null);
+			await translateService.translate(c, await translateService.userEmail(c, 1, 1), 'en', null);
+			expect(await translateService.clearCache(c)).toEqual({ cleared: 2 });
+			expect(cacheRows()).toBe(0);
+			expect((await translateService.cacheStats(c)).count).toBe(0);
+		});
+
+		it('定时清理过期的和邮件已删除的缓存', async () => {
+			const now = Date.now();
+			await translateCacheService.ensure(c);
+			const insert = db.prepare('INSERT INTO translate_cache (email_id, lang, format, content, size, created_at) VALUES (?, ?, ?, ?, 2, ?)');
+			insert.run(1, 'zh', 'text', '{}', now);
+			insert.run(2, 'zh', 'text', '{}', now - 10 * 86400_000);
+			insert.run(999, 'zh', 'text', '{}', now);
+			await translateService.cleanupCache(c);
+			expect(db.prepare('SELECT email_id FROM translate_cache').all().map(r => r.email_id)).toEqual([1]);
 		});
 	});
 

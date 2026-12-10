@@ -34,6 +34,14 @@ app.post('/mail-share/translate', async (c) => {
 	return c.json(result.ok(data));
 });
 
+app.get('/setting/translateCacheStats', async (c) => {
+	return c.json(result.ok(await translateService.cacheStats(c)));
+});
+
+app.delete('/setting/translateCacheClear', async (c) => {
+	return c.json(result.ok(await translateService.clearCache(c)));
+});
+
 app.post('/setting/translateModels', async (c) => {
 	const data = await translateService.models(c, await body(c));
 	return c.json(result.ok(data));

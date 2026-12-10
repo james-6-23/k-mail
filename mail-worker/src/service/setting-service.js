@@ -11,6 +11,7 @@ import verifyRecordService from './verify-record-service';
 import userContext from '../security/user-context';
 import domainUtils from '../utils/domain-uitls';
 import { normalizeBaseUrl, translateAvailable } from '../utils/translate-utils';
+import translateCacheService, { normalizeCacheDays } from './translate-cache-service';
 
 const settingService = {
 
@@ -174,8 +175,17 @@ const settingService = {
 			params.translateDailyLimit = Number.isSafeInteger(limit) && limit >= 0 ? Math.min(limit, 100000) : 50;
 		}
 
+		if (params.translateCacheDays !== undefined) {
+			params.translateCacheDays = normalizeCacheDays(params.translateCacheDays);
+		}
+
 		await orm(c).update(setting).set({ ...params }).returning().get();
 		await this.refresh(c);
+
+		// 缩短缓存天数后立即清掉已超期的缓存
+		if (params.translateCacheDays !== undefined) {
+			await translateCacheService.cleanup(c, params.translateCacheDays).catch(e => console.warn(`translate cache cleanup skip:${e.message}`));
+		}
 	},
 
 	async deleteBackground(c) {

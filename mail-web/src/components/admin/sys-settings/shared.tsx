@@ -83,6 +83,7 @@ export interface SettingData {
   translateModel: string
   translateFallbackAi: number
   translateDailyLimit: number
+  translateCacheDays: number
   domainList: string[]
   hasR2?: boolean
   hasCfEmail?: boolean

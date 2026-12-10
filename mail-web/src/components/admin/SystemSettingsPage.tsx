@@ -49,6 +49,7 @@ import {
   type SettingData,
 } from './sys-settings/shared'
 import { SettingsSearch } from './sys-settings/SettingsSearch'
+import { TranslateCacheRows } from './sys-settings/translate-cache'
 import { PageOutline } from './sys-settings/PageOutline'
 import type { SearchEntry } from './sys-settings/search'
 import {
@@ -1200,6 +1201,7 @@ export default function SystemSettingsPage({
 
           {/* ==================== 8. AI 翻译 ==================== */}
           {activeSection === 'ai' && (
+            <>
             <SettingGroup id="aiTranslate" title={sg.aiTranslate}>
               <SysRow id="aiTranslate" label={tt('emailTranslate')} hint={tt('emailTranslateHint')}>
                 {s.aiTranslate === 0 && !translateProvider && (
@@ -1232,6 +1234,19 @@ export default function SystemSettingsPage({
                 {configBtn(() => openDialog({ type: 'translateLimit' }))}
               </SysRow>
             </SettingGroup>
+
+            <SettingGroup id="translateCache" title={sg.translateCache}>
+              <TranslateCacheRows
+                setting={s}
+                canSet={canSet}
+                saving={saving}
+                tt={tt}
+                lang={lang}
+                confirm={confirm}
+                onChangeDays={(days) => changeField('translateCacheDays', days)}
+              />
+            </SettingGroup>
+            </>
           )}
 
           {/* ==================== 9. OAuth2 登录 ==================== */}
