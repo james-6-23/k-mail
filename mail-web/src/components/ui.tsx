@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { AnimatePresence, motion } from 'motion/react'
-import { Check, ChevronDown, Search, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -158,7 +158,8 @@ export function DropdownContent({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ type: 'spring', stiffness: 540, damping: 34, mass: 0.7 }}
           className={cn(
-            'rc-frosted-popover min-w-[188px] overflow-hidden rounded-2xl p-1.5 text-sm',
+            // 贴近视口边缘时按 Radix 给出的可用高度收紧，超出部分在菜单内滚动
+            'rc-frosted-popover min-w-[188px] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-2xl p-1.5 text-sm',
             className
           )}
         >
@@ -193,6 +194,54 @@ export function DropdownItem({
     >
       {children}
     </DropdownMenu.Item>
+  )
+}
+
+export const DropdownSub = DropdownMenu.Sub
+
+export function DropdownSubTrigger({
+  children,
+  className,
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <DropdownMenu.SubTrigger
+      className={cn(
+        'flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] text-fg outline-none cursor-pointer transition-colors duration-100 select-none focus:bg-surface-3/80 data-[state=open]:bg-surface-3/80',
+        className
+      )}
+    >
+      {children}
+      <ChevronRight className="ml-auto h-3.5 w-3.5 text-fg-3" />
+    </DropdownMenu.SubTrigger>
+  )
+}
+
+export function DropdownSubContent({
+  children,
+  className,
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <DropdownMenu.Portal>
+      <DropdownMenu.SubContent sideOffset={6} alignOffset={-6} collisionPadding={10} className="z-50 outline-none">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.97, x: -4 }}
+          animate={{ opacity: 1, scale: 1, x: 0 }}
+          transition={{ type: 'spring', stiffness: 540, damping: 34, mass: 0.7 }}
+          className={cn(
+            'rc-frosted-popover min-w-[160px] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-2xl p-1.5 text-sm',
+            className
+          )}
+        >
+          {children}
+        </motion.div>
+      </DropdownMenu.SubContent>
+    </DropdownMenu.Portal>
   )
 }
 

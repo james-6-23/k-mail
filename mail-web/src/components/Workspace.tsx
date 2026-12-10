@@ -77,6 +77,9 @@ import {
   DropdownItem,
   DropdownLabel,
   DropdownSeparator,
+  DropdownSub,
+  DropdownSubContent,
+  DropdownSubTrigger,
   DropdownTrigger,
 } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
@@ -1532,11 +1535,15 @@ export function Workspace({
                             )}
 
                             {(!isPrimary || Boolean(acc.expireTime)) && (
-                              <>
-                                <DropdownSeparator />
-                                <DropdownLabel>{t('extend')}</DropdownLabel>
-                                {renderExtendItems(acc.accountId, isPrimary)}
-                              </>
+                              <DropdownSub>
+                                <DropdownSubTrigger>
+                                  <Clock className="h-4 w-4 text-fg-3" />
+                                  <span>{t('extend')}</span>
+                                </DropdownSubTrigger>
+                                <DropdownSubContent>
+                                  {renderExtendItems(acc.accountId, isPrimary)}
+                                </DropdownSubContent>
+                              </DropdownSub>
                             )}
 
                             {canDeleteAccount && !isPrimary && (
