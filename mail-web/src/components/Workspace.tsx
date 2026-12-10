@@ -120,7 +120,26 @@ const LIST_CACHE_LIMIT = 12
 interface ListSnapshot {
   emails: EmailItem[]
   total: number | null
+  unreadTotal: number | null
   hasMore: boolean
+}
+
+function countMatchingForCacheKey(key: string, items: EmailItem[]): number {
+  if (items.length === 0) return 0
+  if (key === 'all' || key === 'all:unread') {
+    return items.filter((m) => m.type === 0).length
+  }
+  if (key.startsWith('inbox:')) {
+    const parts = key.split(':')
+    const accId = Number(parts[1])
+    const unified = parts[2] === '1'
+    return items.filter((m) => m.type === 0 && (unified || m.accountId === accId)).length
+  }
+  if (key.startsWith('sent:')) {
+    const accId = Number(key.split(':')[1])
+    return items.filter((m) => m.type === 1 && m.accountId === accId).length
+  }
+  return 0
 }
 
 const ADMIN_SQUIRCLE_TONES: Record<AdminView, string> = {
@@ -232,6 +251,7 @@ export function Workspace({
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMoreEmails, setHasMoreEmails] = useState(false)
   const [emailTotal, setEmailTotal] = useState<number | null>(null)
+  const [emailUnreadTotal, setEmailUnreadTotal] = useState<number | null>(null)
   const [freshEmailIds, setFreshEmailIds] = useState<Set<number>>(() => new Set())
   const [searchQuery, setSearchQuery] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
@@ -304,6 +324,7 @@ export function Workspace({
   // 一旦判定为慢加载、旧列表已换成骨架，就提前切到目标标签页的版式
   const tableMode = (listSlow ? tab : listTab) === 'all'
   const inboxLike = listTab === 'inbox' || listTab === 'all'
+  const serverUnreadOnly = quickFilter === 'unread' && (tab === 'inbox' || tab === 'all')
 
   const activeAccount = useMemo(
     () =>
@@ -328,10 +349,11 @@ export function Workspace({
     [emails, selectedEmailId]
   )
 
-  const unreadCount = useMemo(
-    () => (inboxLike ? emails.filter((e) => e.unread === 0).length : 0),
-    [emails, inboxLike]
-  )
+  const unreadCount = useMemo(() => {
+    if (!inboxLike) return 0
+    if (emailUnreadTotal !== null) return emailUnreadTotal
+    return emails.filter((e) => e.unread === 0).length
+  }, [emails, emailUnreadTotal, inboxLike])
   const codeEmailCount = useMemo(
     () => emails.filter((e) => Boolean(e.code)).length,
     [emails]
@@ -464,6 +486,7 @@ export function Workspace({
         return {
           list,
           total: null as number | null,
+          unreadTotal: 0 as number | null,
           latestId: 0,
           hasMore: list.length >= EMAIL_PAGE_SIZE,
         }
@@ -476,34 +499,81 @@ export function Workspace({
         type: tab === 'sent' ? 1 : 0,
         text: searchQuery.trim() || undefined,
         searchType: searchQuery.trim() ? 'subject' : undefined,
+        unread: serverUnreadOnly ? 0 : undefined,
         skipMeta: cursor > 0,
       })
       const list = res.list || []
       return {
         list,
         total: res.total ?? null,
+        unreadTotal: res.unreadTotal ?? null,
         latestId: Math.max(res.latestEmail?.emailId ?? 0, list[0]?.emailId ?? 0),
         hasMore: list.length >= EMAIL_PAGE_SIZE,
       }
     },
-    [tab, activeAccount.accountId, activeAccount.allReceive, user.account.accountId, searchQuery]
+    [
+      tab,
+      activeAccount.accountId,
+      activeAccount.allReceive,
+      user.account.accountId,
+      searchQuery,
+      serverUnreadOnly,
+    ]
   )
 
-  const listScopeId = `${tab}:${activeAccount.accountId}`
-  // 搜索结果不进缓存；收件箱是否开启聚合收信会改变内容，所以也计入键
+  const listScopeId = `${tab}:${activeAccount.accountId}:${serverUnreadOnly ? 'unread' : 'all'}`
+  // 搜索结果不进缓存；收件箱是否开启聚合收信、是否仅看未读会改变列表内容，所以也计入键
   const listCacheKey = searchQuery.trim()
     ? null
-    : tab === 'all' || tab === 'starred'
-      ? tab
-      : `${tab}:${activeAccount.accountId}:${tab === 'inbox' ? activeAccount.allReceive || 0 : 0}`
+    : tab === 'all'
+      ? serverUnreadOnly
+        ? 'all:unread'
+        : 'all'
+      : tab === 'starred'
+        ? 'starred'
+        : `${tab}:${activeAccount.accountId}:${tab === 'inbox' ? activeAccount.allReceive || 0 : 0}${serverUnreadOnly ? ':unread' : ''}`
 
   /** 已读 / 星标 / 删除要同步到其他范围的缓存，否则切过去会先闪一下旧状态 */
-  const patchCachedLists = useCallback((patch: (list: EmailItem[]) => EmailItem[]) => {
-    const cache = listCacheRef.current
-    for (const [key, snapshot] of cache) {
-      cache.set(key, { ...snapshot, emails: patch(snapshot.emails) })
-    }
-  }, [])
+  const patchCachedLists = useCallback(
+    (
+      patch: (list: EmailItem[], key: string) => EmailItem[],
+      meta?: {
+        readItems?: EmailItem[]
+        deletedItems?: EmailItem[]
+      }
+    ) => {
+      const cache = listCacheRef.current
+      const deletedUnread = meta?.deletedItems?.filter((m) => m.unread === 0) ?? []
+      for (const [key, snapshot] of cache) {
+        let nextTotal = snapshot.total
+        let nextUnreadTotal = snapshot.unreadTotal
+        if (meta?.deletedItems && meta.deletedItems.length > 0 && nextTotal !== null) {
+          nextTotal = Math.max(
+            0,
+            nextTotal - countMatchingForCacheKey(key, meta.deletedItems)
+          )
+        }
+        if (nextUnreadTotal !== null) {
+          const readDelta = meta?.readItems
+            ? countMatchingForCacheKey(key, meta.readItems)
+            : 0
+          const delUnreadDelta = deletedUnread.length
+            ? countMatchingForCacheKey(key, deletedUnread)
+            : 0
+          if (readDelta + delUnreadDelta > 0) {
+            nextUnreadTotal = Math.max(0, nextUnreadTotal - readDelta - delUnreadDelta)
+          }
+        }
+        cache.set(key, {
+          ...snapshot,
+          emails: patch(snapshot.emails, key),
+          total: nextTotal,
+          unreadTotal: nextUnreadTotal,
+        })
+      }
+    },
+    []
+  )
 
   const loadEmails = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -514,6 +584,7 @@ export function Workspace({
         if (requestId !== emailRequestRef.current) return
         setEmails(page.list)
         setEmailTotal(page.total)
+        setEmailUnreadTotal(page.unreadTotal)
         setHasMoreEmails(page.hasMore)
         setListTab(tab)
         if (listPendingRef.current) setListEpoch((n) => n + 1)
@@ -526,6 +597,7 @@ export function Workspace({
           loadedCacheKeyRef.current = null
           setEmails([])
           setEmailTotal(null)
+          setEmailUnreadTotal(null)
           setHasMoreEmails(false)
           setListTab(tab)
         }
@@ -564,6 +636,7 @@ export function Workspace({
       })
       setHasMoreEmails(page.hasMore)
       if (page.total !== null) setEmailTotal(page.total)
+      if (page.unreadTotal !== null) setEmailUnreadTotal(page.unreadTotal)
     } catch (err: any) {
       if (requestId === emailRequestRef.current) {
         toast.error(err?.message || 'Failed to load emails')
@@ -573,6 +646,30 @@ export function Workspace({
       setLoadingMore(false)
     }
   }, [loadingEmails, listPending, hasMoreEmails, emails, fetchEmailPage])
+
+  // 「仅未读」下当前页都被标为已读但服务端仍有未读时，自动续载下一页
+  useEffect(() => {
+    if (
+      serverUnreadOnly &&
+      !listPending &&
+      !loadingEmails &&
+      !loadingMore &&
+      hasMoreEmails &&
+      filteredEmails.length === 0 &&
+      emails.length > 0
+    ) {
+      void loadMoreEmails()
+    }
+  }, [
+    serverUnreadOnly,
+    listPending,
+    loadingEmails,
+    loadingMore,
+    hasMoreEmails,
+    filteredEmails.length,
+    emails.length,
+    loadMoreEmails,
+  ])
 
   useEffect(() => {
     if (!listPending) {
@@ -602,6 +699,7 @@ export function Workspace({
       latestEmailIdRef.current = cached.emails[0]?.emailId ?? 0
       setEmails(cached.emails)
       setEmailTotal(cached.total)
+      setEmailUnreadTotal(cached.unreadTotal)
       setHasMoreEmails(cached.hasMore)
       setListTab(tab)
       setListEpoch((n) => n + 1)
@@ -624,13 +722,14 @@ export function Workspace({
     cache.set(key, {
       emails: emails.slice(0, EMAIL_PAGE_SIZE),
       total: emailTotal,
+      unreadTotal: emailUnreadTotal,
       hasMore: hasMoreEmails || emails.length > EMAIL_PAGE_SIZE,
     })
     if (cache.size > LIST_CACHE_LIMIT) {
       const oldest = cache.keys().next().value
       if (oldest !== undefined) cache.delete(oldest)
     }
-  }, [emails, emailTotal, hasMoreEmails, listCacheKey, listPending])
+  }, [emails, emailTotal, emailUnreadTotal, hasMoreEmails, listCacheKey, listPending])
 
   // 实时推送要用到的当前范围。放在 ref 里，切换邮箱 / 标签页时不必断开重连 WebSocket
   const liveScope = {
@@ -687,12 +786,16 @@ export function Workspace({
 
             // 星标 / 已发送列表不混入新来信，只提醒
             if (!scope.mergeIntoList) return
+            const freshUnread = latest.filter((m) => m.unread === 0).length
             setEmails((prev) => {
               const known = new Set(prev.map((m) => m.emailId))
               const fresh = latest.filter((m) => !known.has(m.emailId))
               return fresh.length === 0 ? prev : [...fresh, ...prev]
             })
             setEmailTotal((prev) => (prev === null ? prev : prev + latest.length))
+            if (freshUnread > 0) {
+              setEmailUnreadTotal((prev) => (prev === null ? prev : prev + freshUnread))
+            }
             setFreshEmailIds(new Set(latest.map((m) => m.emailId)))
             if (freshTimer) window.clearTimeout(freshTimer)
             freshTimer = window.setTimeout(() => setFreshEmailIds(new Set()), 2600)
@@ -720,11 +823,20 @@ export function Workspace({
         const markRead = (list: EmailItem[]) =>
           list.map((m) => (m.emailId === item.emailId ? { ...m, unread: 1 } : m))
         setEmails(markRead)
-        patchCachedLists(markRead)
+        if (inboxLike) {
+          setEmailUnreadTotal((prev) => (prev === null ? prev : Math.max(0, prev - 1)))
+        }
+        patchCachedLists(
+          (list, key) =>
+            key.endsWith(':unread')
+              ? list.filter((m) => m.emailId !== item.emailId)
+              : markRead(list),
+          { readItems: [item] }
+        )
         void api.markRead([item.emailId]).catch(() => {})
       }
     },
-    [tableMode, patchCachedLists]
+    [tableMode, inboxLike, patchCachedLists]
   )
 
   const startSplitResize = useCallback(
@@ -918,7 +1030,11 @@ export function Workspace({
       await api.deleteEmails([item.emailId])
       const dropDeleted = (list: EmailItem[]) => list.filter((m) => m.emailId !== item.emailId)
       setEmails(dropDeleted)
-      patchCachedLists(dropDeleted)
+      setEmailTotal((prev) => (prev === null ? prev : Math.max(0, prev - 1)))
+      if (inboxLike && item.unread === 0) {
+        setEmailUnreadTotal((prev) => (prev === null ? prev : Math.max(0, prev - 1)))
+      }
+      patchCachedLists(dropDeleted, { deletedItems: [item] })
       if (selectedEmailId === item.emailId) {
         setSelectedEmailId(null)
         setDrawerOpen(false)
@@ -956,10 +1072,22 @@ export function Workspace({
     try {
       await api.markRead(ids)
       const idSet = new Set(ids)
+      const newlyRead = emails.filter((m) => idSet.has(m.emailId) && m.unread === 0)
       const markRead = (list: EmailItem[]) =>
         list.map((m) => (idSet.has(m.emailId) ? { ...m, unread: 1 } : m))
       setEmails(markRead)
-      patchCachedLists(markRead)
+      if (inboxLike && newlyRead.length > 0) {
+        setEmailUnreadTotal((prev) =>
+          prev === null ? prev : Math.max(0, prev - newlyRead.length)
+        )
+      }
+      patchCachedLists(
+        (list, key) =>
+          key.endsWith(':unread')
+            ? list.filter((m) => !idSet.has(m.emailId))
+            : markRead(list),
+        { readItems: newlyRead }
+      )
       setBatchIds(new Set())
       setBatchMode(false)
     } catch (err: any) {
@@ -976,9 +1104,19 @@ export function Workspace({
     try {
       await api.deleteEmails(ids)
       const idSet = new Set(ids)
+      const deleted = emails.filter((m) => idSet.has(m.emailId))
+      const deletedUnreadCount = deleted.filter((m) => m.unread === 0).length
       const dropDeleted = (list: EmailItem[]) => list.filter((m) => !idSet.has(m.emailId))
       setEmails(dropDeleted)
-      patchCachedLists(dropDeleted)
+      if (deleted.length > 0) {
+        setEmailTotal((prev) => (prev === null ? prev : Math.max(0, prev - deleted.length)))
+      }
+      if (inboxLike && deletedUnreadCount > 0) {
+        setEmailUnreadTotal((prev) =>
+          prev === null ? prev : Math.max(0, prev - deletedUnreadCount)
+        )
+      }
+      patchCachedLists(dropDeleted, { deletedItems: deleted })
       if (selectedEmailId && idSet.has(selectedEmailId)) {
         setSelectedEmailId(null)
         setDrawerOpen(false)
@@ -1828,11 +1966,18 @@ export function Workspace({
     listTab === 'starred' ||
     (listTab === 'inbox' && Boolean(activeAccount.allReceive))
 
+  const footerShown = quickFilter === 'all' ? emails.length : filteredEmails.length
+  const footerTotal = serverUnreadOnly
+    ? emailUnreadTotal
+    : quickFilter === 'all'
+      ? emailTotal
+      : null
+
   const emailListFooter = (
     <MailListFooter
       lang={lang}
-      shown={emails.length}
-      total={emailTotal}
+      shown={footerShown}
+      total={footerTotal}
       hasMore={hasMoreEmails}
       loading={loadingMore}
       onLoadMore={() => void loadMoreEmails()}
@@ -1875,9 +2020,10 @@ export function Workspace({
   /* ====================================================================== */
   /* 邮件列表：全部收件用表格，其余标签页用 ModelProbe 风格卡片               */
   /* ====================================================================== */
-  const emailListBody = !listReady || listSlow ? (
-    <MailListSkeleton variant={tableMode ? 'table' : 'cards'} />
-  ) : emailListPlaceholder ? (
+  const emailListBody =
+    !listReady || listSlow || (listPending && filteredEmails.length === 0) ? (
+      <MailListSkeleton variant={tableMode ? 'table' : 'cards'} />
+    ) : emailListPlaceholder ? (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">{emailListPlaceholder}</div>
   ) : tableMode ? (
     <MailTable

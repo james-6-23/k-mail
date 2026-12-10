@@ -37,6 +37,7 @@ const dbInit = {
 		await this.v3_6DB(c);
 		await this.v3_7DB(c);
 		await this.v3_8DB(c);
+		await this.v3_9DB(c);
 		await securityRateLimit.ensure(c);
 		// 历史收件补算验证码：部署时先跑一部分，剩下的交给定时任务
 		try {
@@ -47,6 +48,18 @@ const dbInit = {
 		await userService.initAdmin(c);
 		await settingService.refresh(c);
 		return c.text('success');
+	},
+
+	// 未读统计与「仅未读」列表分页使用部分索引，避免逐行回表读大字段之后的 unread 列。
+	async v3_9DB(c) {
+		try {
+			await c.env.db.batch([
+				c.env.db.prepare(`CREATE INDEX IF NOT EXISTS idx_email_unread_user ON email(user_id, type, is_del, unread, email_id, account_id) WHERE type = 0 AND is_del = 0 AND unread = 0`),
+				c.env.db.prepare(`CREATE INDEX IF NOT EXISTS idx_email_unread_account ON email(user_id, account_id, type, is_del, unread, email_id) WHERE type = 0 AND is_del = 0 AND unread = 0`),
+			]);
+		} catch (e) {
+			console.warn(`跳过索引：${e.message}`);
+		}
 	},
 
 	// 邮箱分享：建表，并在权限树里加「邮箱分享 / 分享收件箱」。按名称和 perm_key 判断是否已存在，不占用固定 perm_id。

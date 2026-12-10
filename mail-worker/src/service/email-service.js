@@ -46,6 +46,7 @@ const emailService = {
 			startDate,
 			endDate,
 			skipMeta,
+			unread,
 		} = params;
 
 		size = Number(size);
@@ -55,8 +56,13 @@ const emailService = {
 		accountId = Number(accountId);
 		allReceive = Number(allReceive);
 		full = Number(full);
-		// 翻页时调用方已经有总数和最新邮件，skipMeta=1 可省掉这两次查询（计数要扫完该范围的全部索引行）
+		// 翻页时调用方已经有总数和最新邮件，skipMeta=1 可省掉这些统计查询（计数要扫完该范围的全部索引行）
 		skipMeta = Number(skipMeta) === 1;
+		const unreadVal = unread === undefined || unread === null || unread === '' ? null : Number(unread);
+		const unreadFilter =
+			unreadVal === emailConst.unread.UNREAD || unreadVal === emailConst.unread.READ
+				? unreadVal
+				: null;
 
 		if (isNaN(type)) {
 			type = 0;
@@ -96,6 +102,7 @@ const emailService = {
 			searchType,
 			startDate,
 			endDate,
+			unread: unreadFilter,
 		});
 		const columns = full ? emailListColumns : emailBriefColumns;
 
@@ -127,6 +134,7 @@ const emailService = {
 		const listQuery = query.limit(size).all();
 
 		let totalQuery = null;
+		let unreadQuery = null;
 		let latestEmailQuery = null;
 
 		if (!skipMeta) {
@@ -150,6 +158,16 @@ const emailService = {
 				.where(and(...countFilters))
 				.get();
 
+			if (type === emailConst.type.RECEIVE) {
+				unreadQuery = orm(c).select({ total: count() }).from(email)
+					.innerJoin(
+						account,
+						eq(account.accountId, email.accountId)
+					)
+					.where(and(...countFilters, sql`${email.unread} = 0`))
+					.get();
+			}
+
 			latestEmailQuery = orm(c).select({
 				emailId: email.emailId,
 				accountId: email.accountId,
@@ -164,7 +182,7 @@ const emailService = {
 				.orderBy(desc(email.emailId)).limit(1).get();
 		}
 
-		let [list, totalRow, latestEmail] = await Promise.all([listQuery, totalQuery, latestEmailQuery]);
+		let [list, totalRow, unreadRow, latestEmail] = await Promise.all([listQuery, totalQuery, unreadQuery, latestEmailQuery]);
 
 		list = list.map(item => ({
 			...item,
@@ -178,7 +196,7 @@ const emailService = {
 		}
 
 		if (skipMeta) {
-			return { list, total: null, latestEmail: null };
+			return { list, total: null, unreadTotal: null, latestEmail: null };
 		}
 
 		if (!latestEmail) {
@@ -189,7 +207,7 @@ const emailService = {
 			}
 		}
 
-		return { list, total: totalRow.total, latestEmail };
+		return { list, total: totalRow.total, unreadTotal: unreadRow ? unreadRow.total : 0, latestEmail };
 	},
 
 	toListText(item) {
@@ -238,15 +256,22 @@ const emailService = {
 		searchType,
 		startDate,
 		endDate,
+		unread,
 	}) {
 		const conditions = [
 			eq(email.userId, userId),
-			eq(email.type, type),
-			eq(email.isDel, isDel.NORMAL),
+			// 使用字面量 0，让 SQLite 查询规划器可以命中未读部分索引（WHERE type = 0 AND is_del = 0 AND unread = 0）
+			type === emailConst.type.RECEIVE ? sql`${email.type} = 0` : eq(email.type, type),
+			sql`${email.isDel} = 0`,
 			eq(account.isDel, isDel.NORMAL),
 		];
 		if (!allReceive) {
 			conditions.push(eq(email.accountId, accountId));
+		}
+		if (unread === emailConst.unread.UNREAD) {
+			conditions.push(sql`${email.unread} = 0`);
+		} else if (unread === emailConst.unread.READ) {
+			conditions.push(eq(email.unread, emailConst.unread.READ));
 		}
 		if (withCursor && emailId) {
 			conditions.push(timeSort ? gt(email.emailId, emailId) : lt(email.emailId, emailId));

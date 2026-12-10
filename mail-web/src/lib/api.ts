@@ -276,12 +276,15 @@ export const api = {
     type?: number
     searchType?: string
     text?: string
-    /** 翻页时传 true：不再重复统计总数和最新邮件，返回的 total / latestEmail 为 null */
+    /** 过滤已读状态：0 仅未读，1 仅已读 */
+    unread?: number
+    /** 翻页时传 true：不再重复统计总数、未读总数和最新邮件，对应字段返回 null */
     skipMeta?: boolean
   }) =>
     request<{
       list: EmailItem[]
       total: number | null
+      unreadTotal?: number | null
       latestEmail?: { emailId: number } | null
     }>('/email/list', {
       params: {
@@ -294,6 +297,7 @@ export const api = {
         full: 1,
         searchType: params.searchType,
         text: params.text,
+        unread: params.unread,
         skipMeta: params.skipMeta ? 1 : undefined,
       },
     }),
