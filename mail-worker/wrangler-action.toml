@@ -11,7 +11,7 @@ custom_domain = true
 
 [[d1_databases]]
 binding = "db"
-database_name = "cloud-mail"
+database_name = "${NAME}"
 database_id = "${D1_DATABASE_ID}"
 
 [[kv_namespaces]]
@@ -59,4 +59,4 @@ init_secret = "${INIT_SECRET}"
 project_link = "${PROJECT_LINK}"
 
 [build]
-command = "pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run build"
+command = "pnpm --dir ../mail-web run build"

@@ -205,7 +205,31 @@ https://你的域名或 workers.dev 地址/api/init/<init_secret>
 - **Resend**：登录后台 → 系统设置 → 邮件设置，填写 Resend Token。
 - 用户能否发信由「权限控制」里身份的发件权限决定。
 
-### 8. 可选功能
+### 8. 用 GitHub Actions 自动部署（可选）
+
+仓库自带 `.github/workflows/deploy-cloudflare.yml`：向 `main` 分支推送 `mail-worker/` 或 `mail-web/` 下的改动时，会自动构建、部署并执行数据库初始化，也可以在 Actions 页面手动触发。它使用 `mail-worker/wrangler-action.toml`，与上面的命令行部署二选一即可。
+
+在仓库的 **Settings → Secrets and variables → Actions** 里添加以下 **Secrets**（敏感值不要放在 Variables 里，Variables 不会在日志中打码）：
+
+| 名称 | 必填 | 说明 |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | 是 | Cloudflare API 令牌，需要 Workers、D1、KV 的编辑权限（用到 R2 或自定义域名时加上对应权限） |
+| `CLOUDFLARE_ACCOUNT_ID` | 是 | Cloudflare 账户 ID |
+| `DOMAIN` | 是 | 邮箱域名，JSON 数组格式，如 `["example.com"]` |
+| `ADMIN` | 是 | 管理员邮箱 |
+| `PASSWORD` | 首次 | 管理员初始密码 |
+| `JWT_SECRET` | 是 | 登录令牌签名密钥，不能包含 `? % # / \` |
+| `INIT_SECRET` | 是 | 初始化口令：至少 32 位，只能包含字母、数字和 `. _ ~ -`，不能与 `JWT_SECRET` 相同（可用 `openssl rand -hex 32` 生成） |
+| `NAME` | 否 | Worker 名称，默认 `k-mail`；未指定数据库 ID 时，也用它查找或创建同名的 D1 和 KV |
+| `CUSTOM_DOMAIN` | 否 | 绑定到 Worker 的自定义域名，如 `mail.example.com` |
+| `D1_DATABASE_ID` / `KV_NAMESPACE_ID` | 否 | 复用已有的 D1 数据库和 KV 命名空间 |
+| `R2_BUCKET_NAME` | 否 | 附件用的 R2 存储桶名称 |
+| `EMAIL` | 否 | 填任意值即启用 Cloudflare Email Sending 绑定 |
+| `AI_MODEL` / `ANALYSIS_CACHE` / `PROJECT_LINK` | 否 | 对应同名的 `[vars]` 配置 |
+
+> 已有命令行部署的站点改用 Actions 时，把 `NAME` 设成现有 Worker 的名称，并填上现有的 `D1_DATABASE_ID` 和 `KV_NAMESPACE_ID`，否则会新建一个空的 Worker 和数据库。
+
+### 9. 可选功能
 都在后台「系统设置」里配置：Turnstile 人机验证、OAuth 登录（回调地址填 `https://你的域名/login`）、Telegram 推送、Webhook、S3 存储、站点公告、Workers AI 验证码识别等。
 
 ---
