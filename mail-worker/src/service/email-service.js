@@ -45,6 +45,7 @@ const emailService = {
 			searchType,
 			startDate,
 			endDate,
+			skipMeta,
 		} = params;
 
 		size = Number(size);
@@ -54,6 +55,8 @@ const emailService = {
 		accountId = Number(accountId);
 		allReceive = Number(allReceive);
 		full = Number(full);
+		// 翻页时调用方已经有总数和最新邮件，skipMeta=1 可省掉这两次查询（计数要扫完该范围的全部索引行）
+		skipMeta = Number(skipMeta) === 1;
 
 		if (isNaN(type)) {
 			type = 0;
@@ -94,17 +97,6 @@ const emailService = {
 			startDate,
 			endDate,
 		});
-		const countFilters = this.emailListFilters({
-			userId,
-			accountId,
-			type,
-			allReceive,
-			withCursor: false,
-			text,
-			searchType,
-			startDate,
-			endDate,
-		});
 		const columns = full ? emailListColumns : emailBriefColumns;
 
 		const query = orm(c)
@@ -134,26 +126,43 @@ const emailService = {
 
 		const listQuery = query.limit(size).all();
 
-		const totalQuery = orm(c).select({ total: count() }).from(email)
-			.innerJoin(
-				account,
-				eq(account.accountId, email.accountId)
-			)
-			.where(and(...countFilters))
-			.get();
+		let totalQuery = null;
+		let latestEmailQuery = null;
 
-		const latestEmailQuery = orm(c).select({
-			emailId: email.emailId,
-			accountId: email.accountId,
-			userId: email.userId,
-		}).from(email).where(
-			and(
-				eq(email.userId, userId),
-				eq(email.type, type),
-				eq(email.isDel, isDel.NORMAL),
-				allReceive ? undefined : eq(email.accountId, accountId)
-			))
-			.orderBy(desc(email.emailId)).limit(1).get();
+		if (!skipMeta) {
+			const countFilters = this.emailListFilters({
+				userId,
+				accountId,
+				type,
+				allReceive,
+				withCursor: false,
+				text,
+				searchType,
+				startDate,
+				endDate,
+			});
+
+			totalQuery = orm(c).select({ total: count() }).from(email)
+				.innerJoin(
+					account,
+					eq(account.accountId, email.accountId)
+				)
+				.where(and(...countFilters))
+				.get();
+
+			latestEmailQuery = orm(c).select({
+				emailId: email.emailId,
+				accountId: email.accountId,
+				userId: email.userId,
+			}).from(email).where(
+				and(
+					eq(email.userId, userId),
+					eq(email.type, type),
+					eq(email.isDel, isDel.NORMAL),
+					allReceive ? undefined : eq(email.accountId, accountId)
+				))
+				.orderBy(desc(email.emailId)).limit(1).get();
+		}
 
 		let [list, totalRow, latestEmail] = await Promise.all([listQuery, totalQuery, latestEmailQuery]);
 
@@ -166,6 +175,10 @@ const emailService = {
 			await this.emailAddAtt(c, list);
 		} else {
 			this.applyListText(list);
+		}
+
+		if (skipMeta) {
+			return { list, total: null, latestEmail: null };
 		}
 
 		if (!latestEmail) {

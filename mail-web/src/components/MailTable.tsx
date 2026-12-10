@@ -82,6 +82,63 @@ export function MailListFooter({
   )
 }
 
+const SKELETON_WIDTHS = ['w-3/4', 'w-2/3', 'w-5/6', 'w-1/2', 'w-3/5', 'w-4/5', 'w-2/3', 'w-3/4']
+
+/**
+ * 列表加载占位：首次进入，或切换邮箱 / 标签页后请求较慢时显示。
+ * 顶部是不定进度条，下面是带流光的骨架行，逐行渐隐表示“还有更多”。
+ */
+export function MailListSkeleton({ variant }: { variant: 'cards' | 'table' }) {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      className="mail-skeleton relative min-h-0 flex-1 overflow-hidden"
+    >
+      <div aria-hidden className="mail-skeleton-progress" />
+      {variant === 'table' ? (
+        <div className="pt-7">
+          {SKELETON_WIDTHS.map((width, i) => (
+            <div
+              key={i}
+              style={{ opacity: 1 - i * 0.11 }}
+              className="flex h-[42px] items-center gap-3 border-b border-line/60 px-4"
+            >
+              <span className="skeleton-shimmer h-6.5 w-6.5 shrink-0 rounded-lg" />
+              <span className="skeleton-shimmer h-3 w-24 shrink-0 rounded-full" />
+              <span className="min-w-0 flex-1">
+                <span className={cn('skeleton-shimmer block h-3 rounded-full', width)} />
+              </span>
+              <span className="skeleton-shimmer hidden h-5 w-20 shrink-0 rounded-full sm:block" />
+              <span className="skeleton-shimmer h-3 w-10 shrink-0 rounded-full" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-1.5 px-2 py-2">
+          {SKELETON_WIDTHS.slice(0, 6).map((width, i) => (
+            <div
+              key={i}
+              style={{ opacity: 1 - i * 0.15 }}
+              className="flex gap-2.5 rounded-xl border border-line/60 bg-surface/45 px-3 py-2.5"
+            >
+              <span className="skeleton-shimmer h-7.5 w-7.5 shrink-0 rounded-lg" />
+              <span className="min-w-0 flex-1 space-y-2 pt-0.5">
+                <span className="flex justify-between gap-4">
+                  <span className="skeleton-shimmer h-3 w-28 rounded-full" />
+                  <span className="skeleton-shimmer h-3 w-9 rounded-full" />
+                </span>
+                <span className={cn('skeleton-shimmer block h-3 rounded-full', width)} />
+                <span className="skeleton-shimmer block h-2.5 w-11/12 rounded-full" />
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function splitAddress(address: string) {
   const at = address.indexOf('@')
   return at === -1

@@ -229,8 +229,14 @@ export const api = {
     type?: number
     searchType?: string
     text?: string
+    /** 翻页时传 true：不再重复统计总数和最新邮件，返回的 total / latestEmail 为 null */
+    skipMeta?: boolean
   }) =>
-    request<{ list: EmailItem[]; total: number; latestEmail?: EmailItem }>('/email/list', {
+    request<{
+      list: EmailItem[]
+      total: number | null
+      latestEmail?: { emailId: number } | null
+    }>('/email/list', {
       params: {
         accountId: params.accountId,
         allReceive: params.allReceive ?? 0,
@@ -241,6 +247,7 @@ export const api = {
         full: 1,
         searchType: params.searchType,
         text: params.text,
+        skipMeta: params.skipMeta ? 1 : undefined,
       },
     }),
 

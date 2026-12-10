@@ -1283,6 +1283,77 @@ html[data-style='crispStudio'] .mailbox-card[data-active='true'] {
   }
 }
 
+/* 邮件列表加载占位：流光骨架 + 顶部不定进度条 */
+@keyframes skeleton-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes mail-skeleton-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
+
+@keyframes mail-skeleton-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.mail-skeleton {
+  animation: mail-skeleton-in 180ms ease-out;
+}
+
+.skeleton-shimmer {
+  display: block;
+  /* 基于前景色混合，保证在 12 套深浅主题下都有足够对比 */
+  background: linear-gradient(
+      100deg,
+      transparent 30%,
+      color-mix(in srgb, var(--c-fg) 11%, transparent) 50%,
+      transparent 70%
+    )
+    0 0 / 200% 100% color-mix(in srgb, var(--c-fg) 9%, transparent);
+  animation: skeleton-shimmer 1.3s linear infinite;
+}
+
+.mail-skeleton-progress {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 1;
+  height: 2.5px;
+  overflow: hidden;
+  background: var(--c-accent-tint);
+}
+
+.mail-skeleton-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  border-radius: 9999px;
+  background: var(--c-accent);
+  animation: mail-skeleton-progress 1.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mail-skeleton,
+  .skeleton-shimmer,
+  .mail-skeleton-progress::after {
+    animation: none;
+  }
+
+  .mail-skeleton-progress::after {
+    width: 100%;
+    opacity: 0.5;
+  }
+}
+
 /* Sonner 毛玻璃通知定制 */
 .app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled='true'],
 .app-toaster[data-sonner-toaster] .mail-toast {

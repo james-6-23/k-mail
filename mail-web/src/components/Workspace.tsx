@@ -80,7 +80,13 @@ import {
 } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
 import { showMailToast } from '@/components/MailToast'
-import { CodeChip, LinkChip, MailListFooter, MailTable } from '@/components/MailTable'
+import {
+  CodeChip,
+  LinkChip,
+  MailListFooter,
+  MailListSkeleton,
+  MailTable,
+} from '@/components/MailTable'
 import { ComposeModal, CreateMailboxModal } from '@/components/Modals'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
@@ -98,6 +104,16 @@ type MailQuickFilter = 'all' | 'unread' | 'code' | 'attachment'
 type MailboxKindFilter = 'all' | 'temp' | 'perm'
 
 const EMAIL_PAGE_SIZE = 30
+// 切换范围后超过这个时长还没拿到数据，才把淡化的旧列表换成加载骨架；快的时候不闪
+const SLOW_LOAD_DELAY_MS = 250
+// 最近看过的若干个范围各缓存第一页，切回去时先显示缓存、后台再刷新
+const LIST_CACHE_LIMIT = 12
+
+interface ListSnapshot {
+  emails: EmailItem[]
+  total: number | null
+  hasMore: boolean
+}
 
 const ADMIN_SQUIRCLE_TONES: Record<AdminView, string> = {
   account: 'bg-gradient-to-b from-[#7C7AFF] to-[#4F46E5]',
@@ -201,6 +217,7 @@ export function Workspace({
   const [listTab, setListTab] = useState<NavTab>('inbox')
   const [listPending, setListPending] = useState(true)
   const [listReady, setListReady] = useState(false)
+  const [listSlow, setListSlow] = useState(false)
   // 每次换范围后递增，用作卡片列表的 key：整表直接替换，不逐条播放进出场动画
   const [listEpoch, setListEpoch] = useState(0)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -257,13 +274,18 @@ export function Workspace({
   const emailRequestRef = useRef(0)
   const listPendingRef = useRef(true)
   listPendingRef.current = listPending
+  const listCacheRef = useRef(new Map<string, ListSnapshot>())
+  // emails 当前对应缓存里的哪个键；为 null 表示这批数据不该写回缓存（搜索结果、加载失败）
+  const loadedCacheKeyRef = useRef<string | null>(null)
+  const lastScopeIdRef = useRef<string | null>(null)
   const loadingMoreRef = useRef(false)
   const lastAdminViewRef = useRef<AdminView | null>(null)
 
   const isCrispOpaque = uiPrefs.visualStyle === 'crispStudio'
   // “全部收件”用表格 + 抽屉详情；其余标签页是左右分栏。
-  // 跟随已加载的数据而不是刚点击的标签页，这样切换时旧列表原样保留到新数据到达
-  const tableMode = listTab === 'all'
+  // 跟随已加载的数据而不是刚点击的标签页，这样切换时旧列表原样保留到新数据到达；
+  // 一旦判定为慢加载、旧列表已换成骨架，就提前切到目标标签页的版式
+  const tableMode = (listSlow ? tab : listTab) === 'all'
   const inboxLike = listTab === 'inbox' || listTab === 'all'
 
   const activeAccount = useMemo(
@@ -437,6 +459,7 @@ export function Workspace({
         type: tab === 'sent' ? 1 : 0,
         text: searchQuery.trim() || undefined,
         searchType: searchQuery.trim() ? 'subject' : undefined,
+        skipMeta: cursor > 0,
       })
       const list = res.list || []
       return {
@@ -448,6 +471,22 @@ export function Workspace({
     },
     [tab, activeAccount.accountId, activeAccount.allReceive, user.account.accountId, searchQuery]
   )
+
+  const listScopeId = `${tab}:${activeAccount.accountId}`
+  // 搜索结果不进缓存；收件箱是否开启聚合收信会改变内容，所以也计入键
+  const listCacheKey = searchQuery.trim()
+    ? null
+    : tab === 'all' || tab === 'starred'
+      ? tab
+      : `${tab}:${activeAccount.accountId}:${tab === 'inbox' ? activeAccount.allReceive || 0 : 0}`
+
+  /** 已读 / 星标 / 删除要同步到其他范围的缓存，否则切过去会先闪一下旧状态 */
+  const patchCachedLists = useCallback((patch: (list: EmailItem[]) => EmailItem[]) => {
+    const cache = listCacheRef.current
+    for (const [key, snapshot] of cache) {
+      cache.set(key, { ...snapshot, emails: patch(snapshot.emails) })
+    }
+  }, [])
 
   const loadEmails = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -461,11 +500,13 @@ export function Workspace({
         setHasMoreEmails(page.hasMore)
         setListTab(tab)
         if (listPendingRef.current) setListEpoch((n) => n + 1)
+        loadedCacheKeyRef.current = listCacheKey
         latestEmailIdRef.current = Math.max(latestEmailIdRef.current, page.latestId)
       } catch (err: any) {
         if (requestId !== emailRequestRef.current) return
         // 新范围加载失败时不能继续展示上一个范围的邮件
         if (listPendingRef.current) {
+          loadedCacheKeyRef.current = null
           setEmails([])
           setEmailTotal(null)
           setHasMoreEmails(false)
@@ -480,7 +521,7 @@ export function Workspace({
         }
       }
     },
-    [fetchEmailPage, tab]
+    [fetchEmailPage, tab, listCacheKey]
   )
 
   const loadMoreEmails = useCallback(async () => {
@@ -516,16 +557,58 @@ export function Workspace({
     }
   }, [loadingEmails, listPending, hasMoreEmails, emails, fetchEmailPage])
 
-  // 切换标签页或邮箱时不清空列表：旧内容淡化保留，新数据到达后一次性替换，避免整页闪烁
   useEffect(() => {
-    setListPending(true)
-  }, [tab, activeAccountId])
+    if (!listPending) {
+      setListSlow(false)
+      return
+    }
+    const timer = window.setTimeout(() => setListSlow(true), SLOW_LOAD_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [listPending])
 
+  // 范围、搜索词变化时重新加载。切换范围不清空列表：
+  // 看过的范围先用缓存即时显示再静默刷新；没看过的保留旧内容并淡化，新数据到达后一次性替换
   useEffect(() => {
-    latestEmailIdRef.current = 0
     setBatchIds(new Set())
+    const scopeChanged = lastScopeIdRef.current !== listScopeId
+    lastScopeIdRef.current = listScopeId
+
+    const cached =
+      scopeChanged && listCacheKey ? listCacheRef.current.get(listCacheKey) : undefined
+    if (cached) {
+      loadedCacheKeyRef.current = listCacheKey
+      latestEmailIdRef.current = cached.emails[0]?.emailId ?? 0
+      setEmails(cached.emails)
+      setEmailTotal(cached.total)
+      setHasMoreEmails(cached.hasMore)
+      setListTab(tab)
+      setListEpoch((n) => n + 1)
+      setListPending(false)
+      void loadEmails({ silent: true })
+      return
+    }
+
+    latestEmailIdRef.current = 0
+    if (scopeChanged) setListPending(true)
     void loadEmails()
-  }, [loadEmails])
+  }, [loadEmails, listScopeId, listCacheKey, tab])
+
+  // 把当前列表的第一页同步进缓存（含之后的已读、删除、实时新邮件等变化）
+  useEffect(() => {
+    const key = loadedCacheKeyRef.current
+    if (!key || key !== listCacheKey || listPending) return
+    const cache = listCacheRef.current
+    cache.delete(key)
+    cache.set(key, {
+      emails: emails.slice(0, EMAIL_PAGE_SIZE),
+      total: emailTotal,
+      hasMore: hasMoreEmails || emails.length > EMAIL_PAGE_SIZE,
+    })
+    if (cache.size > LIST_CACHE_LIMIT) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+  }, [emails, emailTotal, hasMoreEmails, listCacheKey, listPending])
 
   // 实时推送要用到的当前范围。放在 ref 里，切换邮箱 / 标签页时不必断开重连 WebSocket
   const liveScope = {
@@ -610,13 +693,14 @@ export function Workspace({
         setDrawerOpen(true)
       }
       if (item.unread === 0) {
-        setEmails((prev) =>
-          prev.map((m) => (m.emailId === item.emailId ? { ...m, unread: 1 } : m))
-        )
+        const markRead = (list: EmailItem[]) =>
+          list.map((m) => (m.emailId === item.emailId ? { ...m, unread: 1 } : m))
+        setEmails(markRead)
+        patchCachedLists(markRead)
         void api.markRead([item.emailId]).catch(() => {})
       }
     },
-    [tableMode]
+    [tableMode, patchCachedLists]
   )
 
   const startSplitResize = useCallback(
@@ -787,10 +871,14 @@ export function Workspace({
         await api.addStar(item.emailId)
       } else {
         await api.cancelStar(item.emailId)
-        if (tab === 'starred') {
-          setEmails((prev) => prev.filter((m) => m.emailId !== item.emailId))
-          if (selectedEmailId === item.emailId) setSelectedEmailId(null)
-        }
+      }
+      patchCachedLists((list) =>
+        list.map((m) => (m.emailId === item.emailId ? { ...m, isStar: nextStar } : m))
+      )
+      listCacheRef.current.delete('starred')
+      if (!nextStar && tab === 'starred') {
+        setEmails((prev) => prev.filter((m) => m.emailId !== item.emailId))
+        if (selectedEmailId === item.emailId) setSelectedEmailId(null)
       }
     } catch {
       setEmails((prev) =>
@@ -804,7 +892,9 @@ export function Workspace({
   const handleDeleteEmail = async (item: EmailItem) => {
     try {
       await api.deleteEmails([item.emailId])
-      setEmails((prev) => prev.filter((m) => m.emailId !== item.emailId))
+      const dropDeleted = (list: EmailItem[]) => list.filter((m) => m.emailId !== item.emailId)
+      setEmails(dropDeleted)
+      patchCachedLists(dropDeleted)
       if (selectedEmailId === item.emailId) {
         setSelectedEmailId(null)
         setDrawerOpen(false)
@@ -842,9 +932,10 @@ export function Workspace({
     try {
       await api.markRead(ids)
       const idSet = new Set(ids)
-      setEmails((prev) =>
-        prev.map((m) => (idSet.has(m.emailId) ? { ...m, unread: 1 } : m))
-      )
+      const markRead = (list: EmailItem[]) =>
+        list.map((m) => (idSet.has(m.emailId) ? { ...m, unread: 1 } : m))
+      setEmails(markRead)
+      patchCachedLists(markRead)
       setBatchIds(new Set())
       setBatchMode(false)
     } catch (err: any) {
@@ -861,7 +952,9 @@ export function Workspace({
     try {
       await api.deleteEmails(ids)
       const idSet = new Set(ids)
-      setEmails((prev) => prev.filter((m) => !idSet.has(m.emailId)))
+      const dropDeleted = (list: EmailItem[]) => list.filter((m) => !idSet.has(m.emailId))
+      setEmails(dropDeleted)
+      patchCachedLists(dropDeleted)
       if (selectedEmailId && idSet.has(selectedEmailId)) {
         setSelectedEmailId(null)
         setDrawerOpen(false)
@@ -1704,23 +1797,7 @@ export function Workspace({
   )
 
   const emailListPlaceholder =
-    !listReady ? (
-      <div className="space-y-1.5 px-1">
-        {[1, 2, 3, 4, 5].map((n) => (
-          <div key={n} className="surface-card flex gap-3 p-3">
-            <div className="h-8 w-8 shrink-0 animate-pulse rounded-xl bg-surface-3" />
-            <div className="flex-1 space-y-2 pt-0.5">
-              <div className="flex justify-between gap-4">
-                <div className="h-3 w-28 animate-pulse rounded-full bg-surface-3" />
-                <div className="h-3 w-10 animate-pulse rounded-full bg-surface-2" />
-              </div>
-              <div className="h-3 w-3/4 animate-pulse rounded-full bg-surface-3" />
-              <div className="h-2 w-11/12 animate-pulse rounded-full bg-surface-2" />
-            </div>
-          </div>
-        ))}
-      </div>
-    ) : filteredEmails.length === 0 ? (
+    filteredEmails.length === 0 ? (
       <div className="flex h-full flex-col items-center justify-center px-6 py-12 text-center">
         <div className="relative mb-4 flex h-13 w-13 items-center justify-center">
           {wsConnected && emails.length === 0 && (
@@ -1755,7 +1832,9 @@ export function Workspace({
   /* ====================================================================== */
   /* 邮件列表：全部收件用表格，其余标签页用 ModelProbe 风格卡片               */
   /* ====================================================================== */
-  const emailListBody = emailListPlaceholder ? (
+  const emailListBody = !listReady || listSlow ? (
+    <MailListSkeleton variant={tableMode ? 'table' : 'cards'} />
+  ) : emailListPlaceholder ? (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">{emailListPlaceholder}</div>
   ) : tableMode ? (
     <MailTable
@@ -1963,12 +2042,12 @@ export function Workspace({
     </div>
   )
 
-  // 切换范围后新数据到达前：保留旧列表并淡化，期间不响应点击
+  // 切换范围后新数据到达前：先保留旧列表并淡化、不响应点击；拖得久了再换成加载骨架
   const emailListContent = (
     <div
       className={cn(
         'flex min-h-0 flex-1 flex-col transition-opacity duration-150',
-        listPending && listReady && 'pointer-events-none opacity-55'
+        listPending && listReady && !listSlow && 'pointer-events-none opacity-55'
       )}
     >
       {emailListBody}
