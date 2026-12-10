@@ -1,4 +1,4 @@
-name = "kyx-cloud-mail"
+name = "k-mail"
 main = "src/index.js"
 compatibility_date = "2025-06-04"
 keep_vars = true
@@ -6,17 +6,23 @@ keep_vars = true
 [observability]
 enabled = true
 
-#[[d1_databases]]
-#binding = "db"			# D1 binding name; do not change
-#database_name = ""		# D1 database name
-#database_id = ""		# D1 database id
+[observability.traces]
+enabled = true
 
-#[[kv_namespaces]]
-#binding = "kv"			# KV binding name; do not change
-#id = ""					# KV namespace id
+#[[routes]]
+#pattern = "mail.example.com"
+#custom_domain = true
+
+# 首次部署无需填写 database_id 和 id，Wrangler 会自动创建并绑定 D1 与 KV；
+# 若需绑定已有数据库或自定义域名，建议写入已被 Git 忽略的 wrangler.local.toml。
+[[d1_databases]]
+binding = "db"
+
+[[kv_namespaces]]
+binding = "kv"
 
 #[[r2_buckets]]
-#binding = "r2"			# R2 binding name; do not change
+#binding = "r2"			# R2 bucket binding name; do not change
 #bucket_name = ""		# R2 bucket name
 
 #[[send_email]]
@@ -30,7 +36,7 @@ binding = "ai"
 
 [assets]
 binding = "assets"		# Assets binding name; do not change
-directory = "./dist"	# Built Vue assets directory, default dist
+directory = "./dist"	# Built frontend assets directory, default dist
 not_found_handling = "single-page-application"
 run_worker_first = [ "/api/*", "/oss/*", "/static/*", "/attachments/*", "/proxy", "/realtime" ]
 
@@ -58,4 +64,4 @@ new_sqlite_classes = ["MailHub"]
 #cors_allowed_origins = ""	# Only when the frontend is hosted on another origin; comma-separated, e.g. "https://mail.example.com"
 
 [build]
-command = "pnpm --prefix ../mail-web install && pnpm --prefix ../mail-web run build"
+command = "pnpm --dir ../mail-web run build"

@@ -75,7 +75,7 @@ describe('tempMailUtils', () => {
 
 	it('parses domain env from array or JSON string', () => {
 		expect(tempMailUtils.parseEnvDomains(['a.com', 'b.com'])).toEqual(['a.com', 'b.com']);
-		expect(tempMailUtils.parseEnvDomains('["kkyyxx.top"]')).toEqual(['kkyyxx.top']);
+		expect(tempMailUtils.parseEnvDomains('["example.com"]')).toEqual(['example.com']);
 		expect(tempMailUtils.parseEnvDomains('invalid')).toEqual([]);
 	});
 });

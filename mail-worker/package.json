@@ -6,7 +6,7 @@
 		"dev": "wrangler dev --config wrangler-dev.toml",
 		"test": "wrangler deploy --config wrangler-test.toml",
 		"test:unit": "vitest run",
-		"deploy": "wrangler deploy",
+		"deploy": "sh -c 'if [ -f wrangler.local.toml ]; then exec wrangler deploy -c wrangler.local.toml; else exec wrangler deploy; fi'",
 		"start": "wrangler dev"
 	},
 	"devDependencies": {

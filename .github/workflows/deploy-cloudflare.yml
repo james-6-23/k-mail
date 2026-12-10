@@ -6,6 +6,8 @@ on:
     paths:
       - "mail-worker/**"
       - "mail-web/**"
+      - "wrangler.toml"
+      - ".github/workflows/deploy-cloudflare.yml"
   workflow_dispatch:
 
 permissions:
@@ -24,20 +26,19 @@ jobs:
       PASSWORD: ${{ secrets.PASSWORD || vars.PASSWORD }}
       JWT_SECRET: ${{ secrets.JWT_SECRET || vars.JWT_SECRET }}
       INIT_SECRET: ${{ secrets.INIT_SECRET || vars.INIT_SECRET }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || vars.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || vars.CLOUDFLARE_ACCOUNT_TOKEN || vars.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
       D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID || vars.D1_DATABASE_ID }}
       KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID || vars.KV_NAMESPACE_ID }}
       R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME || vars.R2_BUCKET_NAME }}
       PROJECT_LINK: ${{ secrets.PROJECT_LINK || vars.PROJECT_LINK }}
-      AI_MODEL: ${{ secrets.AI_MODEL || vars.AI_MODEL || '@cf/meta/llama-3.1-8b-instruct-fast' }}
+      AI_MODEL: ${{ secrets.AI_MODEL || vars.AI_MODEL }}
       EMAIL: ${{ secrets.EMAIL || vars.EMAIL }}
-      ANALYSIS_CACHE: ${{ secrets.ANALYSIS_CACHE || vars.ANALYSIS_CACHE || false }}
-
+      ANALYSIS_CACHE: ${{ secrets.ANALYSIS_CACHE || vars.ANALYSIS_CACHE }}
+      CORS_ALLOWED_ORIGINS: ${{ secrets.CORS_ALLOWED_ORIGINS || vars.CORS_ALLOWED_ORIGINS }}
 
     outputs:
       worker_url: ${{ steps.deploy.outputs.worker_url }}
-
 
     steps:
       - name: 🚚 Checkout repository
@@ -62,208 +63,297 @@ jobs:
         working-directory: ./mail-worker
         run: pnpm wrangler telemetry disable
 
-      - name: 🛠️ Set up environment
-        working-directory: ./mail-worker
+      - name: 🔐 Validate environment
         run: |
-          
-          echo "🔐 Starting environment setup..."
-          
-          if [ -z "$JWT_SECRET" ] || grep -q '[?%#/\\]' <<< "$JWT_SECRET"; then
-            echo "❌ JWT_SECRET variable is empty or contains invalid characters (?, %, #, /, \\)."
-            exit 1
-          fi
-          
-          # The init secret is sent in the URL path, so only URL-safe characters are accepted.
-          if ! grep -Eq '^[A-Za-z0-9._~-]{32,}$' <<< "$INIT_SECRET"; then
-            echo "❌ INIT_SECRET must be at least 32 characters of letters, digits, '.', '_', '~' or '-' (e.g. openssl rand -hex 32)."
-            exit 1
-          fi
-          
-          if [ "$INIT_SECRET" = "$JWT_SECRET" ]; then
-            echo "❌ INIT_SECRET must be different from JWT_SECRET."
-            exit 1
-          fi
-          
-          if ! jq -e 'type == "array"' <<< "$DOMAIN" ; then
-            echo "❌ DOMAIN variable must be a JSON array (e.g., [\"example.com\"])."
-            exit 1
-          fi
-          
-          if [ -z "$ADMIN" ]; then
-            echo "❌ ADMIN variable cannot be empty."
-            exit 1
-          fi
-          
           if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "❌ CLOUDFLARE_ACCOUNT_ID variable cannot be empty."
+            echo "❌ CLOUDFLARE_ACCOUNT_ID cannot be empty."
             exit 1
           fi
-          
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "❌ CLOUDFLARE_API_TOKEN variable cannot be empty."
+            echo "❌ CLOUDFLARE_API_TOKEN cannot be empty."
             exit 1
           fi
-          
-          if [ -z "$CUSTOM_DOMAIN" ]; then
-            echo "::warning:: CUSTOM_DOMAIN variable is not set."
+          if [ -n "$JWT_SECRET" ] && grep -q '[?%#/\\]' <<< "$JWT_SECRET"; then
+            echo "❌ JWT_SECRET contains invalid characters (?, %, #, /, \\)."
+            exit 1
           fi
-          
-          CONFIG_FILE="wrangler-action.toml"
-          
-          if [ -z "$R2_BUCKET_NAME" ]; then
-            sed -i '/\[\[r2_buckets\]\]/,/^$/d' "$CONFIG_FILE"
+          if [ -n "$INIT_SECRET" ]; then
+            if ! grep -Eq '^[A-Za-z0-9._~-]{32,}$' <<< "$INIT_SECRET"; then
+              echo "❌ INIT_SECRET must be at least 32 URL-safe characters (letters, digits, '.', '_', '~', '-')."
+              exit 1
+            fi
+            if [ -n "$JWT_SECRET" ] && [ "$INIT_SECRET" = "$JWT_SECRET" ]; then
+              echo "❌ INIT_SECRET must be different from JWT_SECRET."
+              exit 1
+            fi
           fi
-          
-          if [ -z "$PROJECT_LINK" ]; then
-            sed -i '/^project_link = /d' "$CONFIG_FILE"
+          if [ -n "$DOMAIN" ] && ! jq -e 'type == "array"' <<< "$DOMAIN" >/dev/null; then
+            echo "❌ DOMAIN must be a JSON array, e.g. [\"example.com\"]."
+            exit 1
           fi
-          
-          if [ -z "$CUSTOM_DOMAIN" ]; then
-            sed -i '/\[\[routes\]\]/,/^$/d' "$CONFIG_FILE"
-          fi
-          
-          if [ -n "$EMAIL" ]; then
-            cat >> "$CONFIG_FILE" <<'EOF'
+          echo "✅ Environment validated."
 
-          [[send_email]]
-          name = "email"
-          EOF
-          fi
-
-          sed -i "s|\${NAME}|${NAME}|g" "$CONFIG_FILE"
-          sed -i "s|\${CUSTOM_DOMAIN}|${CUSTOM_DOMAIN}|g" "$CONFIG_FILE"
-          sed -i "s|\"\${DOMAIN}\"|${DOMAIN}|g" "$CONFIG_FILE"
-          sed -i "s|\${ADMIN}|${ADMIN}|g" "$CONFIG_FILE"
-          sed -i "s|\${PASSWORD}|${PASSWORD}|g" "$CONFIG_FILE"
-          sed -i "s|\${JWT_SECRET}|${JWT_SECRET}|g" "$CONFIG_FILE"
-          sed -i "s|\${INIT_SECRET}|${INIT_SECRET}|g" "$CONFIG_FILE"
-          sed -i "s|\${R2_BUCKET_NAME}|${R2_BUCKET_NAME}|g" "$CONFIG_FILE"
-          sed -i "s|\${PROJECT_LINK}|${PROJECT_LINK}|g" "$CONFIG_FILE"
-          sed -i "s|\${ANALYSIS_CACHE}|${ANALYSIS_CACHE}|g" "$CONFIG_FILE"
-          sed -i "s|\${AI_MODEL}|${AI_MODEL}|g" "$CONFIG_FILE"
-          
-          echo "✅ Environment setup completed."
-
-      - name: ⚡ Set up KV database
+      - name: ⚡ Resolve or auto-create KV & D1
+        id: resources
         working-directory: ./mail-worker
         run: |
-          
-          CONFIG_FILE="wrangler-action.toml"
-          
+          # 1. KV Namespace（优先使用指定 ID；否则自动查找已有 $NAME / ${NAME}-kv，不存在则自动创建）
           if [ -n "$KV_NAMESPACE_ID" ]; then
-            sed -i "s|\${KV_NAMESPACE_ID}|${KV_NAMESPACE_ID}|g" "$CONFIG_FILE"
-            echo "✅ Using the database from environment variables."
-            exit 0
-          fi
-          
-          echo "🔍 Checking if the database exists..."
-          
-          set +e
-            KV_LIST=$(pnpm wrangler kv namespace list 2>&1)
-            STATUS=$?
-          set -e
-          
-          if [ $STATUS -ne 0 ]; then
-            echo "$KV_LIST"
-            exit 1
-          fi
-                  
-          if echo "$KV_LIST" | jq -e ".[] | select(.title == \"$NAME\")" >/dev/null; then
-            echo "✅ Database $NAME already exists."
-            KV_ID=$(echo "$KV_LIST" | jq -r ".[] | select(.title == \"$NAME\") | .id")
-            echo "KV_NAMESPACE_ID: $KV_ID"
+            RESOLVED_KV_ID="$KV_NAMESPACE_ID"
+            echo "✅ Using explicit KV_NAMESPACE_ID."
           else
-            echo "⚠️ Database $NAME does not exist. Starting creation..."
-            pnpm wrangler kv namespace create "$NAME"
             KV_LIST=$(pnpm wrangler kv namespace list)
-            KV_ID=$(echo "$KV_LIST" | jq -r ".[] | select(.title == \"$NAME\") | .id")
+            RESOLVED_KV_ID=$(echo "$KV_LIST" | jq -r --arg n "$NAME" --arg n2 "${NAME}-kv" '([.[] | select(.title == $n or .title == $n2)][0].id) // empty')
+            if [ -n "$RESOLVED_KV_ID" ]; then
+              echo "✅ Reusing existing KV namespace: $RESOLVED_KV_ID"
+            else
+              echo "⚡ Auto-creating KV namespace ${NAME}-kv..."
+              pnpm wrangler kv namespace create "${NAME}-kv"
+              KV_LIST=$(pnpm wrangler kv namespace list)
+              RESOLVED_KV_ID=$(echo "$KV_LIST" | jq -r --arg n2 "${NAME}-kv" --arg n "$NAME" '([.[] | select(.title == $n2 or .title == $n)][0].id) // empty')
+            fi
           fi
-          
-          sed -i "s|\${KV_NAMESPACE_ID}|$KV_ID|g" "$CONFIG_FILE"
-          echo "✅ Setup completed."
 
-      - name: 🐬 Set up D1 database
-        working-directory: ./mail-worker
-        run: |
-          
-          CONFIG_FILE="wrangler-action.toml"
-          
+          # 2. D1 Database（优先使用指定 ID；否则自动查找已有 $NAME / ${NAME}-db，不存在则自动创建）
           if [ -n "$D1_DATABASE_ID" ]; then
-            sed -i "s|\${D1_DATABASE_ID}|${D1_DATABASE_ID}|g" "$CONFIG_FILE"
-            echo "✅ Using the database from environment variables."
-            exit 0
+            RESOLVED_D1_ID="$D1_DATABASE_ID"
+            RESOLVED_D1_NAME="$NAME"
+            echo "✅ Using explicit D1_DATABASE_ID."
+          else
+            DB_LIST=$(pnpm wrangler d1 list --json)
+            RESOLVED_D1_ID=$(echo "$DB_LIST" | jq -r --arg n "$NAME" --arg n2 "${NAME}-db" '([.[] | select(.name == $n or .name == $n2)][0].uuid) // empty')
+            RESOLVED_D1_NAME=$(echo "$DB_LIST" | jq -r --arg n "$NAME" --arg n2 "${NAME}-db" '([.[] | select(.name == $n or .name == $n2)][0].name) // empty')
+            if [ -n "$RESOLVED_D1_ID" ]; then
+              echo "✅ Reusing existing D1 database: $RESOLVED_D1_NAME ($RESOLVED_D1_ID)"
+            else
+              RESOLVED_D1_NAME="${NAME}-db"
+              echo "🐬 Auto-creating D1 database $RESOLVED_D1_NAME..."
+              pnpm wrangler d1 create "$RESOLVED_D1_NAME"
+              DB_LIST=$(pnpm wrangler d1 list --json)
+              RESOLVED_D1_ID=$(echo "$DB_LIST" | jq -r --arg n2 "$RESOLVED_D1_NAME" '([.[] | select(.name == $n2)][0].uuid) // empty')
+            fi
           fi
-          
-          echo "🔍 Checking if the database exists..."
-          
-          set +e
-            DB_LIST=$(pnpm wrangler d1 list --json 2>&1)
-            STATUS=$?
-          set -e
-          
-          if [ $STATUS -ne 0 ]; then
-            echo "$DB_LIST"
+
+          if [ -z "$RESOLVED_KV_ID" ] || [ -z "$RESOLVED_D1_ID" ]; then
+            echo "❌ Failed to resolve KV or D1 identifiers."
             exit 1
           fi
-          
-          if echo "$DB_LIST" | jq -e ".[] | select(.name == \"$NAME\")" >/dev/null; then
-            echo "✅ Database $NAME already exists."
-            D1_ID=$(echo "$DB_LIST" | jq -r ".[] | select(.name == \"$NAME\") | .uuid")
-            echo "D1_DATABASE_ID: $D1_ID"
-          else
-            echo "⚠️ Database $NAME does not exist. Starting creation..."
-            pnpm wrangler d1 create "$NAME"
-            DB_LIST=$(pnpm wrangler d1 list --json)
-            D1_ID=$(echo "$DB_LIST" | jq -r ".[] | select(.name == \"$NAME\") | .uuid")
-          fi
-          
-          sed -i "s|\${D1_DATABASE_ID}|$D1_ID|g" "$CONFIG_FILE"
-          echo "✅ Setup completed."
 
-      - name: 🚀 Start deployment
+          echo "kv_id=$RESOLVED_KV_ID" >> "$GITHUB_OUTPUT"
+          echo "d1_id=$RESOLVED_D1_ID" >> "$GITHUB_OUTPUT"
+          echo "d1_name=$RESOLVED_D1_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: 🛠️ Generate wrangler-action.toml
+        working-directory: ./mail-worker
+        env:
+          RESOLVED_KV_ID: ${{ steps.resources.outputs.kv_id }}
+          RESOLVED_D1_ID: ${{ steps.resources.outputs.d1_id }}
+          RESOLVED_D1_NAME: ${{ steps.resources.outputs.d1_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          e = os.environ
+          name = e.get("NAME") or "k-mail"
+          custom_domain = (e.get("CUSTOM_DOMAIN") or "").strip()
+
+          lines = [
+              f"name = {json.dumps(name)}",
+              'main = "src/index.js"',
+              'compatibility_date = "2025-06-04"',
+              "keep_vars = true",
+          ]
+          if custom_domain:
+              lines.append("workers_dev = false")
+
+          lines += [
+              "",
+              "[observability]",
+              "enabled = true",
+              "",
+              "[observability.traces]",
+              "enabled = true",
+          ]
+
+          if custom_domain:
+              lines += [
+                  "",
+                  "[[routes]]",
+                  f"pattern = {json.dumps(custom_domain)}",
+                  "custom_domain = true",
+              ]
+
+          lines += [
+              "",
+              "[[d1_databases]]",
+              'binding = "db"',
+              f'database_name = {json.dumps(e["RESOLVED_D1_NAME"])}',
+              f'database_id = {json.dumps(e["RESOLVED_D1_ID"])}',
+              "",
+              "[[kv_namespaces]]",
+              'binding = "kv"',
+              f'id = {json.dumps(e["RESOLVED_KV_ID"])}',
+          ]
+
+          r2_bucket = (e.get("R2_BUCKET_NAME") or "").strip()
+          if r2_bucket:
+              lines += [
+                  "",
+                  "[[r2_buckets]]",
+                  'binding = "r2"',
+                  f"bucket_name = {json.dumps(r2_bucket)}",
+              ]
+
+          if (e.get("EMAIL") or "").strip():
+              lines += [
+                  "",
+                  "[[send_email]]",
+                  'name = "email"',
+              ]
+
+          lines += [
+              "",
+              "[[send_email]]",
+              'name = "forward"',
+              "",
+              "[ai]",
+              'binding = "ai"',
+              "",
+              "[assets]",
+              'binding = "assets"',
+              'directory = "./dist"',
+              'not_found_handling = "single-page-application"',
+              'run_worker_first = [ "/api/*", "/oss/*", "/static/*", "/attachments/*", "/proxy", "/realtime" ]',
+              "",
+              "[triggers]",
+              'crons = ["0 * * * *"]',
+              "",
+              "[[durable_objects.bindings]]",
+              'name = "ws"',
+              'class_name = "MailHub"',
+              "",
+              "[[migrations]]",
+              'tag = "v1"',
+              'new_sqlite_classes = ["MailHub"]',
+          ]
+
+          # 仅写入显式提供的非敏感环境变量；其余依赖 keep_vars = true 保留 Cloudflare 线上值
+          vars_lines = []
+          domain_raw = (e.get("DOMAIN") or "").strip()
+          if domain_raw:
+              parsed_domains = json.loads(domain_raw)
+              vars_lines.append(f"domain = {json.dumps(parsed_domains)}")
+          for env_key, toml_key in [
+              ("ADMIN", "admin"),
+              ("AI_MODEL", "ai_model"),
+              ("CORS_ALLOWED_ORIGINS", "cors_allowed_origins"),
+          ]:
+              val = (e.get(env_key) or "").strip()
+              if val:
+                  vars_lines.append(f"{toml_key} = {json.dumps(val)}")
+
+          for env_key, toml_key in [
+              ("ANALYSIS_CACHE", "analysis_cache"),
+              ("PROJECT_LINK", "project_link"),
+          ]:
+              val = (e.get(env_key) or "").strip().lower()
+              if val in ("true", "false"):
+                  vars_lines.append(f"{toml_key} = {val}")
+
+          if vars_lines:
+              lines += ["", "[vars]"] + vars_lines
+
+          lines += [
+              "",
+              "[build]",
+              'command = "pnpm --dir ../mail-web run build"',
+              "",
+          ]
+
+          with open("wrangler-action.toml", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines))
+          print("✅ Generated wrangler-action.toml")
+          PY
+
+      - name: 🚀 Deploy Worker & Assets
         id: deploy
         working-directory: ./mail-worker
         run: |
-          echo "🚀 Starting deployment..."
+          echo "🚀 Deploying K-Mail..."
           pnpm wrangler deploy -c wrangler-action.toml 2>&1 \
             | tee deploy.log \
             | grep -v "https://.*\.workers\.dev" \
             | sed -E 's/env\.(domain|admin|password|jwt_secret|init_secret) .*/env.\1 (***)/' \
             || true
-          
+
           DEPLOY_EXIT_CODE=${PIPESTATUS[0]}
           if [ "$DEPLOY_EXIT_CODE" -ne 0 ]; then
             exit 1
           fi
-          
-          WORKER_URL=$(grep -o "https://.*\.workers\.dev" deploy.log || echo "")
-          
+
+          WORKER_URL=$(grep -o "https://[^ ]*\.workers\.dev" deploy.log | head -n 1 || echo "")
           if [ -n "$WORKER_URL" ]; then
             echo "::add-mask::$WORKER_URL"
           fi
-          
           echo "worker_url=$WORKER_URL" >> "$GITHUB_OUTPUT"
-          echo "✅ Setup completed."
+          echo "✅ Worker deployed."
 
-      - name: ♻️ Initialize database
+      - name: 🔒 Sync Secrets (when provided)
+        working-directory: ./mail-worker
         run: |
-          echo "🛠️ Starting database initialization..."
-          sleep 15
-          
-          WORKER_URL="${CUSTOM_DOMAIN:+https://$CUSTOM_DOMAIN}"
-          WORKER_URL="${WORKER_URL:-${{ steps.deploy.outputs.worker_url }}}"
-          
-          if [ -z "$WORKER_URL" ]; then
-            echo "❌ Preview URL not available. Please set CUSTOM_DOMAIN."
-            exit 1
-          fi
-          
-          HTTP_CODE=$(curl -sL -w "%{http_code}" -o response.txt "$WORKER_URL/api/init/${INIT_SECRET}")
-          RESPONSE_BODY=$(cat response.txt)
-
-          if [ "$RESPONSE_BODY" = "success" ]; then
-            echo "✅ Setup completed."
+          TMP_SEC=$(mktemp)
+          chmod 600 "$TMP_SEC"
+          trap 'rm -f "$TMP_SEC"' EXIT
+          TMP_SEC="$TMP_SEC" python3 - <<'PY'
+          import json, os
+          secrets = {}
+          for env_key, cf_key in [
+              ("JWT_SECRET", "jwt_secret"),
+              ("INIT_SECRET", "init_secret"),
+              ("PASSWORD", "password"),
+          ]:
+              val = os.environ.get(env_key) or ""
+              if val:
+                  secrets[cf_key] = val
+          with open(os.environ["TMP_SEC"], "w", encoding="utf-8") as f:
+              json.dump(secrets, f)
+          PY
+          if [ "$(cat "$TMP_SEC")" != "{}" ]; then
+            pnpm wrangler secret bulk "$TMP_SEC" -c wrangler-action.toml
+            echo "✅ Synced encrypted secrets to Cloudflare."
           else
-            echo "❌ Failed. HTTP: $HTTP_CODE, Response: $RESPONSE_BODY"
-            exit 1
+            echo "ℹ️ No secret overrides in GitHub Secrets; preserved existing Cloudflare secrets."
           fi
+
+      - name: ♻️ Initialize / Upgrade Database
+        run: |
+          if [ -z "$INIT_SECRET" ]; then
+            echo "ℹ️ INIT_SECRET is not set in GitHub Secrets; skipping automatic /api/init call."
+            exit 0
+          fi
+
+          TARGET_URL="${CUSTOM_DOMAIN:+https://$CUSTOM_DOMAIN}"
+          TARGET_URL="${TARGET_URL:-${{ steps.deploy.outputs.worker_url }}}"
+
+          if [ -z "$TARGET_URL" ]; then
+            echo "⚠️ Worker URL not detected; please visit /api/init/<INIT_SECRET> manually on first deploy."
+            exit 0
+          fi
+
+          echo "🛠️ Running database migration & cache refresh..."
+          sleep 6
+          for attempt in 1 2 3; do
+            HTTP_CODE=$(curl -sL -w "%{http_code}" -o response.txt "$TARGET_URL/api/init/${INIT_SECRET}")
+            RESPONSE_BODY=$(cat response.txt)
+            if [ "$RESPONSE_BODY" = "success" ]; then
+              echo "✅ Database initialized & upgraded (attempt $attempt)."
+              rm -f response.txt
+              exit 0
+            fi
+            echo "⏳ Attempt $attempt returned HTTP $HTTP_CODE ($RESPONSE_BODY), retrying in 5s..."
+            sleep 5
+          done
+
+          echo "❌ Database initialization failed after 3 attempts. HTTP: $HTTP_CODE, Response: $RESPONSE_BODY"
+          rm -f response.txt
+          exit 1

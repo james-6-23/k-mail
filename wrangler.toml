@@ -1,0 +1,54 @@
+# Cloudflare Workers & Pages 连接 Git 界面部署直接读取仓库根目录这份配置。
+# Path、Build command 留空；Deploy command 保持默认 npx wrangler deploy 即可自动创建并绑定 D1 与 KV。
+name = "k-mail"
+main = "mail-worker/src/index.js"
+compatibility_date = "2025-06-04"
+keep_vars = true
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+
+[[d1_databases]]
+binding = "db"
+
+[[kv_namespaces]]
+binding = "kv"
+
+#[[r2_buckets]]
+#binding = "r2"
+#bucket_name = "k-mail"
+
+#[[send_email]]
+#name = "email"
+
+[[send_email]]
+name = "forward"
+
+[ai]
+binding = "ai"
+
+[assets]
+binding = "assets"
+directory = "mail-worker/dist"
+not_found_handling = "single-page-application"
+run_worker_first = [ "/api/*", "/oss/*", "/static/*", "/attachments/*", "/proxy", "/realtime" ]
+
+[triggers]
+crons = ["0 * * * *"]
+
+[[durable_objects.bindings]]
+name = "ws"
+class_name = "MailHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MailHub"]
+
+[vars]
+# domain、admin、password、jwt_secret、init_secret 请在 Cloudflare 控制台 Settings → Variables and Secrets 填写，不要写进仓库。
+
+[build]
+command = "pnpm install --filter mail-worker --filter mail-web && pnpm --filter mail-web run build"
