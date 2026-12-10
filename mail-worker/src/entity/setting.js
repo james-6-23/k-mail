@@ -69,9 +69,7 @@ export const setting = sqliteTable('setting', {
 	webhookRetry: integer('webhook_retry').default(0).notNull(),
 	webhookSecret: text('webhook_secret').default('').notNull(),
 	aiTranslate: integer('ai_translate').default(1).notNull(),
-	translateBaseUrl: text('translate_base_url').default('').notNull(),
-	translateApiKey: text('translate_api_key').default('').notNull(),
-	translateModel: text('translate_model').default('').notNull(),
+	translateProviders: text('translate_providers').default('[]').notNull(),
 	translateFallbackAi: integer('translate_fallback_ai').default(0).notNull(),
 	translateDailyLimit: integer('translate_daily_limit').default(50).notNull(),
 	translateCacheDays: integer('translate_cache_days').default(7).notNull()

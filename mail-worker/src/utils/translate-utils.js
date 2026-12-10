@@ -18,27 +18,59 @@ export function normalizeBaseUrl(value) {
 	return url;
 }
 
-// 接口地址和模型都填了才算配置了外部接口（有的自建服务不需要密钥）
-export function resolveProvider(env, setting) {
-	if (setting?.translateBaseUrl && setting?.translateModel) {
-		return {
+export const MAX_PROVIDERS = 10;
+
+export function hostOf(url) {
+	try {
+		return new URL(url).hostname;
+	} catch {
+		return String(url || '');
+	}
+}
+
+/** 解析设置里的翻译服务列表（JSON 字符串或数组），丢弃格式不对的项 */
+export function parseProviders(raw) {
+	let list = raw;
+	if (typeof raw === 'string') {
+		try {
+			list = JSON.parse(raw || '[]');
+		} catch {
+			list = [];
+		}
+	}
+	if (!Array.isArray(list)) return [];
+	return list
+		.filter(item => item && typeof item === 'object' && item.id)
+		.map(item => ({
+			id: String(item.id),
+			name: String(item.name || ''),
+			baseUrl: String(item.baseUrl || ''),
+			apiKey: String(item.apiKey || ''),
+			model: String(item.model || ''),
+			enabled: item.enabled !== false
+		}));
+}
+
+// 按顺序排好的可用服务：列表里已启用且填了地址和模型的接口，最后按开关追加 Workers AI
+export function resolveProviders(env, setting) {
+	const list = parseProviders(setting?.translateProviders)
+		.filter(item => item.enabled && item.baseUrl && item.model)
+		.map(item => ({
 			type: 'api',
-			baseUrl: setting.translateBaseUrl,
-			apiKey: setting.translateApiKey || '',
-			model: setting.translateModel
-		};
-	}
+			id: item.id,
+			name: item.name || hostOf(item.baseUrl),
+			baseUrl: item.baseUrl,
+			apiKey: item.apiKey,
+			model: item.model
+		}));
 	if (setting?.translateFallbackAi === settingConst.translateFallbackAi.OPEN && env?.ai) {
-		return {
-			type: 'workers-ai',
-			model: env.ai_translate_model || DEFAULT_WORKERS_AI_MODEL
-		};
+		list.push({ type: 'workers-ai', name: 'Workers AI', model: env.ai_translate_model || DEFAULT_WORKERS_AI_MODEL });
 	}
-	return null;
+	return list;
 }
 
 export function translateAvailable(env, setting) {
-	return setting?.aiTranslate === settingConst.aiTranslate.OPEN && !!resolveProvider(env, setting);
+	return setting?.aiTranslate === settingConst.aiTranslate.OPEN && resolveProviders(env, setting).length > 0;
 }
 
 // 按行累积成段，单行过长时再硬切；保留原有换行，拼回去时用 '\n' 连接

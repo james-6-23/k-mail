@@ -11,7 +11,9 @@ import {
 	buildSystemPrompt,
 	cleanOutput,
 	normalizeBaseUrl,
-	resolveProvider,
+	hostOf,
+	parseProviders,
+	resolveProviders,
 	splitChunks,
 	translateAvailable
 } from '../utils/translate-utils';
@@ -77,8 +79,10 @@ const translateService = {
 		if (setting.aiTranslate !== settingConst.aiTranslate.OPEN) {
 			throw new BizError(t('translateDisabled'));
 		}
-		const provider = resolveProvider(c.env, setting);
-		if (!provider) throw new BizError(t('translateNotConfigured'));
+		const providers = resolveProviders(c.env, setting);
+		if (!providers.length) throw new BizError(t('translateNotConfigured'));
+		// 同一次翻译里，出过错的服务后续请求直接跳过
+		const chain = { providers, skip: new Set() };
 
 		const html = format === 'html' && !!email.content;
 		// html 请求的缓存里可能是退回的纯文本译文，所以按请求的格式存取
@@ -88,8 +92,8 @@ const translateService = {
 
 		if (quota) await this.consumeQuota(c, setting, quota);
 
-		const result = (html && await this.translateHtml(c, provider, lang, email))
-			|| { format: 'text', ...await this.translateContent(c, provider, lang, email) };
+		const result = (html && await this.translateHtml(c, chain, lang, email))
+			|| { format: 'text', ...await this.translateContent(c, chain, lang, email) };
 		await translateCacheService.put(c, email.emailId, lang, cacheFormat, result);
 		return { ...result, lang, cached: false };
 	},
@@ -120,7 +124,7 @@ const translateService = {
 		}
 	},
 
-	async translateContent(c, provider, lang, email) {
+	async translateContent(c, chain, lang, email) {
 		const source = emailUtils.formatText(email.text || '') || emailUtils.htmlToText(email.content || '');
 		const subject = String(email.subject || '').trim();
 		const truncated = source.length > MAX_CHARS;
@@ -128,22 +132,22 @@ const translateService = {
 		const system = buildSystemPrompt(lang);
 
 		const [subjectOut, ...parts] = await Promise.all([
-			subject ? this.complete(c, provider, system, subject) : '',
-			...chunks.map(chunk => this.complete(c, provider, system, chunk))
+			subject ? this.complete(c, chain, system, subject) : '',
+			...chunks.map(chunk => this.complete(c, chain, system, chunk))
 		]);
 
 		return { subject: subjectOut, text: parts.join('\n'), truncated };
 	},
 
-	async translateHtml(c, provider, lang, email) {
+	async translateHtml(c, chain, lang, email) {
 		const { segments, truncated } = extractSegments(email.content, MAX_CHARS);
 		if (!segments.length) return null;
 
 		const subject = String(email.subject || '').trim();
 		const system = buildHtmlSystemPrompt(lang);
 		const [subjectOut, ...results] = await Promise.all([
-			subject ? this.complete(c, provider, buildSystemPrompt(lang), subject) : '',
-			...batchSegments(segments, BATCH_CHARS, BATCH_COUNT).map(batch => this.translateBatch(c, provider, system, batch))
+			subject ? this.complete(c, chain, buildSystemPrompt(lang), subject) : '',
+			...batchSegments(segments, BATCH_CHARS, BATCH_COUNT).map(batch => this.translateBatch(c, chain, system, batch))
 		]);
 
 		const pairs = results.flat().filter(item => item.dst !== null);
@@ -153,16 +157,16 @@ const translateService = {
 	},
 
 	/** 返回 [{ src, dst }]，翻译失败的条目 dst 为 null；接口本身出错直接抛出 */
-	async translateBatch(c, provider, system, srcs, depth = 0) {
-		const output = parseJsonArray(cleanOutput(await this.call(c, provider, system, JSON.stringify(srcs))), srcs.length);
+	async translateBatch(c, chain, system, srcs, depth = 0) {
+		const output = parseJsonArray(cleanOutput(await this.call(c, chain, system, JSON.stringify(srcs))), srcs.length);
 
 		if (!output) {
 			if (depth >= MAX_RETRY_DEPTH) return srcs.map(src => ({ src, dst: null }));
-			if (srcs.length === 1) return this.translateBatch(c, provider, system, srcs, MAX_RETRY_DEPTH);
+			if (srcs.length === 1) return this.translateBatch(c, chain, system, srcs, MAX_RETRY_DEPTH);
 			const mid = Math.ceil(srcs.length / 2);
 			const halves = await Promise.all([
-				this.translateBatch(c, provider, system, srcs.slice(0, mid), depth + 1),
-				this.translateBatch(c, provider, system, srcs.slice(mid), depth + 1)
+				this.translateBatch(c, chain, system, srcs.slice(0, mid), depth + 1),
+				this.translateBatch(c, chain, system, srcs.slice(mid), depth + 1)
 			]);
 			return halves.flat();
 		}
@@ -174,22 +178,39 @@ const translateService = {
 		const bad = pairs.filter(item => item.dst === null).map(item => item.src);
 		if (!bad.length || depth >= MAX_RETRY_DEPTH) return pairs;
 
-		const retried = new Map((await this.translateBatch(c, provider, system, bad, MAX_RETRY_DEPTH)).map(item => [item.src, item.dst]));
+		const retried = new Map((await this.translateBatch(c, chain, system, bad, MAX_RETRY_DEPTH)).map(item => [item.src, item.dst]));
 		return pairs.map(item => (item.dst === null ? { src: item.src, dst: retried.get(item.src) ?? null } : item));
 	},
 
-	async call(c, provider, system, input, verbose = false) {
+	/** 按顺序尝试 chain 里的服务：超时、报错或返回空内容时换下一个，全部失败抛出最后一个错误 */
+	async call(c, chain, system, input, verbose = false) {
 		const messages = [
 			{ role: 'system', content: system },
 			{ role: 'user', content: input }
 		];
-		return provider.type === 'workers-ai'
-			? await this.callWorkersAi(c, provider, messages, verbose)
-			: await this.callApi(provider, messages, verbose);
+		const remaining = chain.providers.filter(item => !chain.skip.has(item));
+		const candidates = remaining.length ? remaining : chain.providers;
+		let lastError;
+		for (const [index, provider] of candidates.entries()) {
+			try {
+				const content = provider.type === 'workers-ai'
+					? await this.callWorkersAi(c, provider, messages, verbose)
+					: await this.callApi(provider, messages, verbose);
+				if (!String(content ?? '').trim()) throw failed('empty response');
+				return content;
+			} catch (e) {
+				lastError = e;
+				if (index < candidates.length - 1) {
+					chain.skip.add(provider);
+					console.warn(`translate provider ${provider.name} failed, trying next: ${e.message}`);
+				}
+			}
+		}
+		throw lastError;
 	},
 
-	async complete(c, provider, system, input, { verbose = false } = {}) {
-		const output = cleanOutput(await this.call(c, provider, system, input, verbose));
+	async complete(c, chain, system, input, { verbose = false } = {}) {
+		const output = cleanOutput(await this.call(c, chain, system, input, verbose));
 		if (!output) throw failed('empty response');
 		return output;
 	},
@@ -235,13 +256,21 @@ const translateService = {
 		return content ?? '';
 	},
 
-	// 后台「拉取模型」：请求 {baseUrl}/models；表单里的地址和密钥优先，密钥留空时沿用已保存的
-	async models(c, params = {}) {
-		const saved = await settingService.query(c);
-		const baseUrl = params.translateBaseUrl !== undefined ? normalizeBaseUrl(params.translateBaseUrl) : saved.translateBaseUrl;
+	// 表单里的接口配置：密钥留空时沿用已保存的同一服务（按 id）
+	async formProvider(c, params = {}) {
+		const baseUrl = normalizeBaseUrl(params.baseUrl);
 		if (!baseUrl) throw new BizError(t('translateBaseUrlRequired'));
-		const apiKey = params.translateApiKey ? String(params.translateApiKey).trim() : saved.translateApiKey;
+		let apiKey = String(params.apiKey ?? '').trim();
+		if (!apiKey && params.id) {
+			const saved = parseProviders((await settingService.query(c)).translateProviders).find(item => item.id === String(params.id));
+			apiKey = saved?.apiKey || '';
+		}
+		return { type: 'api', name: hostOf(baseUrl), baseUrl, apiKey, model: String(params.model ?? '').trim() };
+	},
 
+	// 后台「拉取模型」：请求 {baseUrl}/models
+	async models(c, params = {}) {
+		const { baseUrl, apiKey } = await this.formProvider(c, params);
 		const headers = {};
 		if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
@@ -265,22 +294,15 @@ const translateService = {
 		return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
 	},
 
-	// 后台「测试连接」：用表单里尚未保存的配置试翻一句；密钥留空时沿用已保存的
+	// 后台「测试连接」：只测表单里这一个服务，不做故障转移
 	async test(c, params = {}) {
 		const lang = normalizeLang(params.lang || c.req.header('accept-language') || 'zh');
-		const saved = await settingService.query(c);
-		const setting = {
-			...saved,
-			translateBaseUrl: params.translateBaseUrl !== undefined ? normalizeBaseUrl(params.translateBaseUrl) : saved.translateBaseUrl,
-			translateModel: params.translateModel !== undefined ? String(params.translateModel).trim() : saved.translateModel,
-			translateApiKey: params.translateApiKey ? String(params.translateApiKey).trim() : saved.translateApiKey,
-			translateFallbackAi: params.translateFallbackAi ?? saved.translateFallbackAi
-		};
-		const provider = resolveProvider(c.env, setting);
-		if (!provider) throw new BizError(t('translateNotConfigured'));
+		const provider = await this.formProvider(c, params);
+		if (!provider.model) throw new BizError(t('translateModelRequired'));
 
 		const start = Date.now();
-		const output = await this.complete(c, provider, buildSystemPrompt(lang), TEST_SAMPLE, { verbose: true });
+		const chain = { providers: [provider], skip: new Set() };
+		const output = await this.complete(c, chain, buildSystemPrompt(lang), TEST_SAMPLE, { verbose: true });
 		return { provider: provider.type, model: provider.model, input: TEST_SAMPLE, output, ms: Date.now() - start };
 	}
 };

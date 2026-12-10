@@ -6,7 +6,8 @@ import settingService from '../src/service/setting-service';
 import {
 	cleanOutput,
 	normalizeBaseUrl,
-	resolveProvider,
+	parseProviders,
+	resolveProviders,
 	splitChunks,
 	translateAvailable,
 	DEFAULT_WORKERS_AI_MODEL
@@ -22,11 +23,19 @@ function fakeD1(db) {
 	return { prepare };
 }
 
+const provider = (extra = {}) => ({
+	id: 'a',
+	name: 'Primary',
+	baseUrl: 'https://llm.example.com/v1',
+	apiKey: 'sk-test',
+	model: 'demo-model',
+	enabled: true,
+	...extra,
+});
+
 const apiSetting = (extra = {}) => ({
 	aiTranslate: 0,
-	translateBaseUrl: 'https://llm.example.com/v1',
-	translateApiKey: 'sk-test',
-	translateModel: 'demo-model',
+	translateProviders: [provider()],
 	translateFallbackAi: 1,
 	translateDailyLimit: 50,
 	...extra,
@@ -59,21 +68,38 @@ describe('translate-utils', () => {
 		expect(() => normalizeBaseUrl('api.example.com')).toThrow();
 	});
 
-	it('resolveProvider：接口优先，未配置时按开关回退 Workers AI', () => {
+	it('resolveProviders：按列表顺序，跳过停用和不完整的，最后追加 Workers AI', () => {
 		const env = { ai: {} };
-		expect(resolveProvider(env, apiSetting())).toMatchObject({ type: 'api', model: 'demo-model' });
-		expect(resolveProvider(env, apiSetting({ translateBaseUrl: '', translateFallbackAi: 0 })))
-			.toEqual({ type: 'workers-ai', model: DEFAULT_WORKERS_AI_MODEL });
-		expect(resolveProvider({ ai: {}, ai_translate_model: '@cf/x' }, apiSetting({ translateModel: '', translateFallbackAi: 0 })).model)
-			.toBe('@cf/x');
-		expect(resolveProvider(env, apiSetting({ translateBaseUrl: '', translateFallbackAi: 1 }))).toBeNull();
-		expect(resolveProvider({}, apiSetting({ translateBaseUrl: '', translateFallbackAi: 0 }))).toBeNull();
+		const list = resolveProviders(env, apiSetting({
+			translateFallbackAi: 0,
+			translateProviders: [
+				provider({ id: 'a' }),
+				provider({ id: 'b', enabled: false }),
+				provider({ id: 'c', model: '' }),
+				provider({ id: 'd', name: '', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' }),
+			],
+		}));
+		expect(list.map(item => item.id || item.type)).toEqual(['a', 'd', 'workers-ai']);
+		expect(list[1].name).toBe('api.deepseek.com');
+		expect(list[2]).toMatchObject({ type: 'workers-ai', model: DEFAULT_WORKERS_AI_MODEL });
+		expect(resolveProviders({ ai: {}, ai_translate_model: '@cf/x' }, apiSetting({ translateProviders: [], translateFallbackAi: 0 }))[0].model).toBe('@cf/x');
+		expect(resolveProviders(env, apiSetting({ translateProviders: [], translateFallbackAi: 1 }))).toEqual([]);
+		expect(resolveProviders({}, apiSetting({ translateProviders: [], translateFallbackAi: 0 }))).toEqual([]);
+	});
+
+	it('parseProviders 兼容 JSON 字符串并丢弃坏数据', () => {
+		expect(parseProviders('[{"id":"x","baseUrl":"u","model":"m"},{"name":"no id"},null]')).toEqual([
+			{ id: 'x', name: '', baseUrl: 'u', apiKey: '', model: 'm', enabled: true },
+		]);
+		expect(parseProviders('oops')).toEqual([]);
+		expect(parseProviders(undefined)).toEqual([]);
 	});
 
 	it('translateAvailable 需要开关打开且有可用服务', () => {
 		expect(translateAvailable({}, apiSetting())).toBe(true);
 		expect(translateAvailable({}, apiSetting({ aiTranslate: 1 }))).toBe(false);
-		expect(translateAvailable({}, apiSetting({ translateBaseUrl: '' }))).toBe(false);
+		expect(translateAvailable({}, apiSetting({ translateProviders: [] }))).toBe(false);
+		expect(translateAvailable({}, apiSetting({ translateProviders: [provider({ enabled: false })] }))).toBe(false);
 		expect(translateAvailable({}, {})).toBe(false);
 	});
 });
@@ -171,7 +197,7 @@ describe('translateService', () => {
 		await expect(translateService.translate(c, email, 'fr', null)).rejects.toThrow();
 		setting = apiSetting({ aiTranslate: 1 });
 		await expect(translateService.translate(c, email, 'zh', null)).rejects.toThrow();
-		setting = apiSetting({ translateBaseUrl: '' });
+		setting = apiSetting({ translateProviders: [] });
 		await expect(translateService.translate(c, email, 'zh', null)).rejects.toThrow();
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
@@ -317,8 +343,56 @@ describe('translateService', () => {
 		});
 	});
 
+	describe('故障转移', () => {
+		const second = provider({ id: 'b', name: 'Backup', baseUrl: 'https://backup.example.com/v1', apiKey: 'sk-b' });
+
+		it('前一个服务出错时换下一个，同一次翻译里不再重试出错的服务', async () => {
+			setting = apiSetting({ translateProviders: [provider(), second] });
+			fetchMock.mockImplementation(async (url, init) => {
+				if (url.startsWith('https://llm.example.com')) return new Response('down', { status: 503 });
+				const { messages } = JSON.parse(init.body);
+				return new Response(JSON.stringify({ choices: [{ message: { content: `[B] ${messages[1].content}` } }] }));
+			});
+			const text = Array.from({ length: 300 }, (_, i) => `Paragraph ${i} `.repeat(5)).join('\n');
+			const data = await translateService.translate(c, { emailId: 30, subject: 'Hi', text, content: '' }, 'zh', null);
+			expect(data.subject).toBe('[B] Hi');
+			const primaryCalls = fetchMock.mock.calls.filter(([url]) => url.startsWith('https://llm.example.com')).length;
+			// 并发发出的请求各自先试主服务一次，再换备用
+			expect(primaryCalls * 2).toBe(fetchMock.mock.calls.length);
+			expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('https://backup')).every(([, init]) => init.headers.Authorization === 'Bearer sk-b')).toBe(true);
+		});
+
+		it('出错的服务在同一次翻译的后续请求里直接跳过', async () => {
+			fetchMock.mockImplementation(async (url, init) => {
+				if (url.startsWith('https://llm.example.com')) return new Response('down', { status: 503 });
+				return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+			});
+			const chain = { providers: [{ type: 'api', name: 'A', baseUrl: 'https://llm.example.com/v1', model: 'm' }, { type: 'api', name: 'B', baseUrl: 'https://backup.example.com/v1', model: 'm' }], skip: new Set() };
+			await translateService.call(c, chain, 'sys', 'one');
+			await translateService.call(c, chain, 'sys', 'two');
+			expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname)).toEqual(['llm.example.com', 'backup.example.com', 'backup.example.com']);
+		});
+
+		it('返回空内容也会换下一个；全部失败时最后用 Workers AI', async () => {
+			setting = apiSetting({ translateProviders: [provider(), second], translateFallbackAi: 0 });
+			fetchMock.mockImplementation(async (url) => url.startsWith('https://llm.example.com')
+				? new Response(JSON.stringify({ choices: [{ message: { content: '' } }] }))
+				: new Response('bad key', { status: 401 }));
+			c.env.ai = { run: vi.fn(async (model, { messages }) => ({ response: `AI: ${messages[1].content}` })) };
+			const data = await translateService.translate(c, await translateService.userEmail(c, 1, 1), 'zh', null);
+			expect(data.subject).toBe('AI: Hi');
+		});
+
+		it('全部失败时抛出最后一个错误，不写缓存', async () => {
+			setting = apiSetting({ translateProviders: [provider(), second] });
+			fetchMock.mockImplementation(async () => new Response('down', { status: 502 }));
+			await expect(translateService.translate(c, await translateService.userEmail(c, 1, 1), 'zh', null)).rejects.toThrow(/502/);
+			expect(cacheRows()).toBe(0);
+		});
+	});
+
 	it('未配置接口时回退 Workers AI', async () => {
-		setting = apiSetting({ translateBaseUrl: '', translateFallbackAi: 0 });
+		setting = apiSetting({ translateProviders: [], translateFallbackAi: 0 });
 		c.env.ai = { run: vi.fn(async (model, { messages }) => ({ response: `<think>...</think>AI: ${messages[1].content}` })) };
 		const email = await translateService.userEmail(c, 1, 1);
 		const data = await translateService.translate(c, email, 'zh', null);
@@ -329,30 +403,31 @@ describe('translateService', () => {
 
 	it('拉取模型列表：去重排序，兼容多种返回格式', async () => {
 		fetchMock.mockImplementation(async () => new Response(JSON.stringify({ data: [{ id: 'gpt-b' }, { id: 'gpt-a' }, { id: 'gpt-b' }] })));
-		expect(await translateService.models(c, {})).toEqual(['gpt-a', 'gpt-b']);
+		expect(await translateService.models(c, { id: 'a', baseUrl: 'https://llm.example.com/v1' })).toEqual(['gpt-a', 'gpt-b']);
 		const [url, init] = fetchMock.mock.calls[0];
 		expect(url).toBe('https://llm.example.com/v1/models');
 		expect(init.headers.Authorization).toBe('Bearer sk-test');
 
 		fetchMock.mockImplementation(async () => new Response(JSON.stringify({ models: [{ name: 'qwen3' }] })));
-		expect(await translateService.models(c, { translateBaseUrl: 'http://localhost:11434/v1', translateApiKey: 'k2' })).toEqual(['qwen3']);
+		expect(await translateService.models(c, { baseUrl: 'http://localhost:11434/v1', apiKey: 'k2' })).toEqual(['qwen3']);
 		expect(fetchMock.mock.calls[1][0]).toBe('http://localhost:11434/v1/models');
 		expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer k2');
 
 		fetchMock.mockImplementation(async () => new Response('unauthorized', { status: 401 }));
-		await expect(translateService.models(c, {})).rejects.toThrow(/401/);
-		await expect(translateService.models(c, { translateBaseUrl: '' })).rejects.toThrow();
+		await expect(translateService.models(c, { baseUrl: 'https://llm.example.com/v1' })).rejects.toThrow(/401/);
+		await expect(translateService.models(c, { baseUrl: '' })).rejects.toThrow();
 	});
 
 	it('测试连接：密钥留空时沿用已保存的，并返回详细错误', async () => {
 		c.req.header = () => 'zh';
-		const data = await translateService.test(c, { translateBaseUrl: 'https://other.example.com/v1/', translateModel: 'm2', translateApiKey: '' });
+		const data = await translateService.test(c, { id: 'a', baseUrl: 'https://other.example.com/v1/', model: 'm2', apiKey: '' });
 		expect(data).toMatchObject({ provider: 'api', model: 'm2' });
 		const [url, init] = fetchMock.mock.calls[0];
 		expect(url).toBe('https://other.example.com/v1/chat/completions');
 		expect(init.headers.Authorization).toBe('Bearer sk-test');
 
 		fetchMock.mockImplementation(async () => new Response('{"error":"bad key"}', { status: 401 }));
-		await expect(translateService.test(c, {})).rejects.toThrow(/401.*bad key/);
+		await expect(translateService.test(c, { id: 'a', baseUrl: 'https://llm.example.com/v1', model: 'm' })).rejects.toThrow(/401.*bad key/);
+		await expect(translateService.test(c, { baseUrl: 'https://llm.example.com/v1' })).rejects.toThrow();
 	});
 });

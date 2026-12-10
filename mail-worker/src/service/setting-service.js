@@ -10,14 +10,17 @@ import {t} from '../i18n/i18n'
 import verifyRecordService from './verify-record-service';
 import userContext from '../security/user-context';
 import domainUtils from '../utils/domain-uitls';
-import { normalizeBaseUrl, translateAvailable } from '../utils/translate-utils';
+import { parseProviders, translateAvailable } from '../utils/translate-utils';
 import translateCacheService, { normalizeCacheDays } from './translate-cache-service';
+
+const maskKey = key => (key ? `${key.slice(0, 6)}******` : '');
 
 const settingService = {
 
 	async refresh(c) {
 		const settingRow = await orm(c).select().from(setting).get();
 		settingRow.resendTokens = JSON.parse(settingRow.resendTokens);
+		settingRow.translateProviders = parseProviders(settingRow.translateProviders);
 		settingRow.r2Domain = '';
 		c.set('setting', settingRow);
 		await c.env.kv.put(KvConst.SETTING, JSON.stringify(settingRow));
@@ -66,6 +69,7 @@ const settingService = {
 		setting.loginVerifyCount ??= 1;
 
 		setting.emailPrefixFilter = setting.emailPrefixFilter.split(",").filter(Boolean);
+		setting.translateProviders = parseProviders(setting.translateProviders);
 		setting.autoRefresh = Number(setting.autoRefresh) === 1 ? 1 : 2; // 1 关闭，2 开启
 
 		c.set?.('setting', setting);
@@ -88,7 +92,7 @@ const settingService = {
 		settingRow.s3AccessKey = settingRow.s3AccessKey ? `${settingRow.s3AccessKey.slice(0, 12)}******` : null;
 		settingRow.s3SecretKey = settingRow.s3SecretKey ? `${settingRow.s3SecretKey.slice(0, 12)}******` : null;
 		settingRow.tgBotToken = settingRow.tgBotToken ? `${settingRow.tgBotToken.slice(0, 20)}******` : null;
-		settingRow.translateApiKey = settingRow.translateApiKey ? `${settingRow.translateApiKey.slice(0, 6)}******` : '';
+		settingRow.translateProviders = settingRow.translateProviders.map(item => ({ ...item, apiKey: maskKey(item.apiKey) }));
 		settingRow.hasR2 = !!c.env.r2
 		settingRow.hasCfEmail = !!c.env.email
 		settingRow.hasAi = !!c.env.ai
@@ -158,17 +162,8 @@ const settingService = {
 			params.loginVerifyCount = 1;
 		}
 
-		if (params.translateBaseUrl !== undefined) {
-			params.translateBaseUrl = normalizeBaseUrl(params.translateBaseUrl);
-		}
-
-		if (params.translateModel !== undefined) {
-			params.translateModel = String(params.translateModel ?? '').trim();
-		}
-
-		if (params.translateApiKey !== undefined) {
-			params.translateApiKey = String(params.translateApiKey ?? '').trim();
-		}
+		// 翻译服务列表只能通过专门的接口修改（密钥需要按 id 保留）
+		delete params.translateProviders;
 
 		if (params.translateDailyLimit !== undefined) {
 			const limit = Number(params.translateDailyLimit);

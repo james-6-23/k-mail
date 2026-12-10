@@ -6,6 +6,7 @@ import { isSecureSecret } from '../utils/secret-policy';
 import mailShareService from '../service/mail-share-service';
 import codeBackfillService from '../service/code-backfill-service';
 import translateCacheService from '../service/translate-cache-service';
+import { hostOf, parseProviders } from '../utils/translate-utils';
 
 const dbInit = {
 	async init(c) {
@@ -41,6 +42,7 @@ const dbInit = {
 		await this.v3_9DB(c);
 		await this.v4_0DB(c);
 		await this.v4_1DB(c);
+		await this.v4_2DB(c);
 		await securityRateLimit.ensure(c);
 		// 历史收件补算验证码：部署时先跑一部分，剩下的交给定时任务
 		try {
@@ -51,6 +53,27 @@ const dbInit = {
 		await userService.initAdmin(c);
 		await settingService.refresh(c);
 		return c.text('success');
+	},
+
+	// 翻译服务改为可配置多个：新增 translate_providers（JSON 列表），并把原来的单个接口配置迁移进去
+	async v4_2DB(c) {
+		try {
+			await c.env.db.prepare(`ALTER TABLE setting ADD COLUMN translate_providers TEXT NOT NULL DEFAULT '[]'`).run();
+		} catch (e) {
+			console.warn(`sql skip:${e.message}`);
+		}
+		try {
+			const row = await c.env.db.prepare(`SELECT translate_base_url AS baseUrl, translate_api_key AS apiKey,
+				translate_model AS model, translate_providers AS providers FROM setting`).first();
+			if (row?.baseUrl && row?.model && parseProviders(row.providers).length === 0) {
+				const list = [{ id: 'default', name: hostOf(row.baseUrl), baseUrl: row.baseUrl, apiKey: row.apiKey || '', model: row.model, enabled: true }];
+				// 迁移后清空旧字段，以后再跑初始化不会重复迁移
+				await c.env.db.prepare(`UPDATE setting SET translate_providers = ?,
+					translate_base_url = '', translate_api_key = '', translate_model = ''`).bind(JSON.stringify(list)).run();
+			}
+		} catch (e) {
+			console.warn(`translate providers migrate skip:${e.message}`);
+		}
 	},
 
 	// 翻译缓存改存 D1，缓存天数可在后台设置

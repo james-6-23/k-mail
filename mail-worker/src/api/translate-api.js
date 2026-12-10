@@ -3,6 +3,7 @@ import result from '../model/result';
 import userContext from '../security/user-context';
 import translateService from '../service/translate-service';
 import mailShareService from '../service/mail-share-service';
+import translateProviderService from '../service/translate-provider-service';
 
 const body = c => c.req.json().catch(() => ({}));
 const formatOf = params => (params.format === 'html' ? 'html' : 'text');
@@ -40,6 +41,22 @@ app.get('/setting/translateCacheStats', async (c) => {
 
 app.delete('/setting/translateCacheClear', async (c) => {
 	return c.json(result.ok(await translateService.clearCache(c)));
+});
+
+app.post('/setting/translateProvider/save', async (c) => {
+	return c.json(result.ok(await translateProviderService.save(c, await body(c))));
+});
+
+app.put('/setting/translateProvider/toggle', async (c) => {
+	return c.json(result.ok(await translateProviderService.toggle(c, await body(c))));
+});
+
+app.put('/setting/translateProvider/sort', async (c) => {
+	return c.json(result.ok(await translateProviderService.sort(c, await body(c))));
+});
+
+app.delete('/setting/translateProvider/delete', async (c) => {
+	return c.json(result.ok(await translateProviderService.remove(c, c.req.query())));
 });
 
 app.post('/setting/translateModels', async (c) => {

@@ -6,6 +6,17 @@ import { AlertTriangle, Check, CheckCircle2, Info, Loader2, X } from 'lucide-rea
 import { cn } from '@/lib/utils'
 import type { Tt } from './dict'
 
+/** 翻译服务（OpenAI 兼容接口），按列表顺序故障转移 */
+export interface TranslateProviderData {
+  id: string
+  name: string
+  baseUrl: string
+  /** 已脱敏，仅用于提示是否已设置 */
+  apiKey: string
+  model: string
+  enabled: boolean
+}
+
 /** /setting/query 返回的设置数据（密钥类字段已被后端脱敏） */
 export interface SettingData {
   register: number
@@ -77,10 +88,7 @@ export interface SettingData {
   webhookRetry: number
   webhookSecret: string
   aiTranslate: number
-  translateBaseUrl: string
-  /** 已脱敏，仅用于提示是否已设置 */
-  translateApiKey: string
-  translateModel: string
+  translateProviders: TranslateProviderData[]
   translateFallbackAi: number
   translateDailyLimit: number
   translateCacheDays: number

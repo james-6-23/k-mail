@@ -50,6 +50,7 @@ import {
 } from './sys-settings/shared'
 import { SettingsSearch } from './sys-settings/SettingsSearch'
 import { TranslateCacheRows } from './sys-settings/translate-cache'
+import { TranslateProvidersPanel } from './sys-settings/translate-providers'
 import { PageOutline } from './sys-settings/PageOutline'
 import type { SearchEntry } from './sys-settings/search'
 import {
@@ -74,7 +75,6 @@ import {
   S3Form,
   TelegramForm,
   TitleForm,
-  TranslateForm,
   TranslateLimitForm,
   TurnstileForm,
   VerifyCountForm,
@@ -503,10 +503,11 @@ export default function SystemSettingsPage({
     return ok
   }
 
-  const clearTranslate = async () => {
-    const ok = await save({ translateBaseUrl: '', translateModel: '', translateApiKey: '' })
-    if (ok) markRow('translate', 'saved')
-    return ok
+  // 翻译服务列表通过专门的接口修改，改完重新拉取设置并刷新站点配置（翻译按钮是否可用）
+  const reloadTranslateProviders = async () => {
+    await load(true)
+    refreshConfig()
+    markRow('translate', 'saved')
   }
 
   const showSavedNotice = () => {
@@ -706,9 +707,16 @@ export default function SystemSettingsPage({
       case 'translate':
         return {
           title: tt('translateService'),
-          desc: tt('translateServiceHint'),
-          width: 'max-w-lg',
-          body: <TranslateForm {...base} onClear={clearTranslate} />,
+          width: 'max-w-xl',
+          body: (
+            <TranslateProvidersPanel
+              providers={setting.translateProviders || []}
+              fallbackAi={setting.translateFallbackAi === 0 && Boolean(setting.hasAi)}
+              canSet={canSet}
+              tt={tt}
+              onChanged={reloadTranslateProviders}
+            />
+          ),
         }
       case 'translateLimit':
         return { title: tt('translateLimit'), body: <TranslateLimitForm {...base} /> }
@@ -756,8 +764,9 @@ export default function SystemSettingsPage({
     splitList(s.blackSubject).length +
     splitList(s.blackContent).length
   const s3Configured = Boolean(s.bucket && s.endpoint)
+  const activeProviders = (s.translateProviders || []).filter((p) => p.enabled && p.baseUrl && p.model)
   const translateProvider =
-    s.translateBaseUrl && s.translateModel
+    activeProviders.length > 0
       ? 'api'
       : s.translateFallbackAi === 0 && s.hasAi
         ? 'ai'
@@ -1211,9 +1220,14 @@ export default function SystemSettingsPage({
               </SysRow>
               <SysRow id="translate" label={tt('translateService')} hint={tt('translateServiceHint')}>
                 {translateProvider === 'api' ? (
-                  <Badge tone="green" className="max-w-40">
-                    <span className="truncate">{s.translateModel}</span>
-                  </Badge>
+                  <>
+                    <Badge tone="green" className="max-w-44">
+                      <span className="truncate">{activeProviders[0].name || activeProviders[0].model}</span>
+                    </Badge>
+                    {activeProviders.length > 1 && (
+                      <Badge tone="gray" className="font-mono">+{activeProviders.length - 1}</Badge>
+                    )}
+                  </>
                 ) : translateProvider === 'ai' ? (
                   <Badge tone="blue">{tt('translateUsingAi')}</Badge>
                 ) : (
