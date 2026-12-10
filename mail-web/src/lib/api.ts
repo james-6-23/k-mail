@@ -87,6 +87,15 @@ export interface EmailItem {
   attList?: AttachmentItem[]
 }
 
+export interface MailSender {
+  name: string
+  domain: string
+  /** 该发件人的一个代表地址 */
+  sendEmail: string
+  count: number
+  latestId: number
+}
+
 export interface MailShareLink {
   shareId: string
   createdAt: number
@@ -283,6 +292,8 @@ export const api = {
     unread?: number
     /** 翻页时传 true：不再重复统计总数、未读总数和最新邮件，对应字段返回 null */
     skipMeta?: boolean
+    /** 按发件人筛选：显示名称 + 发件域名 */
+    sender?: { name: string; domain: string } | null
   }) =>
     request<{
       list: EmailItem[]
@@ -302,7 +313,14 @@ export const api = {
         text: params.text,
         unread: params.unread,
         skipMeta: params.skipMeta ? 1 : undefined,
+        senderName: params.sender?.name,
+        senderDomain: params.sender?.domain,
       },
+    }),
+
+  getSenders: (accountId: number, allReceive: number) =>
+    request<MailSender[]>('/email/senders', {
+      params: { accountId, allReceive },
     }),
 
   getLatestEmails: (emailId: number, accountId: number, allReceive = 0) =>

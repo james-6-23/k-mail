@@ -29,6 +29,8 @@ import verifyUtils from '../utils/verify-utils';
 import { notifyMailWsFromContext } from '../websocket/notify';
 import proxyService from './proxy-service';
 
+const SENDER_LIST_LIMIT = 300;
+
 const emailService = {
 
 	async list(c, params, userId) {
@@ -47,6 +49,8 @@ const emailService = {
 			endDate,
 			skipMeta,
 			unread,
+			senderName,
+			senderDomain,
 		} = params;
 
 		size = Number(size);
@@ -103,6 +107,8 @@ const emailService = {
 			startDate,
 			endDate,
 			unread: unreadFilter,
+			senderName,
+			senderDomain,
 		});
 		const columns = full ? emailListColumns : emailBriefColumns;
 
@@ -148,6 +154,8 @@ const emailService = {
 				searchType,
 				startDate,
 				endDate,
+				senderName,
+				senderDomain,
 			});
 
 			totalQuery = orm(c).select({ total: count() }).from(email)
@@ -257,6 +265,8 @@ const emailService = {
 		startDate,
 		endDate,
 		unread,
+		senderName,
+		senderDomain,
 	}) {
 		const conditions = [
 			eq(email.userId, userId),
@@ -306,10 +316,69 @@ const emailService = {
 			}
 		}
 
+		const senderCond = this.senderCondition(senderName, senderDomain);
+		if (senderCond) conditions.push(senderCond);
+
 		const timeCond = this.createTimeCondition({ startDate, endDate, userId });
 		if (timeCond) conditions.push(timeCond);
 
 		return conditions;
+	},
+
+	// 发件人按「显示名称 + 发件域名」归类：同一服务每封邮件地址带随机串时也能合并成一项
+	senderDomainExpr() {
+		return sql`lower(substr(${email.sendEmail}, instr(${email.sendEmail}, '@') + 1))`;
+	},
+
+	senderCondition(senderName, senderDomain) {
+		const domain = typeof senderDomain === 'string' ? senderDomain.trim().toLowerCase() : '';
+		if (!domain) return null;
+		const name = typeof senderName === 'string' ? senderName : '';
+		return and(
+			sql`coalesce(${email.name}, '') = ${name}`,
+			sql`${this.senderDomainExpr()} = ${domain}`
+		);
+	},
+
+	async senders(c, params, userId) {
+		let { accountId, allReceive } = params;
+		accountId = Number(accountId);
+		allReceive = Number(allReceive);
+
+		if (isNaN(accountId)) {
+			throw new BizError(t('emptyAccountId'));
+		}
+
+		if (isNaN(allReceive)) {
+			const accountRow = await accountService.selectById(c, accountId);
+			allReceive = accountRow?.allReceive ? 1 : 0;
+		}
+
+		const filters = this.emailListFilters({
+			userId,
+			accountId,
+			type: emailConst.type.RECEIVE,
+			allReceive,
+			withCursor: false,
+		});
+		const domainExpr = this.senderDomainExpr();
+		const nameExpr = sql`coalesce(${email.name}, '')`;
+
+		return orm(c)
+			.select({
+				name: sql`${nameExpr}`.as('sender_name'),
+				domain: sql`${domainExpr}`.as('sender_domain'),
+				sendEmail: sql`max(${email.sendEmail})`.as('sender_email'),
+				count: count(),
+				latestId: sql`max(${email.emailId})`.as('latest_id'),
+			})
+			.from(email)
+			.innerJoin(account, eq(account.accountId, email.accountId))
+			.where(and(...filters))
+			.groupBy(nameExpr, domainExpr)
+			.orderBy(desc(count()), desc(sql`latest_id`))
+			.limit(SENDER_LIST_LIMIT)
+			.all();
 	},
 
 	allEmailListFilters({ emailId, name, subject, accountEmail, userEmail, type, timeSort, withCursor = true, text, searchType, startDate, endDate }) {

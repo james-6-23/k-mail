@@ -95,6 +95,7 @@ import { ComposeModal } from '@/components/ComposeModal'
 import { DraftsPanel } from '@/components/DraftsPanel'
 import { useDrafts, type MailDraft } from '@/lib/drafts'
 import { ShareInboxModal } from '@/components/ShareInboxModal'
+import { SenderFilter, senderKey, type SenderFilterValue } from '@/components/SenderFilter'
 import { DiceIcon } from '@/components/DiceIcon'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
@@ -247,6 +248,11 @@ export function Workspace({
 
   const [tab, setTab] = useState<NavTab>('inbox')
   const [quickFilter, setQuickFilter] = useState<MailQuickFilter>('all')
+  // 发件人筛选只对选中它时的范围生效，切换邮箱 / 标签页后自动失效
+  const [senderFilterState, setSenderFilterState] = useState<{
+    scope: string
+    value: SenderFilterValue
+  } | null>(null)
   const [accounts, setAccounts] = useState<AccountItem[]>([user.account])
   const [activeAccountId, setActiveAccountId] = useState<number>(user.account.accountId)
   const [emails, setEmails] = useState<EmailItem[]>([])
@@ -521,8 +527,13 @@ export function Workspace({
       : tab === 'starred'
         ? 'starred'
         : `${tab}:${activeAccount.accountId}:${tab === 'inbox' ? activeAccount.allReceive || 0 : 0}${serverUnreadOnly ? ':unread' : ''}`
-  const searchActive = searchQuery.trim() !== ''
-  const listId = `${scopeMatchKey}|${searchQuery.trim()}`
+  const senderFilterEnabled = tab === 'inbox' || tab === 'all'
+  const senderScope = tab === 'all' ? 'all' : `${tab}:${activeAccount.accountId}`
+  const senderFilter =
+    senderFilterEnabled && senderFilterState?.scope === senderScope ? senderFilterState.value : null
+  // 搜索或按发件人筛选时，列表只是当前范围的一部分：不进缓存，待删除邮件按实际出现的条数扣减
+  const searchActive = searchQuery.trim() !== '' || senderFilter !== null
+  const listId = `${scopeMatchKey}|${searchQuery.trim()}|${senderFilter ? senderKey(senderFilter) : ''}`
   const listIdRef = useRef(listId)
   listIdRef.current = listId
 
@@ -576,6 +587,7 @@ export function Workspace({
         searchType: searchQuery.trim() ? 'subject' : undefined,
         unread: serverUnreadOnly ? 0 : undefined,
         skipMeta: cursor > 0,
+        sender: senderFilter,
       })
       const list = res.list || []
       return stripPendingDeletes({
@@ -593,6 +605,7 @@ export function Workspace({
       user.account.accountId,
       searchQuery,
       serverUnreadOnly,
+      senderFilter,
       stripPendingDeletes,
     ]
   )
@@ -805,6 +818,8 @@ export function Workspace({
     unified: tab === 'all' || Boolean(activeAccount.allReceive),
     accountId: tab === 'all' ? user.account.accountId : activeAccount.accountId,
     mergeIntoList: tab === 'inbox' || tab === 'all',
+    // 按发件人筛选时新邮件不一定属于当前列表，交给服务端重新筛一次
+    filtered: senderFilter !== null,
     lang,
     reload: () => {
       if (tab !== 'drafts') void loadEmails({ silent: true })
@@ -853,6 +868,10 @@ export function Workspace({
             showMailToast(latest[0], scope.lang)
 
             // 星标 / 已发送列表不混入新来信，只提醒
+            if (scope.filtered) {
+              scope.reload()
+              return
+            }
             if (!scope.mergeIntoList) return
             const freshUnread = latest.filter((m) => m.unread === 0).length
             setEmails((prev) => {
@@ -2762,6 +2781,30 @@ export function Workspace({
                           </button>
                         ))}
                       </div>
+                      )}
+
+                      {senderFilterEnabled && (
+                        <SenderFilter
+                          key={senderScope}
+                          value={senderFilter}
+                          onChange={(value) =>
+                            setSenderFilterState(value ? { scope: senderScope, value } : null)
+                          }
+                          load={() =>
+                            api.getSenders(
+                              tab === 'all' ? user.account.accountId : activeAccount.accountId,
+                              tab === 'all' ? 1 : activeAccount.allReceive || 0
+                            )
+                          }
+                          labels={{
+                            trigger: t('senderFilter'),
+                            all: t('senderAll'),
+                            search: t('senderSearch'),
+                            empty: t('senderEmpty'),
+                            none: t('senderNone'),
+                            clear: t('senderClear'),
+                          }}
+                        />
                       )}
                     </div>
 
