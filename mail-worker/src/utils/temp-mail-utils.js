@@ -69,6 +69,10 @@ const tempMailUtils = {
 		return `tmp${randomAlphanum(Math.max(10, targetMin))}`;
 	},
 
+	pickRandom(list) {
+		return list.length ? list[randomInt(list.length)] : undefined;
+	},
+
 	normalizeTtlMinutes(ttlMinutes, defaultMinutes = 1440) {
 		if (ttlMinutes === undefined || ttlMinutes === null || ttlMinutes === '') {
 			return defaultMinutes;

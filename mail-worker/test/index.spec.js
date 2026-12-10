@@ -78,4 +78,12 @@ describe('tempMailUtils', () => {
 		expect(tempMailUtils.parseEnvDomains('["example.com"]')).toEqual(['example.com']);
 		expect(tempMailUtils.parseEnvDomains('invalid')).toEqual([]);
 	});
+
+	it('picks random items across the whole list', () => {
+		const list = ['a.com', 'b.com', 'c.com'];
+		const seen = new Set();
+		for (let i = 0; i < 200; i++) seen.add(tempMailUtils.pickRandom(list));
+		expect([...seen].sort()).toEqual(list);
+		expect(tempMailUtils.pickRandom([])).toBeUndefined();
+	});
 });

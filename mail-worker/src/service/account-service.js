@@ -309,10 +309,9 @@ const accountService = {
 			throw new BizError(t('noDomainPermAdd'), 403);
 		}
 
+		// 指定了可用域名就用它；否则每次尝试都在可用域名里随机挑一个，不再总落在第一个域名上
 		const requestedDomain = typeof params.domain === 'string' ? params.domain.replace(/^@/, '').trim() : '';
-		const targetDomain = requestedDomain && allowedDomains.includes(requestedDomain)
-			? requestedDomain
-			: allowedDomains[0];
+		const fixedDomain = requestedDomain && allowedDomains.includes(requestedDomain) ? requestedDomain : '';
 
 		const style = params.style === 'random' ? 'random' : 'readable';
 		const ttlMinutes = tempMailUtils.normalizeTtlMinutes(params.ttlMinutes, 1440);
@@ -323,7 +322,8 @@ const accountService = {
 				minLength: minEmailPrefix,
 				forbidden: emailPrefixFilter
 			});
-			const candidateEmail = `${prefix}@${targetDomain}`;
+			const domain = fixedDomain || tempMailUtils.pickRandom(allowedDomains);
+			const candidateEmail = `${prefix}@${domain}`;
 			const existing = await this.selectByEmailIncludeDel(c, candidateEmail);
 			if (!existing) {
 				return await this.add(c, {
