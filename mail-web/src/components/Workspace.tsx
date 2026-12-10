@@ -142,6 +142,18 @@ function countMatchingForCacheKey(key: string, items: EmailItem[]): number {
   return 0
 }
 
+interface PendingEmailDelete {
+  items: EmailItem[]
+  /** 删除时所在的列表（范围 + 搜索词），撤销时还在这个列表才原地放回 */
+  listId: string
+  removedCount: number
+  removedUnread: number
+  selectedId: number | null
+  drawerOpen: boolean
+}
+
+const UNDO_TOAST_MS = 5000
+
 const ADMIN_SQUIRCLE_TONES: Record<AdminView, string> = {
   account: 'bg-gradient-to-b from-[#7C7AFF] to-[#4F46E5]',
   analysis: 'bg-gradient-to-b from-[#38BDF8] to-[#0284C7]',
@@ -316,6 +328,13 @@ export function Workspace({
   const loadedCacheKeyRef = useRef<string | null>(null)
   const lastScopeIdRef = useRef<string | null>(null)
   const loadingMoreRef = useRef(false)
+  // 删除邮箱先从列表移除，Toast 关闭后才真正调用接口，期间可撤销
+  const pendingAccountDeletesRef = useRef(
+    new Map<number, { acc: AccountItem; index: number }>()
+  )
+  // 删除邮件同理：按每次删除操作记录，撤销时放回原列表
+  const pendingEmailDeletesRef = useRef(new Map<number, PendingEmailDelete>())
+  const emailDeleteSeqRef = useRef(0)
   const lastAdminViewRef = useRef<AdminView | null>(null)
 
   const isCrispOpaque = uiPrefs.visualStyle === 'crispStudio'
@@ -468,7 +487,9 @@ export function Workspace({
         cursorId = last.accountId
         cursorSort = last.sort
       }
-      if (all.length > 0) setAccounts(all)
+      const pending = pendingAccountDeletesRef.current
+      const visible = pending.size > 0 ? all.filter((a) => !pending.has(a.accountId)) : all
+      if (visible.length > 0) setAccounts(visible)
     } catch {
       /* keep default account */
     }
@@ -478,18 +499,59 @@ export function Workspace({
     void loadAccounts()
   }, [loadAccounts])
 
+  // 列表范围对应的键（不含搜索词），用于缓存和统计待删除邮件
+  const scopeMatchKey =
+    tab === 'all'
+      ? serverUnreadOnly
+        ? 'all:unread'
+        : 'all'
+      : tab === 'starred'
+        ? 'starred'
+        : `${tab}:${activeAccount.accountId}:${tab === 'inbox' ? activeAccount.allReceive || 0 : 0}${serverUnreadOnly ? ':unread' : ''}`
+  const searchActive = searchQuery.trim() !== ''
+  const listId = `${scopeMatchKey}|${searchQuery.trim()}`
+  const listIdRef = useRef(listId)
+  listIdRef.current = listId
+
+  /** 撤销窗口内的邮件还没真正删除，服务端返回时先剔除，总数也相应扣掉 */
+  const stripPendingDeletes = useCallback(
+    <P extends { list: EmailItem[]; total: number | null; unreadTotal: number | null }>(
+      page: P
+    ): P => {
+      const pending = Array.from(pendingEmailDeletesRef.current.values()).flatMap((p) => p.items)
+      if (pending.length === 0) return page
+      const ids = new Set(pending.map((m) => m.emailId))
+      const hidden = page.list.filter((m) => ids.has(m.emailId))
+      const counted = searchActive ? hidden : pending
+      const countIn = (items: EmailItem[]) =>
+        searchActive ? items.length : countMatchingForCacheKey(scopeMatchKey, items)
+      const unreadCounted = counted.filter((m) => m.unread === 0)
+      const totalCounted = scopeMatchKey.endsWith(':unread') ? unreadCounted : counted
+      return {
+        ...page,
+        list: hidden.length > 0 ? page.list.filter((m) => !ids.has(m.emailId)) : page.list,
+        total: page.total === null ? null : Math.max(0, page.total - countIn(totalCounted)),
+        unreadTotal:
+          page.unreadTotal === null
+            ? null
+            : Math.max(0, page.unreadTotal - countIn(unreadCounted)),
+      }
+    },
+    [searchActive, scopeMatchKey]
+  )
+
   const fetchEmailPage = useCallback(
     async (cursor: number) => {
       if (tab === 'starred') {
         const res = await api.getStarredEmails(cursor, EMAIL_PAGE_SIZE)
         const list = res.list || []
-        return {
+        return stripPendingDeletes({
           list,
           total: null as number | null,
           unreadTotal: 0 as number | null,
           latestId: 0,
           hasMore: list.length >= EMAIL_PAGE_SIZE,
-        }
+        })
       }
       const res = await api.getEmails({
         accountId: tab === 'all' ? user.account.accountId : activeAccount.accountId,
@@ -503,13 +565,13 @@ export function Workspace({
         skipMeta: cursor > 0,
       })
       const list = res.list || []
-      return {
+      return stripPendingDeletes({
         list,
         total: res.total ?? null,
         unreadTotal: res.unreadTotal ?? null,
         latestId: Math.max(res.latestEmail?.emailId ?? 0, list[0]?.emailId ?? 0),
         hasMore: list.length >= EMAIL_PAGE_SIZE,
-      }
+      })
     },
     [
       tab,
@@ -518,20 +580,13 @@ export function Workspace({
       user.account.accountId,
       searchQuery,
       serverUnreadOnly,
+      stripPendingDeletes,
     ]
   )
 
   const listScopeId = `${tab}:${activeAccount.accountId}:${serverUnreadOnly ? 'unread' : 'all'}`
   // 搜索结果不进缓存；收件箱是否开启聚合收信、是否仅看未读会改变列表内容，所以也计入键
-  const listCacheKey = searchQuery.trim()
-    ? null
-    : tab === 'all'
-      ? serverUnreadOnly
-        ? 'all:unread'
-        : 'all'
-      : tab === 'starred'
-        ? 'starred'
-        : `${tab}:${activeAccount.accountId}:${tab === 'inbox' ? activeAccount.allReceive || 0 : 0}${serverUnreadOnly ? ':unread' : ''}`
+  const listCacheKey = searchActive ? null : scopeMatchKey
 
   /** 已读 / 星标 / 删除要同步到其他范围的缓存，否则切过去会先闪一下旧状态 */
   const patchCachedLists = useCallback(
@@ -980,21 +1035,76 @@ export function Workspace({
     }
   }
 
-  const handleDeleteAccount = async (acc: AccountItem) => {
-    if (isPrimaryAccount(acc)) return
+  const reinsertAccount = (acc: AccountItem, index: number) => {
+    setAccounts((prev) => {
+      if (prev.some((a) => a.accountId === acc.accountId)) return prev
+      const next = [...prev]
+      next.splice(Math.min(Math.max(index, 0), next.length), 0, acc)
+      return next
+    })
+  }
+
+  const commitAccountDelete = async (accountId: number, keepalive = false) => {
+    const pending = pendingAccountDeletesRef.current.get(accountId)
+    if (!pending) return
+    pendingAccountDeletesRef.current.delete(accountId)
     try {
-      await api.deleteAccount(acc.accountId)
-      setAccounts((prev) => {
-        const next = prev.filter((a) => a.accountId !== acc.accountId)
-        if (activeAccountId === acc.accountId && next.length > 0) {
-          setActiveAccountId(next[0].accountId)
-        }
-        return next
-      })
-      toast.success(t('deletedSuccess'))
+      await api.deleteAccount(accountId, { keepalive })
     } catch (err: any) {
+      if (keepalive) return
+      reinsertAccount(pending.acc, pending.index)
       toast.error(err?.message || 'Failed')
     }
+  }
+
+  // 页面关闭或组件卸载（如退出登录）时，把还在撤销窗口内的删除立即提交
+  useEffect(() => {
+    const pendingAccounts = pendingAccountDeletesRef.current
+    const pendingEmails = pendingEmailDeletesRef.current
+    const flush = () => {
+      for (const seq of Array.from(pendingEmails.keys())) {
+        void commitEmailDelete(seq, true)
+      }
+      for (const id of Array.from(pendingAccounts.keys())) {
+        void commitAccountDelete(id, true)
+      }
+    }
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const handleDeleteAccount = (acc: AccountItem) => {
+    if (isPrimaryAccount(acc)) return
+    const pending = pendingAccountDeletesRef.current
+    if (pending.has(acc.accountId)) return
+    const index = accounts.findIndex((a) => a.accountId === acc.accountId)
+    const wasActive = activeAccountId === acc.accountId
+    pending.set(acc.accountId, { acc, index })
+
+    const remaining = accounts.filter((a) => a.accountId !== acc.accountId)
+    setAccounts((prev) => prev.filter((a) => a.accountId !== acc.accountId))
+    if (wasActive && remaining.length > 0) {
+      setActiveAccountId(remaining[0].accountId)
+    }
+
+    const commit = () => void commitAccountDelete(acc.accountId)
+    toast.success(t('deletedSuccess'), {
+      duration: UNDO_TOAST_MS,
+      action: {
+        label: t('undo'),
+        onClick: () => {
+          if (!pending.delete(acc.accountId)) return
+          reinsertAccount(acc, index)
+          if (wasActive) setActiveAccountId(acc.accountId)
+        },
+      },
+      onAutoClose: commit,
+      onDismiss: commit,
+    })
   }
 
   const handleToggleStar = async (item: EmailItem) => {
@@ -1025,25 +1135,103 @@ export function Workspace({
     }
   }
 
-  const handleDeleteEmail = async (item: EmailItem) => {
+  const restoreDeletedEmails = (pending: PendingEmailDelete) => {
+    const cache = listCacheRef.current
+    if (listIdRef.current !== pending.listId) {
+      // 已切到别的列表，各缓存的数量都扣过了，直接丢弃并重新拉取
+      cache.clear()
+      liveScopeRef.current.reload()
+      return
+    }
+    for (const key of Array.from(cache.keys())) {
+      if (key !== loadedCacheKeyRef.current) cache.delete(key)
+    }
+    setEmails((prev) => {
+      const known = new Set(prev.map((m) => m.emailId))
+      const back = pending.items.filter((m) => !known.has(m.emailId))
+      if (back.length === 0) return prev
+      return [...prev, ...back].sort((a, b) => b.emailId - a.emailId)
+    })
+    if (pending.removedCount > 0) {
+      setEmailTotal((prev) => (prev === null ? prev : prev + pending.removedCount))
+    }
+    if (pending.removedUnread > 0) {
+      setEmailUnreadTotal((prev) => (prev === null ? prev : prev + pending.removedUnread))
+    }
+    if (pending.selectedId !== null) {
+      setSelectedEmailId(pending.selectedId)
+      if (pending.drawerOpen) setDrawerOpen(true)
+    }
+  }
+
+  const commitEmailDelete = async (seq: number, keepalive = false) => {
+    const pending = pendingEmailDeletesRef.current.get(seq)
+    if (!pending) return
+    pendingEmailDeletesRef.current.delete(seq)
     try {
-      await api.deleteEmails([item.emailId])
-      const dropDeleted = (list: EmailItem[]) => list.filter((m) => m.emailId !== item.emailId)
-      setEmails(dropDeleted)
-      setEmailTotal((prev) => (prev === null ? prev : Math.max(0, prev - 1)))
-      if (inboxLike && item.unread === 0) {
-        setEmailUnreadTotal((prev) => (prev === null ? prev : Math.max(0, prev - 1)))
-      }
-      patchCachedLists(dropDeleted, { deletedItems: [item] })
-      if (selectedEmailId === item.emailId) {
-        setSelectedEmailId(null)
-        setDrawerOpen(false)
-      }
-      toast.success(t('deletedSuccess'))
+      await api.deleteEmails(
+        pending.items.map((m) => m.emailId),
+        { keepalive }
+      )
     } catch (err: any) {
+      if (keepalive) return
+      restoreDeletedEmails(pending)
       toast.error(err?.message || 'Delete failed')
     }
   }
+
+  const deleteEmailsWithUndo = (targets: EmailItem[]) => {
+    if (targets.length === 0) return
+    const idSet = new Set(targets.map((m) => m.emailId))
+    const items = targets.map((m) => emails.find((e) => e.emailId === m.emailId) ?? m)
+    const removedUnread = inboxLike ? items.filter((m) => m.unread === 0).length : 0
+    const selectedId =
+      selectedEmailId !== null && idSet.has(selectedEmailId) ? selectedEmailId : null
+    const seq = ++emailDeleteSeqRef.current
+    pendingEmailDeletesRef.current.set(seq, {
+      items,
+      listId,
+      removedCount: items.length,
+      removedUnread,
+      selectedId,
+      drawerOpen,
+    })
+
+    const dropDeleted = (list: EmailItem[]) => list.filter((m) => !idSet.has(m.emailId))
+    setEmails(dropDeleted)
+    setEmailTotal((prev) => (prev === null ? prev : Math.max(0, prev - items.length)))
+    if (removedUnread > 0) {
+      setEmailUnreadTotal((prev) => (prev === null ? prev : Math.max(0, prev - removedUnread)))
+    }
+    patchCachedLists(dropDeleted, { deletedItems: items })
+    if (selectedId !== null) {
+      setSelectedEmailId(null)
+      setDrawerOpen(false)
+    }
+
+    const commit = () => void commitEmailDelete(seq)
+    toast.success(
+      items.length > 1
+        ? t('emailsDeleted').replace('{n}', String(items.length))
+        : t('deletedSuccess'),
+      {
+        duration: UNDO_TOAST_MS,
+        action: {
+          label: t('undo'),
+          onClick: () => {
+            const pending = pendingEmailDeletesRef.current.get(seq)
+            if (!pending) return
+            pendingEmailDeletesRef.current.delete(seq)
+            restoreDeletedEmails(pending)
+          },
+        },
+        onAutoClose: commit,
+        onDismiss: commit,
+      }
+    )
+  }
+
+  const handleDeleteEmail = (item: EmailItem) => deleteEmailsWithUndo([item])
 
   const toggleBatchId = (id: number) => {
     setBatchIds((prev) => {
@@ -1097,38 +1285,11 @@ export function Workspace({
     }
   }
 
-  const handleBatchDelete = async () => {
-    const ids = Array.from(batchIds)
-    if (ids.length === 0 || batchWorking || !canDeleteEmail) return
-    setBatchWorking(true)
-    try {
-      await api.deleteEmails(ids)
-      const idSet = new Set(ids)
-      const deleted = emails.filter((m) => idSet.has(m.emailId))
-      const deletedUnreadCount = deleted.filter((m) => m.unread === 0).length
-      const dropDeleted = (list: EmailItem[]) => list.filter((m) => !idSet.has(m.emailId))
-      setEmails(dropDeleted)
-      if (deleted.length > 0) {
-        setEmailTotal((prev) => (prev === null ? prev : Math.max(0, prev - deleted.length)))
-      }
-      if (inboxLike && deletedUnreadCount > 0) {
-        setEmailUnreadTotal((prev) =>
-          prev === null ? prev : Math.max(0, prev - deletedUnreadCount)
-        )
-      }
-      patchCachedLists(dropDeleted, { deletedItems: deleted })
-      if (selectedEmailId && idSet.has(selectedEmailId)) {
-        setSelectedEmailId(null)
-        setDrawerOpen(false)
-      }
-      setBatchIds(new Set())
-      setBatchMode(false)
-      toast.success(t('deletedSuccess'))
-    } catch (err: any) {
-      toast.error(err?.message || 'Delete failed')
-    } finally {
-      setBatchWorking(false)
-    }
+  const handleBatchDelete = () => {
+    if (batchIds.size === 0 || batchWorking || !canDeleteEmail) return
+    deleteEmailsWithUndo(emails.filter((m) => batchIds.has(m.emailId)))
+    setBatchIds(new Set())
+    setBatchMode(false)
   }
 
   const handleCopyCodeDirect = async (e: React.MouseEvent, item: EmailItem) => {

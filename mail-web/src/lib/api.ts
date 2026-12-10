@@ -139,9 +139,10 @@ async function request<T>(
     params?: Record<string, string | number | boolean | undefined | null>
     body?: unknown
     silent?: boolean
+    keepalive?: boolean
   } = {}
 ): Promise<T> {
-  const { method = 'GET', params, body, silent = false } = options
+  const { method = 'GET', params, body, silent = false, keepalive } = options
   const url = new URL(`${BASE_URL}${path}`, window.location.origin)
 
   if (params) {
@@ -168,6 +169,7 @@ async function request<T>(
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    keepalive,
   })
 
   if (!resp.ok) {
@@ -247,10 +249,11 @@ export const api = {
       body: { accountId },
     }),
 
-  deleteAccount: (accountId: number) =>
+  deleteAccount: (accountId: number, opts?: { keepalive?: boolean }) =>
     request('/account/delete', {
       method: 'DELETE',
       params: { accountId },
+      keepalive: opts?.keepalive,
     }),
 
   listMailShares: (accountId: number) =>
@@ -315,10 +318,11 @@ export const api = {
       silent: true,
     }),
 
-  deleteEmails: (emailIds: number[]) =>
+  deleteEmails: (emailIds: number[], opts?: { keepalive?: boolean }) =>
     request('/email/delete', {
       method: 'DELETE',
       params: { emailIds: emailIds.join(',') },
+      keepalive: opts?.keepalive,
     }),
 
   sendEmail: (payload: {

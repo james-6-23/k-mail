@@ -1399,6 +1399,22 @@ html[data-style='crispStudio'] .mailbox-card[data-active='true'] {
   backdrop-filter: blur(28px) saturate(190%);
 }
 
+.app-toaster[data-sonner-toaster] [data-sonner-toast] [data-button][data-action] {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-accent);
+  background: var(--c-accent-soft);
+  border: 1px solid var(--glass-border-strong);
+  transition: filter 0.15s ease;
+}
+
+.app-toaster[data-sonner-toaster] [data-sonner-toast] [data-button][data-action]:hover {
+  filter: brightness(0.95);
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .app-topbar,
   .glass-island,
