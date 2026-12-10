@@ -1267,7 +1267,8 @@ html[data-style='crispStudio'] .mailbox-card[data-active='true'] {
 }
 
 /* Sonner 毛玻璃通知定制 */
-.app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
+.app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled='true'],
+.app-toaster[data-sonner-toaster] .mail-toast {
   border-radius: 14px !important;
   font-size: 12.5px !important;
   color: var(--c-fg) !important;

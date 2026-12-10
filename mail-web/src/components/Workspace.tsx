@@ -86,6 +86,7 @@ import {
   DropdownTrigger,
 } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
+import { showMailToast } from '@/components/MailToast'
 import { ComposeModal, CreateMailboxModal } from '@/components/Modals'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
@@ -489,12 +490,7 @@ export function Workspace({
                 const existing = new Set(prev.map((m) => m.emailId))
                 const fresh = latest.filter((m) => !existing.has(m.emailId))
                 if (fresh.length === 0) return prev
-                const first = fresh[0]
-                toast.info(
-                  first.code
-                    ? `${first.subject || t('noSubject')} · ${t('codeLabel')}: ${first.code}`
-                    : `${first.name || first.sendEmail}: ${first.subject || t('noSubject')}`
-                )
+                showMailToast(fresh[0], lang)
                 return [...fresh, ...prev]
               })
             } else {
@@ -516,7 +512,7 @@ export function Workspace({
     activeAccount.accountId,
     activeAccount.allReceive,
     loadEmails,
-    t,
+    lang,
   ])
 
   const handleSelectEmail = useCallback(
