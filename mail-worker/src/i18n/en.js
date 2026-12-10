@@ -10,6 +10,7 @@ const en = {
 	isRegAccount: 'This Email is already registered',
 	accountLimit: 'Email address limit reached',
 	delMyAccount: 'Cannot delete your own email',
+	tempMyAccount: 'Primary account cannot be set as temporary',
 	noUserAccount: 'This email does not belong to the current user',
 	notOwner: 'You can only add an alias to your own email',
 	usernameLengthLimit: 'Username length exceeds the limit',

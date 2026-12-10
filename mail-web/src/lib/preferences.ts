@@ -283,6 +283,7 @@ export interface UiPreferences {
   mailSplitWidth: number
   mailStackedHeight: number
   mailboxRailOpen: boolean
+  mailboxRailWidth: number
   uiDensity: UiDensityPref
   fontScale: FontScalePref
   readerTheme: ReaderThemePref
@@ -300,6 +301,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   mailSplitWidth: 348,
   mailStackedHeight: 260,
   mailboxRailOpen: true,
+  mailboxRailWidth: 248,
   uiDensity: 'comfortable',
   fontScale: 'default',
   readerTheme: 'auto',
@@ -352,6 +354,10 @@ function normalizePreferences(raw: unknown): UiPreferences {
     typeof obj.mailStackedHeight === 'number' && Number.isFinite(obj.mailStackedHeight)
       ? Math.max(170, Math.min(440, Math.round(obj.mailStackedHeight)))
       : DEFAULT_UI_PREFERENCES.mailStackedHeight
+  const railWidth =
+    typeof obj.mailboxRailWidth === 'number' && Number.isFinite(obj.mailboxRailWidth)
+      ? Math.max(208, Math.min(340, Math.round(obj.mailboxRailWidth)))
+      : DEFAULT_UI_PREFERENCES.mailboxRailWidth
 
   return {
     visualStyle: VALID_VISUAL_STYLES.has(obj.visualStyle as VisualStylePref)
@@ -383,6 +389,7 @@ function normalizePreferences(raw: unknown): UiPreferences {
       typeof obj.mailboxRailOpen === 'boolean'
         ? obj.mailboxRailOpen
         : DEFAULT_UI_PREFERENCES.mailboxRailOpen,
+    mailboxRailWidth: railWidth,
     uiDensity: VALID_DENSITIES.has(obj.uiDensity as UiDensityPref)
       ? (obj.uiDensity as UiDensityPref)
       : DEFAULT_UI_PREFERENCES.uiDensity,

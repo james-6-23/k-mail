@@ -345,7 +345,12 @@ const accountService = {
 			throw new BizError(t('noUserAccount'));
 		}
 
+		const userRow = await userService.selectById(c, userId);
 		const expireTime = tempMailUtils.calcExpireTime(ttlMinutes);
+		if (expireTime && userRow && accountRow.email.toLowerCase() === userRow.email.toLowerCase()) {
+			throw new BizError(t('tempMyAccount'));
+		}
+
 		const updated = await orm(c)
 			.update(account)
 			.set({
@@ -379,6 +384,15 @@ const accountService = {
 			const affectedUserIds = new Set();
 			for (const row of expiredList) {
 				try {
+					const ownerRow = await userService.selectByIdIncludeDel(c, row.userId);
+					if (ownerRow && ownerRow.email && row.email.toLowerCase() === ownerRow.email.toLowerCase()) {
+						await orm(c)
+							.update(account)
+							.set({ expireTime: null, isTemp: accountConst.isTemp.NO })
+							.where(eq(account.accountId, row.accountId))
+							.run();
+						continue;
+					}
 					await this.physicsDelete(c, { accountId: row.accountId });
 					affectedUserIds.add(row.userId);
 				} catch (e) {

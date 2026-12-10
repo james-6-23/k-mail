@@ -189,6 +189,85 @@ export function fuzzyMatch(text: string, query: string): { indices: number[]; sc
   return { indices: [...hits].sort((a, b) => a - b), score }
 }
 
+const SQUIRCLE_GRADIENTS = [
+  'bg-gradient-to-br from-sky-500/18 via-blue-500/14 to-indigo-500/20 text-blue-700 ring-1 ring-blue-500/20 dark:from-sky-400/22 dark:to-indigo-500/25 dark:text-sky-200 dark:ring-sky-400/25',
+  'bg-gradient-to-br from-emerald-500/18 via-teal-500/14 to-cyan-500/20 text-emerald-700 ring-1 ring-emerald-500/20 dark:from-emerald-400/22 dark:to-teal-500/25 dark:text-emerald-200 dark:ring-emerald-400/25',
+  'bg-gradient-to-br from-violet-500/18 via-purple-500/14 to-fuchsia-500/18 text-violet-700 ring-1 ring-violet-500/20 dark:from-violet-400/22 dark:to-purple-500/25 dark:text-violet-200 dark:ring-violet-400/25',
+  'bg-gradient-to-br from-amber-500/20 via-orange-500/14 to-yellow-500/18 text-amber-800 ring-1 ring-amber-500/22 dark:from-amber-400/22 dark:to-orange-500/24 dark:text-amber-200 dark:ring-amber-400/25',
+  'bg-gradient-to-br from-rose-500/18 via-pink-500/14 to-orange-500/16 text-rose-700 ring-1 ring-rose-500/20 dark:from-rose-400/22 dark:to-pink-500/24 dark:text-rose-200 dark:ring-rose-400/25',
+  'bg-gradient-to-br from-cyan-500/18 via-sky-500/14 to-blue-500/18 text-cyan-800 ring-1 ring-cyan-500/20 dark:from-cyan-400/22 dark:to-sky-500/24 dark:text-cyan-200 dark:ring-cyan-400/25',
+]
+
+export function getMailboxSquircleTone(seed?: string | null): string {
+  const str = seed || 'k'
+  let hash = 0
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) | 0
+  }
+  return SQUIRCLE_GRADIENTS[Math.abs(hash) % SQUIRCLE_GRADIENTS.length]
+}
+
+/**
+ * 提取智能双字母邮箱缩写：
+ * - "sunny-fox-127" -> "SF"
+ * - "neat-wren-005" -> "NW"
+ * - "swift-9962"    -> "SW"
+ * - "admin"         -> "AD"
+ */
+export function getMailboxMonogram(localPart?: string | null): string {
+  const clean = (localPart || '').trim()
+  if (!clean) return '?'
+  const alphaSegments = clean
+    .split(/[-._+]+/)
+    .map((s) => s.replace(/[^a-zA-Z]/g, ''))
+    .filter(Boolean)
+  if (alphaSegments.length >= 2) {
+    return (alphaSegments[0][0] + alphaSegments[1][0]).toUpperCase()
+  }
+  if (alphaSegments.length === 1 && alphaSegments[0].length >= 2) {
+    return alphaSegments[0].slice(0, 2).toUpperCase()
+  }
+  return clean.slice(0, 2).toUpperCase()
+}
+
+export function getRemainingProgress(
+  expireTime?: string | null,
+  createTime?: string | null
+): {
+  percent: number
+  tone: 'healthy' | 'warning' | 'urgent' | 'expired'
+} | null {
+  if (!expireTime) return null
+  const exp = dayjs.utc(expireTime)
+  if (!exp.isValid()) return null
+  const now = dayjs.utc()
+  const remSec = exp.diff(now, 'second')
+  if (remSec <= 0) {
+    return { percent: 100, tone: 'expired' }
+  }
+
+  let totalSec = 0
+  if (createTime) {
+    const crt = dayjs.utc(createTime)
+    if (crt.isValid()) {
+      const span = exp.diff(crt, 'second')
+      if (span > 0 && remSec <= span) {
+        totalSec = span
+      }
+    }
+  }
+  if (!totalSec) {
+    if (remSec <= 3600) totalSec = 3600
+    else if (remSec <= 86400) totalSec = 86400
+    else totalSec = 7 * 86400
+  }
+
+  const percent = Math.max(5, Math.min(100, Math.round((remSec / totalSec) * 100)))
+  const tone =
+    remSec < 900 ? 'urgent' : remSec < 7200 ? 'warning' : 'healthy'
+  return { percent, tone }
+}
+
 export function formatBytes(bytes: number): string {
   if (!bytes) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB']

@@ -1128,6 +1128,144 @@ html[data-style='crispStudio'] .seg-item {
   box-shadow: var(--s-card);
 }
 
+/* 多邮箱侧栏磨砂胶囊搜索框 */
+.mailbox-search-pill {
+  height: 31px;
+  width: 100%;
+  border-radius: 10px;
+  padding-left: 30px;
+  padding-right: 26px;
+  font-size: 12px;
+  color: var(--c-fg);
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 1px 2px rgba(15, 23, 42, 0.03);
+  transition: all 150ms ease;
+}
+
+.mailbox-search-pill::placeholder {
+  color: var(--c-fg-3);
+}
+
+.mailbox-search-pill:focus {
+  outline: none;
+  background: rgba(255, 255, 255, 0.94);
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 3px var(--c-accent-soft);
+}
+
+.dark .mailbox-search-pill {
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.dark .mailbox-search-pill:focus {
+  background: rgba(255, 255, 255, 0.095);
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 3px var(--c-accent-soft);
+}
+
+html[data-style='crispStudio'] .mailbox-search-pill {
+  background: var(--c-surface);
+  border: 1px solid var(--c-line-strong);
+  box-shadow: none;
+}
+
+/* 多邮箱侧栏项目卡片 */
+.mailbox-card {
+  position: relative;
+  border-radius: 13px;
+  border: 1px solid transparent;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 120ms ease;
+}
+
+.mailbox-card:hover {
+  background: rgba(255, 255, 255, 0.56);
+  border-color: rgba(15, 23, 42, 0.065);
+}
+
+.dark .mailbox-card:hover {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.mailbox-card[data-active='true'] {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: color-mix(in oklab, var(--c-accent) 34%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 3px 12px -4px var(--c-accent-glow),
+    0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.dark .mailbox-card[data-active='true'] {
+  background: rgba(255, 255, 255, 0.095);
+  border-color: color-mix(in oklab, var(--c-accent) 42%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 4px 16px -5px rgba(0, 0, 0, 0.5);
+}
+
+html[data-style='crispStudio'] .mailbox-card:hover {
+  background: var(--c-surface);
+  border-color: var(--c-line);
+}
+
+html[data-style='crispStudio'] .mailbox-card[data-active='true'] {
+  background: var(--c-surface);
+  border-color: color-mix(in oklab, var(--c-accent) 45%, var(--c-line));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+/* 纵向半透明侧栏渐隐滚动提示 (Scroll-driven Fade Mask) */
+@property --mb-fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --mb-fade-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes mb-reveal-top {
+  to {
+    --mb-fade-top: 18px;
+  }
+}
+
+@keyframes mb-hide-bottom {
+  from {
+    --mb-fade-bottom: 20px;
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  .mailbox-scroll-fade {
+    scroll-padding-block: 18px;
+    -webkit-mask:
+      linear-gradient(#000, #000) no-clip subtract,
+      linear-gradient(to bottom, #000, transparent) 0 0 / 100% var(--mb-fade-top) no-repeat no-clip,
+      linear-gradient(to bottom, transparent, #000) 0 100% / 100% var(--mb-fade-bottom) no-repeat no-clip;
+    mask:
+      linear-gradient(#000, #000) no-clip subtract,
+      linear-gradient(to bottom, #000, transparent) 0 0 / 100% var(--mb-fade-top) no-repeat no-clip,
+      linear-gradient(to bottom, transparent, #000) 0 100% / 100% var(--mb-fade-bottom) no-repeat no-clip;
+    animation: mb-reveal-top linear both, mb-hide-bottom linear both;
+    animation-timeline: scroll(self block);
+    animation-range: 0 20px, calc(100% - 20px) 100%;
+  }
+}
+
 /* Sonner 毛玻璃通知定制 */
 .app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
   border-radius: 14px !important;

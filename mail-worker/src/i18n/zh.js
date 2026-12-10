@@ -10,6 +10,7 @@ const zh = {
 	isRegAccount: '该邮箱已被注册',
 	accountLimit: '添加邮箱数量到达限制',
 	delMyAccount: '不可以删除自己的邮箱',
+	tempMyAccount: '主邮箱不允许设置为临时邮箱',
 	noUserAccount: '该邮箱不属于当前用户',
 	notOwner: '只能在自己的邮箱上添加别名',
 	usernameLengthLimit: '用户名长度超出限制',

@@ -203,6 +203,18 @@ export const api = {
       body: { accountId, ttlMinutes },
     }),
 
+  setAccountTop: (accountId: number) =>
+    request('/account/setAsTop', {
+      method: 'PUT',
+      body: { accountId },
+    }),
+
+  setAccountAllReceive: (accountId: number) =>
+    request('/account/setAllReceive', {
+      method: 'PUT',
+      body: { accountId },
+    }),
+
   deleteAccount: (accountId: number) =>
     request('/account/delete', {
       method: 'DELETE',
