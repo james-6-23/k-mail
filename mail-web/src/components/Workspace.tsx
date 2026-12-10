@@ -21,6 +21,7 @@ import {
   Infinity as InfinityIcon,
   Layers,
   LayoutList,
+  Link2,
   Loader2,
   Moon,
   MoreHorizontal,
@@ -88,6 +89,7 @@ import {
   MailTable,
 } from '@/components/MailTable'
 import { ComposeModal, CreateMailboxModal } from '@/components/Modals'
+import { ShareInboxModal } from '@/components/ShareInboxModal'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
 import { Checkbox, LoadingBlock } from '@/components/admin/kit'
@@ -202,6 +204,7 @@ export function Workspace({
   const canAddAccount =
     hasPerm('account:add') && config.addEmail === 0 && config.manyEmail === 0
   const canDeleteAccount = hasPerm('account:delete')
+  const canShareAccount = hasPerm('account:share')
   const canDeleteEmail = hasPerm('email:delete')
   const canSendEmail = hasPerm('email:send') && config.send === 0
 
@@ -234,6 +237,8 @@ export function Workspace({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [composeOpen, setComposeOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [shareAccount, setShareAccount] = useState<AccountItem | null>(null)
   const [view, setView] = useState<WorkspaceView>(readViewFromHash)
   const [sysSection, setSysSection] = useState<SysSettingSectionId>(readSysSectionFromHash)
   const [sysMenuOpen, setSysMenuOpen] = useState<boolean>(
@@ -1495,6 +1500,18 @@ export function Workspace({
                               <span>{t('copyAddress')}</span>
                             </DropdownItem>
 
+                            {canShareAccount && (
+                              <DropdownItem
+                                onSelect={() => {
+                                  setShareAccount(acc)
+                                  setShareOpen(true)
+                                }}
+                              >
+                                <Link2 className="h-4 w-4 text-fg-3" />
+                                <span>{t('shareInbox')}</span>
+                              </DropdownItem>
+                            )}
+
                             <DropdownItem onSelect={() => handleToggleAllReceive(acc)}>
                               <Layers
                                 className={cn(
@@ -2682,6 +2699,13 @@ export function Workspace({
           setTab('inbox')
           setView('mail')
         }}
+      />
+
+      <ShareInboxModal
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        account={shareAccount}
+        lang={lang}
       />
 
       <ComposeModal

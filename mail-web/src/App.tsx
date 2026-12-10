@@ -6,25 +6,32 @@ import { type Lang } from '@/lib/i18n'
 import { ThemeProvider, useTheme } from '@/lib/theme'
 import { LoginScreen } from '@/components/LoginScreen'
 import { Workspace } from '@/components/Workspace'
+import { SharedInboxPage } from '@/components/SharedInboxPage'
 import { SiteNoticeHost, showSiteNotice } from '@/components/auth/SiteNotice'
 import { discardOAuthCallback } from '@/components/auth/oauth'
 
-function AppShell() {
-  const { isDark } = useTheme()
+function useLang() {
   const [lang, setLangState] = useState<Lang>(() => {
     const saved = localStorage.getItem('kmail_lang')
     if (saved === 'zh' || saved === 'en') return saved
     return navigator.language.startsWith('zh') ? 'zh' : 'en'
   })
 
-  const [booting, setBooting] = useState(true)
-  const [config, setConfig] = useState<WebsiteConfig | null>(null)
-  const [user, setUser] = useState<UserInfo | null>(null)
-
-  const handleChangeLang = useCallback((next: Lang) => {
+  const setLang = useCallback((next: Lang) => {
     setLangState(next)
     localStorage.setItem('kmail_lang', next)
   }, [])
+
+  return [lang, setLang] as const
+}
+
+function AppShell() {
+  const { isDark } = useTheme()
+  const [lang, handleChangeLang] = useLang()
+
+  const [booting, setBooting] = useState(true)
+  const [config, setConfig] = useState<WebsiteConfig | null>(null)
+  const [user, setUser] = useState<UserInfo | null>(null)
 
   const bootstrap = useCallback(async () => {
     setBooting(true)
@@ -132,10 +139,20 @@ function AppShell() {
   )
 }
 
-export default function App() {
+// 分享收件箱页：免登录，不走登录态初始化。
+function ShareShell() {
+  const { isDark } = useTheme()
+  const [lang, setLang] = useLang()
+
   return (
-    <ThemeProvider>
-      <AppShell />
-    </ThemeProvider>
+    <>
+      <Toaster position="top-center" theme={isDark ? 'dark' : 'light'} className="app-toaster" closeButton richColors />
+      <SharedInboxPage lang={lang} onToggleLang={() => setLang(lang === 'zh' ? 'en' : 'zh')} />
+    </>
   )
+}
+
+export default function App() {
+  const isSharePage = window.location.pathname.replace(/\/+$/, '') === '/share'
+  return <ThemeProvider>{isSharePage ? <ShareShell /> : <AppShell />}</ThemeProvider>
 }

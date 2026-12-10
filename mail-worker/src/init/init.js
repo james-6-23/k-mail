@@ -3,6 +3,7 @@ import userService from '../service/user-service';
 import securityRateLimit from '../service/security-rate-limit-service';
 import cryptoUtils from '../utils/crypto-utils';
 import { isSecureSecret } from '../utils/secret-policy';
+import mailShareService from '../service/mail-share-service';
 
 const dbInit = {
 	async init(c) {
@@ -34,10 +35,25 @@ const dbInit = {
 		await this.v3_5DB(c);
 		await this.v3_6DB(c);
 		await this.v3_7DB(c);
+		await this.v3_8DB(c);
 		await securityRateLimit.ensure(c);
 		await userService.initAdmin(c);
 		await settingService.refresh(c);
 		return c.text('success');
+	},
+
+	// 邮箱分享：建表，并在权限树里加「邮箱分享 / 分享收件箱」。按名称和 perm_key 判断是否已存在，不占用固定 perm_id。
+	async v3_8DB(c) {
+		await mailShareService.ensure(c);
+		await c.env.db.batch([
+			c.env.db.prepare(`INSERT INTO perm (name, perm_key, pid, type, sort)
+				SELECT '邮箱分享', NULL, 0, 0, 0.5
+				WHERE NOT EXISTS (SELECT 1 FROM perm WHERE name = '邮箱分享' AND pid = 0)`),
+			c.env.db.prepare(`INSERT INTO perm (name, perm_key, pid, type, sort)
+				SELECT '分享收件箱', 'account:share',
+					(SELECT perm_id FROM perm WHERE name = '邮箱分享' AND pid = 0 ORDER BY perm_id LIMIT 1), 2, 0
+				WHERE NOT EXISTS (SELECT 1 FROM perm WHERE perm_key = 'account:share')`)
+		]);
 	},
 
 	async v3_7DB(c) {

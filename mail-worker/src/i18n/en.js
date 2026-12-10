@@ -35,6 +35,9 @@ const en = {
 	resendSeparateAttachments: 'Resend separate sending does not support attachments',
 	pwdLengthLimit: 'Password length exceeds the limit',
 	tooManyAttempts: 'Too many attempts. Please try again in {{msg}} minute(s)',
+	shareUnavailable: 'This share link is no longer available',
+	shareHoursInvalid: 'Validity must be a whole number of hours between 1 and 168',
+	shareLimit: 'You can keep at most {{msg}} active links. Revoke an existing link first',
 	emailLengthLimit: 'Email length exceeds the limit',
 	minEmailPrefix: 'Email must be at least {{msg}} characters',
 	banEmailPrefix: 'Invalid characters in email address',
@@ -109,7 +112,9 @@ const en = {
 		"系统设置": "System Settings",
 		"设置查看": "View Settings",
 		"设置修改": "Change Settings",
-		"发件重置": "Reset Send Count"
+		"发件重置": "Reset Send Count",
+		"邮箱分享": "Mailbox Sharing",
+		"分享收件箱": "Share inbox"
 	}
 };
 

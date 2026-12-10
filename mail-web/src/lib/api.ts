@@ -87,6 +87,37 @@ export interface EmailItem {
   attList?: AttachmentItem[]
 }
 
+export interface MailShareLink {
+  shareId: string
+  createdAt: number
+  expiresAt: number
+}
+
+export interface SharedMailSummary {
+  emailId: number
+  name: string
+  sendEmail: string
+  subject: string
+  code: string
+  toEmail: string
+  createTime: string
+  listText: string
+}
+
+export interface SharedInboxData {
+  email: string
+  expiresAt: number
+  list: SharedMailSummary[]
+  hasMore: boolean
+  nextCursor: number | null
+}
+
+export interface SharedMailContent extends Omit<SharedMailSummary, 'listText'> {
+  content: string | null
+  text: string | null
+  attList: AttachmentItem[]
+}
+
 export class ApiError extends Error {
   code: number
   constructor(message: string, code = 500) {
@@ -221,6 +252,21 @@ export const api = {
       params: { accountId },
     }),
 
+  listMailShares: (accountId: number) =>
+    request<MailShareLink[]>('/mail-share/list', { params: { accountId } }),
+
+  createMailShare: (accountId: number, hours: number) =>
+    request<MailShareLink & { token: string }>('/mail-share/create', {
+      method: 'POST',
+      body: { accountId, hours },
+    }),
+
+  revokeMailShare: (shareId: string) =>
+    request('/mail-share/revoke', {
+      method: 'DELETE',
+      params: { shareId },
+    }),
+
   getEmails: (params: {
     accountId: number
     allReceive?: number
@@ -324,4 +370,33 @@ export function getAssetUrl(key: string): string {
   if (key.startsWith('http://') || key.startsWith('https://')) return key
   const base = BASE_URL.replace(/\/api\/?$/, '')
   return `${base}/oss/${key.replace(/^\/+/, '')}`
+}
+
+/**
+ * 分享页免登录访问：不带登录 token，不发 Referer；分享 token 放在请求体里。
+ * 失败时抛出 ApiError，code 为 404 表示链接已失效。
+ */
+async function shareRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const resp = await fetch(`${BASE_URL}${path}`, {
+    method: 'POST',
+    credentials: 'omit',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
+    headers: {
+      'Content-Type': 'application/json',
+      'accept-language': localStorage.getItem('kmail_lang') || 'zh',
+    },
+    body: JSON.stringify(body),
+  })
+  if (!resp.ok) throw new ApiError(`HTTP ${resp.status}`, resp.status)
+  const json = await resp.json()
+  if (json.code !== 200) throw new ApiError(json.message || 'Request failed', json.code)
+  return json.data as T
+}
+
+export const shareApi = {
+  read: (token: string, cursor: { before?: number; after?: number } = {}) =>
+    shareRequest<SharedInboxData>('/mail-share/read', { token, ...cursor }),
+  content: (token: string, emailId: number) =>
+    shareRequest<SharedMailContent>('/mail-share/content', { token, emailId }),
 }

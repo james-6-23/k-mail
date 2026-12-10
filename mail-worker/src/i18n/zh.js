@@ -35,6 +35,9 @@ const zh = {
 	resendSeparateAttachments: 'Resend 分开发送不能携带附件',
 	pwdLengthLimit: '密码长度超出限制',
 	tooManyAttempts: '尝试次数过多，请 {{msg}} 分钟后再试',
+	shareUnavailable: '分享链接已失效',
+	shareHoursInvalid: '有效期须为 1～168 的整数小时',
+	shareLimit: '最多同时保留 {{msg}} 个有效链接，请先撤销已有链接',
 	emailLengthLimit: '邮箱长度超出限制',
 	minEmailPrefix: '邮箱名至少{{msg}}位',
 	banEmailPrefix: '邮箱名包含非法字符',
@@ -109,7 +112,9 @@ const zh = {
 		"系统设置": "系统设置",
 		"设置查看": "设置查看",
 		"设置修改": "设置修改",
-		'发件重置': '发件重置'
+		'发件重置': '发件重置',
+		"邮箱分享": "邮箱分享",
+		"分享收件箱": "分享收件箱"
 	}
 }
 
