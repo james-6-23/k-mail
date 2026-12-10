@@ -1,10 +1,11 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Check, ChevronDown, Clock, Loader2, PenSquare, Plus, Search, Send, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Clock, Eraser, Loader2, PenSquare, Plus, Search, Send, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, type AccountItem } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { deleteDrafts, isDraftEmpty, newDraftId, saveDraft, type MailDraft } from '@/lib/drafts'
+import type { ComposePreset } from '@/lib/reply'
 import {
   cn,
   formatClockTime,
@@ -521,6 +522,10 @@ function RecipientInput({
   )
 }
 
+function snapshot(sender: AccountItem | null, recipients: string[], subject: string, body: string) {
+  return JSON.stringify({ s: sender?.accountId ?? null, r: recipients, j: subject, b: body })
+}
+
 export function ComposeModal({
   open,
   onOpenChange,
@@ -529,6 +534,7 @@ export function ComposeModal({
   primaryEmail,
   userId,
   draft,
+  preset,
   lang,
 }: {
   open: boolean
@@ -539,6 +545,8 @@ export function ComposeModal({
   userId: number
   /** 从草稿箱打开时传入，继续编辑该草稿 */
   draft?: MailDraft | null
+  /** 回复等场景的预填内容；未做任何修改就关闭时不存草稿 */
+  preset?: ComposePreset | null
   lang: Lang
 }) {
   const t: T = (k) => getText(lang, k)
@@ -551,6 +559,23 @@ export function ComposeModal({
   const draftIdRef = useRef<string | null>(null)
   // 已发送或已丢弃后，关闭弹窗时不再存草稿
   const finishedRef = useRef(false)
+  const replyToRef = useRef<number | null>(null)
+  const bodyRef = useRef<HTMLTextAreaElement>(null)
+  /** 打开时的内容快照，用来判断是否真的改过 */
+  const baselineRef = useRef('')
+  const autoFillRef = useRef<{ recipients: string[]; subject: string } | null>(null)
+  /** 草稿是否是本次打开后才自动创建的 */
+  const createdHereRef = useRef(false)
+  const saveFailedRef = useRef(false)
+  /** 草稿原来的发件邮箱已不可用（被删除等） */
+  const [missingSender, setMissingSender] = useState<{ email: string; accountId: number } | null>(null)
+  const baselineSenderId = () => {
+    try {
+      return (JSON.parse(baselineRef.current) as { s: number | null }).s
+    } catch {
+      return null
+    }
+  }
 
   const senderOptions = useMemo(() => {
     const list = accounts.length ? accounts : fromAccount ? [fromAccount] : []
@@ -560,55 +585,136 @@ export function ComposeModal({
   const latest = useRef({ fromAccount, senderOptions })
   latest.current = { fromAccount, senderOptions }
 
-  // 每次打开：有草稿就载入草稿，否则以当前选中的邮箱作为发件人开一封新邮件
+  // 每次打开：有草稿就载入草稿，有预填（如回复）就用预填，否则以当前选中的邮箱开一封新邮件。
+  // 同时记下打开时的内容作为基准，之后只有真正改过才会自动保存或提示「已存入草稿箱」
   useEffect(() => {
     if (!open) return
     finishedRef.current = false
+    createdHereRef.current = false
+    saveFailedRef.current = false
     const { fromAccount: current, senderOptions: options } = latest.current
+    replyToRef.current = null
+    setMissingSender(null)
+
+    let initial: { sender: AccountItem | null; recipients: string[]; subject: string; body: string }
     if (draft) {
       draftIdRef.current = draft.id
-      setSender(options.find((a) => a.accountId === draft.accountId) || current)
-      setRecipients(draft.recipients)
-      setSubject(draft.subject)
-      setBody(draft.body)
+      replyToRef.current = draft.replyToEmailId ?? null
+      const original = options.find((a) => a.accountId === draft.accountId)
+      // 原发件邮箱已不可用：临时换成当前邮箱并提示，草稿里记录的发件人保持不变，直到用户自己改
+      if (!original) setMissingSender({ email: draft.fromEmail, accountId: draft.accountId })
+      initial = { sender: original || current, recipients: draft.recipients, subject: draft.subject, body: draft.body }
       setSavedAt(draft.updatedAt)
+    } else if (preset) {
+      draftIdRef.current = null
+      replyToRef.current = preset.replyToEmailId ?? null
+      initial = {
+        sender: options.find((a) => a.accountId === preset.accountId) || current,
+        recipients: preset.recipients,
+        subject: preset.subject,
+        body: preset.body,
+      }
+      setSavedAt(null)
     } else {
       draftIdRef.current = null
-      setSender(current)
-      setRecipients([])
-      setSubject('')
-      setBody('')
+      initial = { sender: current, recipients: [], subject: '', body: '' }
       setSavedAt(null)
     }
-  }, [open, draft])
 
-  const persistDraft = () => {
-    if (!sender) return
-    const content = { recipients, subject, body }
-    if (isDraftEmpty(content)) return
+    baselineRef.current = snapshot(initial.sender, initial.recipients, initial.subject, initial.body)
+    // 回复时自动填好的收件人和主题不算用户写的内容
+    autoFillRef.current = preset && !draft ? { recipients: preset.recipients, subject: preset.subject } : null
+    setSender(initial.sender)
+    setRecipients(initial.recipients)
+    setSubject(initial.subject)
+    setBody(initial.body)
+
+    if (preset && !draft) {
+      // 回复时光标放在引用原文之前
+      const id = window.requestAnimationFrame(() => {
+        const el = bodyRef.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(0, 0)
+        el.scrollTop = 0
+      })
+      return () => window.cancelAnimationFrame(id)
+    }
+  }, [open, draft, preset])
+
+  const isDirty = () => snapshot(sender, recipients, subject, body) !== baselineRef.current
+  /** 是否有值得存草稿的内容：正文有字，或收件人 / 主题是用户自己填的（不是回复时自动带出的） */
+  const hasContent = () => {
+    if (isDraftEmpty({ recipients, subject, body })) return false
+    if (body.trim()) return true
+    const auto = autoFillRef.current
+    if (!auto) return true
+    const ownSubject = subject.trim() !== '' && subject.trim() !== auto.subject.trim()
+    const ownRecipients = recipients.length > 0 && recipients.join('\n') !== auto.recipients.join('\n')
+    return ownSubject || ownRecipients
+  }
+
+  /** 返回是否写入成功；失败时只提示一次，不影响关闭窗口 */
+  const persistDraft = (): boolean => {
+    if (!sender || !hasContent()) return true
     const id = draftIdRef.current || newDraftId()
+    if (!draftIdRef.current) createdHereRef.current = true
     draftIdRef.current = id
     const now = Date.now()
-    saveDraft(userId, { id, accountId: sender.accountId, fromEmail: sender.email, ...content, updatedAt: now })
-    setSavedAt(now)
+    // 用户没换过发件人时，保留草稿原来记录的（已不可用的）发件邮箱
+    const keepOriginal = missingSender && sender.accountId === baselineSenderId()
+    const ok = saveDraft(userId, {
+      id,
+      accountId: keepOriginal ? missingSender.accountId : sender.accountId,
+      fromEmail: keepOriginal ? missingSender.email : sender.email,
+      recipients,
+      subject,
+      body,
+      updatedAt: now,
+      ...(replyToRef.current ? { replyToEmailId: replyToRef.current } : {}),
+    })
+    if (ok) {
+      saveFailedRef.current = false
+      setSavedAt(now)
+    } else if (!saveFailedRef.current) {
+      saveFailedRef.current = true
+      toast.error(t('draftSaveFailed'))
+    }
+    return ok
   }
   const persistRef = useRef(persistDraft)
   persistRef.current = persistDraft
+  const dirtyRef = useRef(isDirty)
+  dirtyRef.current = isDirty
 
-  // 停止输入 0.8 秒后自动保存
+  // 改过内容后停止输入 0.8 秒自动保存
   useEffect(() => {
-    if (!open || finishedRef.current || isDraftEmpty({ recipients, subject, body })) return
+    if (!open || finishedRef.current || !isDirty() || !hasContent()) return
     const timer = window.setTimeout(() => persistRef.current(), 800)
     return () => window.clearTimeout(timer)
   }, [open, sender, recipients, subject, body])
 
-  // 关闭时：有内容就存进草稿箱；内容被清空了就删掉原草稿
+  // 关闭或刷新页面时，把还没来得及自动保存的修改立即存下
+  useEffect(() => {
+    if (!open) return
+    const flush = () => {
+      if (!finishedRef.current && dirtyRef.current()) persistRef.current()
+    }
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  }, [open])
+
+  // 关闭时：没改过就什么都不做；改到没有内容了就删掉草稿；否则存进草稿箱
   function handleOpenChange(next: boolean) {
     if (!next && !finishedRef.current) {
-      if (!isDraftEmpty({ recipients, subject, body })) {
-        persistDraft()
-        toast(t('draftSaved'))
-      } else if (draftIdRef.current) {
+      if (isDirty()) {
+        if (!hasContent()) {
+          if (draftIdRef.current) deleteDrafts(userId, [draftIdRef.current])
+        } else if (persistDraft()) {
+          toast(t('draftSaved'))
+        }
+      } else if (createdHereRef.current && draftIdRef.current) {
+        // 本次打开时自动存下的草稿，又被改回了原样（如回复改了又删掉）
         deleteDrafts(userId, [draftIdRef.current])
       }
     }
@@ -620,6 +726,25 @@ export function ComposeModal({
     if (draftIdRef.current) deleteDrafts(userId, [draftIdRef.current])
     toast(t('draftDiscarded'))
     onOpenChange(false)
+  }
+
+  // 只用于标题显示；发送时以 ref 为准
+  const replyTo = open ? (draft ? draft.replyToEmailId : preset?.replyToEmailId) : undefined
+  // 一键清空正文（如回复时不想保留引用原文），可在提示里撤销
+  function clearBody() {
+    const previous = body
+    if (!previous) return
+    setBody('')
+    bodyRef.current?.focus()
+    toast(t('composeCleared'), {
+      action: {
+        label: t('undo'),
+        onClick: () => {
+          setBody(previous)
+          bodyRef.current?.focus()
+        },
+      },
+    })
   }
 
   const invalid = recipients.filter((r) => !isEmail(r))
@@ -641,6 +766,7 @@ export function ComposeModal({
         subject: subject.trim() || t('noSubject'),
         text: body,
         content: `<div style="white-space:pre-wrap;font-family:sans-serif">${body.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div>`,
+        ...(replyToRef.current ? { sendType: 'reply' as const, emailId: replyToRef.current } : {}),
       })
       toast.success(t('sentSuccess'))
       finishedRef.current = true
@@ -673,18 +799,31 @@ export function ComposeModal({
     <Modal
       open={open}
       onOpenChange={handleOpenChange}
-      title={t('sendTitle')}
+      title={replyTo ? t('replyTitle') : t('sendTitle')}
       icon={<PenSquare className="h-5 w-5" />}
       maxWidth="max-w-2xl"
     >
       <form onSubmit={handleSend} onKeyDown={handleKeyDown}>
+        {missingSender && (
+          <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12.5px] text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              {t('draftSenderMissing')
+                .replace('{old}', missingSender.email)
+                .replace('{now}', sender?.email || '')}
+            </span>
+          </div>
+        )}
         <div className="rounded-2xl border border-line bg-surface/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
           <div className={cn(row, 'relative z-20 rounded-t-2xl focus-within:bg-surface-2/40')}>
             <span className={label}>{t('from')}</span>
             <SenderCombobox
               accounts={senderOptions}
               value={sender}
-              onChange={setSender}
+              onChange={(next) => {
+                setSender(next)
+                setMissingSender(null)
+              }}
               primaryEmail={primaryEmail}
               lang={lang}
               t={t}
@@ -720,15 +859,29 @@ export function ComposeModal({
 
           <div className="relative">
             <textarea
+              ref={bodyRef}
               value={body}
               onChange={(e) => setBody(e.target.value)}
               placeholder={t('bodyPlaceholder')}
               rows={10}
-              className="block w-full resize-none rounded-b-2xl bg-transparent px-3.5 pb-7 pt-3 text-[13.5px] leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none"
+              className="block w-full resize-none rounded-b-2xl bg-transparent px-3.5 pb-9 pt-3 text-[13.5px] leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none"
             />
-            <span className="pointer-events-none absolute bottom-2 right-3.5 font-mono text-[10.5px] tabular-nums text-fg-3">
-              {t('composeChars').replace('{n}', String(body.length))}
-            </span>
+            <div className="absolute bottom-1.5 right-3 flex items-center gap-2">
+              {body && (
+                <button
+                  type="button"
+                  onClick={clearBody}
+                  title={t('composeClear')}
+                  className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer"
+                >
+                  <Eraser className="h-3 w-3" />
+                  {t('composeClear')}
+                </button>
+              )}
+              <span className="pointer-events-none font-mono text-[10.5px] tabular-nums text-fg-3">
+                {t('composeChars').replace('{n}', String(body.length))}
+              </span>
+            </div>
           </div>
         </div>
 

@@ -8,12 +8,16 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Clock,
   FileText,
+  Inbox,
   KeyRound,
   Link2,
   MailOpen,
+  Maximize2,
   Moon,
   Paperclip,
+  Reply,
   Sun,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -31,7 +35,7 @@ import {
   getInitials,
   htmlToPlainText,
 } from '@/lib/utils'
-import { Button } from '@/components/ui'
+import { Button, Modal } from '@/components/ui'
 import { ShadowHtml } from '@/components/ShadowHtml'
 
 const ROUNDED_STAR_PATH =
@@ -127,6 +131,8 @@ export interface EmailDetailProps {
   /** 不传则不显示星标按钮 */
   onToggleStar?: (email: EmailItem) => void
   onDelete: (email: EmailItem) => void
+  /** 不传则不显示回复按钮（例如没有发件权限时） */
+  onReply?: (email: EmailItem) => void
 }
 
 export function EmailDetail({
@@ -137,6 +143,7 @@ export function EmailDetail({
   alwaysShowBack = false,
   onToggleStar,
   onDelete,
+  onReply,
 }: EmailDetailProps) {
   const t = (k: Parameters<typeof getText>[1]) => getText(lang, k)
   const { isDark } = useTheme()
@@ -150,12 +157,14 @@ export function EmailDetail({
   const [copiedSender, setCopiedSender] = useState(false)
   const [copiedBody, setCopiedBody] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
+  const [expanded, setExpanded] = useState(false)
 
   useEffect(() => {
     setCopiedCode(false)
     setCopiedSender(false)
     setCopiedBody(false)
     setCopiedLink(false)
+    setExpanded(false)
     setPaperOverride(null)
   }, [email?.emailId])
 
@@ -226,6 +235,15 @@ export function EmailDetail({
     }
   }
 
+  const bodyContent =
+    email.content && viewMode === 'html' ? (
+      <ShadowHtml html={email.content} forcePaper={effectivePaper} />
+    ) : (
+      <pre className="whitespace-pre-wrap break-words font-sans text-[13.5px] leading-relaxed text-fg">
+        {plainText || '(Empty)'}
+      </pre>
+    )
+
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-8 pt-3.5 sm:px-5">
@@ -236,71 +254,79 @@ export function EmailDetail({
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           className="mx-auto flex max-w-4xl flex-col gap-3"
         >
-          {/* 1. ModelProbe 风格顶部站点/发件人概览卡片 */}
+          {/* 1. 邮件头：主题与发件人占满整行，收件信息与操作按钮放在底部工具栏 */}
           <div className="surface-card p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex min-w-0 flex-1 items-start gap-3">
-                {onBack && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={onBack}
-                    className={cn('-ml-1.5 h-8 w-8 shrink-0', !alwaysShowBack && 'lg:hidden')}
-                  >
-                    <ArrowLeft className="h-4 w-4" />
-                  </Button>
-                )}
-
-                <div
-                  className={cn(
-                    'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold shadow-sm',
-                    getAvatarTone(email.sendEmail)
-                  )}
+            <div className="flex items-start gap-3">
+              {onBack && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={onBack}
+                  className={cn('-ml-1.5 h-8 w-8 shrink-0', !alwaysShowBack && 'lg:hidden')}
                 >
-                  {getInitials(email.name, email.sendEmail)}
-                </div>
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              )}
 
-                <div className="min-w-0 flex-1">
-                  <h1 className="text-[15.5px] font-semibold leading-snug tracking-tight text-fg">
-                    {email.subject || t('noSubject')}
-                  </h1>
-
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                    <span className="font-medium text-fg">{email.name || email.sendEmail}</span>
-                    <button
-                      type="button"
-                      onClick={handleCopySender}
-                      title={t('copyAddress')}
-                      className="group inline-flex max-w-full items-center gap-1 rounded-md bg-surface-2/80 px-1.5 py-0.5 font-mono text-[11px] text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer"
-                    >
-                      <span className="truncate">{email.sendEmail}</span>
-                      {copiedSender ? (
-                        <Check className="h-3 w-3 shrink-0 text-emerald-500" />
-                      ) : (
-                        <Copy className="h-2.5 w-2.5 shrink-0 opacity-60 group-hover:opacity-100" />
-                      )}
-                    </button>
-                  </div>
-
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-fg-3">
-                    <span>
-                      {t('to')} <span className="font-mono text-fg-2">{email.toEmail}</span>
-                    </span>
-                    <span className="opacity-40">·</span>
-                    <span className="font-mono tabular-nums">
-                      {formatFullDate(email.createTime)}
-                    </span>
-                  </div>
-                </div>
+              <div
+                className={cn(
+                  'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold shadow-sm',
+                  getAvatarTone(email.sendEmail)
+                )}
+              >
+                {getInitials(email.name, email.sendEmail)}
               </div>
 
-              {/* 右上角胶囊操作组 (ModelProbe 对比/导出/星标操作组同款) */}
-              <div className="flex shrink-0 items-center gap-1.5">
-                {email.code && (
-                  <Button variant="primary" size="sm" onClick={handleCopyCode} className="gap-1.5">
-                    {copiedCode ? <Check className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}
-                    <span className="font-mono font-semibold">{email.code}</span>
-                  </Button>
+              <div className="min-w-0 flex-1">
+                <h1 className="break-words text-[16px] font-semibold leading-snug tracking-tight text-fg">
+                  {email.subject || t('noSubject')}
+                </h1>
+                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
+                  {email.name && <span className="font-medium text-fg">{email.name}</span>}
+                  <button
+                    type="button"
+                    onClick={handleCopySender}
+                    title={t('copyAddress')}
+                    className="group inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-surface-2/80 px-1.5 py-0.5 font-mono text-[11px] text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer"
+                  >
+                    <span className="truncate">{email.sendEmail}</span>
+                    {copiedSender ? (
+                      <Check className="h-3 w-3 shrink-0 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-2.5 w-2.5 shrink-0 opacity-60 group-hover:opacity-100" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-line pt-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-fg-3">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <Inbox className="h-3.5 w-3.5 shrink-0" />
+                  <span className="shrink-0">{t('to')}</span>
+                  <span className="truncate font-mono text-fg-2">{email.toEmail}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                  <span className="font-mono tabular-nums">{formatFullDate(email.createTime)}</span>
+                </span>
+              </div>
+
+              <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                {onReply && email.type === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onReply(email)}
+                    title={t('reply')}
+                    className="group rc-pill-btn h-8 w-8 p-0 text-xs sm:w-auto sm:px-3 sm:text-[12.5px]"
+                  >
+                    <Reply
+                      className="h-[14.5px] w-[14.5px] text-fg-2 transition-colors duration-150 group-hover:text-fg"
+                      strokeWidth={1.8}
+                    />
+                    <span className="sr-only sm:not-sr-only">{t('reply')}</span>
+                  </button>
                 )}
 
                 <button
@@ -528,19 +554,34 @@ export function EmailDetail({
                     ))}
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setExpanded(true)}
+                  title={t('expandPreview')}
+                  aria-label={t('expandPreview')}
+                  className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-full border border-line bg-surface-2/70 text-fg-2 transition-colors hover:text-fg cursor-pointer"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                </button>
               </div>
             </div>
 
-            <div className="p-4 sm:p-5">
-              {email.content && viewMode === 'html' ? (
-                <ShadowHtml html={email.content} forcePaper={effectivePaper} />
-              ) : (
-                <pre className="whitespace-pre-wrap break-words font-sans text-[13.5px] leading-relaxed text-fg">
-                  {plainText || '(Empty)'}
-                </pre>
-              )}
-            </div>
+            <div className="p-4 sm:p-5">{bodyContent}</div>
           </div>
+
+          <Modal
+            open={expanded}
+            onOpenChange={setExpanded}
+            title={email.subject || t('noSubject')}
+            description={email.name ? `${email.name} <${email.sendEmail}>` : email.sendEmail}
+            icon={<MailOpen className="h-5 w-5" />}
+            maxWidth="max-w-5xl"
+          >
+            <div className="-mx-5 -mb-5 max-h-[calc(100dvh-11rem)] overflow-y-auto border-t border-line px-5 py-5">
+              {bodyContent}
+            </div>
+          </Modal>
 
           {/* 4. 附件列表卡片 */}
           {email.attList && email.attList.length > 0 && (

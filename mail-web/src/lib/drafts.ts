@@ -9,10 +9,12 @@ export interface MailDraft {
   subject: string
   body: string
   updatedAt: number
+  /** 回复草稿对应的原邮件 */
+  replyToEmailId?: number
 }
 
 const CHANGE_EVENT = 'kmail-drafts-change'
-const MAX_DRAFTS = 200
+export const MAX_DRAFTS = 200
 
 const storageKey = (userId: number) => `kmail_drafts:${userId}`
 
@@ -28,9 +30,15 @@ export function listDrafts(userId: number): MailDraft[] {
   }
 }
 
-function writeDrafts(userId: number, drafts: MailDraft[]) {
-  localStorage.setItem(storageKey(userId), JSON.stringify(drafts.slice(0, MAX_DRAFTS)))
+/** 写入失败（如浏览器存储空间已满）时返回 false，由调用方提示，不向外抛错 */
+function writeDrafts(userId: number, drafts: MailDraft[]): boolean {
+  try {
+    localStorage.setItem(storageKey(userId), JSON.stringify(drafts.slice(0, MAX_DRAFTS)))
+  } catch {
+    return false
+  }
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: userId }))
+  return true
 }
 
 export function isDraftEmpty(d: Pick<MailDraft, 'recipients' | 'subject' | 'body'>) {
@@ -42,15 +50,15 @@ export function newDraftId() {
 }
 
 /** 新建或覆盖同 id 的草稿，并移到最前 */
-export function saveDraft(userId: number, draft: MailDraft) {
+export function saveDraft(userId: number, draft: MailDraft): boolean {
   const rest = listDrafts(userId).filter((d) => d.id !== draft.id)
-  writeDrafts(userId, [draft, ...rest])
+  return writeDrafts(userId, [draft, ...rest])
 }
 
-export function deleteDrafts(userId: number, ids: string[]) {
-  if (!ids.length) return
+export function deleteDrafts(userId: number, ids: string[]): boolean {
+  if (!ids.length) return true
   const set = new Set(ids)
-  writeDrafts(
+  return writeDrafts(
     userId,
     listDrafts(userId).filter((d) => !set.has(d.id))
   )

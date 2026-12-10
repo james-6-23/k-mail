@@ -95,6 +95,7 @@ import { ComposeModal } from '@/components/ComposeModal'
 import { DraftsPanel } from '@/components/DraftsPanel'
 import { useDrafts, type MailDraft } from '@/lib/drafts'
 import { ShareInboxModal } from '@/components/ShareInboxModal'
+import { buildReplyPreset, type ComposePreset } from '@/lib/reply'
 import { SenderFilter, senderKey, type SenderFilterValue } from '@/components/SenderFilter'
 import { DiceIcon } from '@/components/DiceIcon'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
@@ -283,10 +284,20 @@ export function Workspace({
   const [composeOpen, setComposeOpen] = useState(false)
   const [composeDraft, setComposeDraft] = useState<MailDraft | null>(null)
   const drafts = useDrafts(user.userId)
+  const [composePreset, setComposePreset] = useState<ComposePreset | null>(null)
   const openCompose = useCallback((draft: MailDraft | null = null) => {
     setComposeDraft(draft)
+    setComposePreset(null)
     setComposeOpen(true)
   }, [])
+  const openReply = useCallback(
+    (email: EmailItem) => {
+      setComposeDraft(null)
+      setComposePreset(buildReplyPreset(email, lang))
+      setComposeOpen(true)
+    },
+    [lang]
+  )
   const [shareOpen, setShareOpen] = useState(false)
   const [shareAccount, setShareAccount] = useState<AccountItem | null>(null)
   const [view, setView] = useState<WorkspaceView>(readViewFromHash)
@@ -2956,6 +2967,7 @@ export function Workspace({
                                   onBack={() => setDrawerOpen(false)}
                                   onToggleStar={handleToggleStar}
                                   onDelete={handleDeleteEmail}
+                                  onReply={canSendEmail ? openReply : undefined}
                                 />
                               </motion.div>
                             </>
@@ -3008,6 +3020,7 @@ export function Workspace({
                             onBack={() => setSelectedEmailId(null)}
                             onToggleStar={tab === 'sent' ? undefined : handleToggleStar}
                             onDelete={handleDeleteEmail}
+                            onReply={canSendEmail ? openReply : undefined}
                           />
                         </div>
                       </div>
@@ -3133,6 +3146,7 @@ export function Workspace({
         primaryEmail={user.email}
         userId={user.userId}
         draft={composeDraft}
+        preset={composePreset}
         lang={lang}
       />
 

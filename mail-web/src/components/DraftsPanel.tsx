@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { FileText, HardDrive, PenSquare, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { deleteDrafts, type MailDraft } from '@/lib/drafts'
+import { MAX_DRAFTS, deleteDrafts, type MailDraft } from '@/lib/drafts'
 import { getText, type Lang } from '@/lib/i18n'
 import { cn, formatEmailTime, getMailboxMonogram, getMailboxSquircleTone } from '@/lib/utils'
 import { Button } from '@/components/ui'
@@ -36,6 +36,9 @@ export function DraftsPanel({
       [d.subject, d.body, d.fromEmail, ...d.recipients].some((v) => v.toLowerCase().includes(q))
     )
   }, [drafts, searchQuery])
+
+  // 接近上限时提示：超出后最旧的草稿会被丢弃
+  const nearLimit = drafts.length >= MAX_DRAFTS - 20
 
   const remove = (draft: MailDraft) => {
     deleteDrafts(userId, [draft.id])
@@ -76,9 +79,16 @@ export function DraftsPanel({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-2 pt-3">
-        <span className="inline-flex items-center gap-1.5 text-[11.5px] text-fg-3">
+        <span
+          className={cn(
+            'inline-flex items-center gap-1.5 text-[11.5px]',
+            nearLimit ? 'text-amber-600 dark:text-amber-400' : 'text-fg-3'
+          )}
+          title={t('draftsLocalNote').replace('{n}', String(MAX_DRAFTS))}
+        >
           <HardDrive className="h-3.5 w-3.5" />
           {t('draftLocalHint')}
+          {nearLimit && <span className="tabular-nums">· {drafts.length} / {MAX_DRAFTS}</span>}
         </span>
         <button
           type="button"

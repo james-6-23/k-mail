@@ -350,6 +350,9 @@ export const api = {
     subject: string
     content: string
     text: string
+    /** 回复时传入：服务端据此带上 In-Reply-To / References，让对方邮箱归入同一会话 */
+    sendType?: 'reply'
+    emailId?: number
   }) =>
     request('/email/send', {
       method: 'POST',
