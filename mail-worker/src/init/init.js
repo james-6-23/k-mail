@@ -4,6 +4,7 @@ import securityRateLimit from '../service/security-rate-limit-service';
 import cryptoUtils from '../utils/crypto-utils';
 import { isSecureSecret } from '../utils/secret-policy';
 import mailShareService from '../service/mail-share-service';
+import codeBackfillService from '../service/code-backfill-service';
 
 const dbInit = {
 	async init(c) {
@@ -37,6 +38,12 @@ const dbInit = {
 		await this.v3_7DB(c);
 		await this.v3_8DB(c);
 		await securityRateLimit.ensure(c);
+		// 历史收件补算验证码：部署时先跑一部分，剩下的交给定时任务
+		try {
+			await codeBackfillService.run(c, { limit: 200, maxBatches: 5 });
+		} catch (e) {
+			console.warn(`code backfill skip:${e.message}`);
+		}
 		await userService.initAdmin(c);
 		await settingService.refresh(c);
 		return c.text('success');

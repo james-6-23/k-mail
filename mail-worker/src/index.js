@@ -11,6 +11,7 @@ import { handleWsUpgrade } from './websocket/connect';
 import proxyService from './service/proxy-service';
 import securityRateLimit from './service/security-rate-limit-service';
 import mailShareService from './service/mail-share-service';
+import codeBackfillService from './service/code-backfill-service';
 import { secureResponse } from './security/response-headers';
 export { MailHub } from './websocket/hub'; // Durable Object 必须从 Worker 入口导出
 export default {
@@ -65,5 +66,6 @@ export default {
 		await oauthService.clearNoBindOathUser({ env })
 		await securityRateLimit.cleanup({ env })
 		await mailShareService.cleanup({ env })
+		await codeBackfillService.run({ env }, { limit: 200, maxBatches: 3 }).catch(e => console.warn('code backfill skip:', e.message))
 	},
 };
