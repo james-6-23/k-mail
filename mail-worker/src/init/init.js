@@ -34,7 +34,9 @@ const dbInit = {
 		const stmts = [
 			`ALTER TABLE account ADD COLUMN expire_time TEXT`,
 			`ALTER TABLE account ADD COLUMN is_temp INTEGER NOT NULL DEFAULT 0`,
-			`CREATE INDEX IF NOT EXISTS idx_account_expire_time ON account(expire_time) WHERE expire_time IS NOT NULL`
+			`CREATE INDEX IF NOT EXISTS idx_account_expire_time ON account(expire_time) WHERE expire_time IS NOT NULL`,
+			`UPDATE setting SET title = 'K-Mail' WHERE title = 'Cloud Mail'`,
+			`UPDATE setting SET notice_title = 'K-Mail' WHERE notice_title = 'Cloud Mail'`
 		];
 		for (const sql of stmts) {
 			try {
@@ -375,7 +377,7 @@ const dbInit = {
 						receive INTEGER NOT NULL DEFAULT 0,
 						add_email INTEGER NOT NULL DEFAULT 0,
 						many_email INTEGER NOT NULL DEFAULT 0,
-						title TEXT NOT NULL DEFAULT '',
+						title TEXT NOT NULL DEFAULT 'K-Mail',
 						auto_refresh INTEGER NOT NULL DEFAULT 2,
 						register_verify INTEGER NOT NULL DEFAULT 1,
 						add_email_verify INTEGER NOT NULL DEFAULT 1,
@@ -396,7 +398,7 @@ const dbInit = {
 						reg_key INTEGER NOT NULL DEFAULT 1,
 						reg_verify_count INTEGER NOT NULL DEFAULT 1,
 						add_verify_count INTEGER NOT NULL DEFAULT 1,
-						notice_title TEXT NOT NULL DEFAULT 'Cloud Mail',
+						notice_title TEXT NOT NULL DEFAULT 'K-Mail',
 						notice_content TEXT NOT NULL DEFAULT '',
 						notice_type TEXT NOT NULL DEFAULT 'none',
 						notice_duration INTEGER NOT NULL DEFAULT 0,
@@ -481,11 +483,11 @@ const dbInit = {
 						notice_title, notice_content, notice_type, notice_duration, notice_offset, notice_position, notice_width, notice, no_recipient,
 						login_domain, bucket, region, endpoint, s3_access_key, s3_secret_key
 					)
-					SELECT 0, 0, 0, 0, 'Cloud Mail', 2, 1, 1,
+					SELECT 0, 0, 0, 0, 'K-Mail', 2, 1, 1,
 						'{}', 0, 0.90,
 						'', '', 1, '', 1, '', 0,
 						1, 1, 1,
-						'Cloud Mail', ?, 'none', 0, 0, 'top-right', 340, 0, 1,
+						'K-Mail', ?, 'none', 0, 0, 'top-right', 340, 0, 1,
 						0, '', '', '', '', ''
 					WHERE NOT EXISTS (SELECT 1 FROM setting)
 				`).bind(noticeContent),

@@ -208,19 +208,6 @@ export function DropdownSeparator() {
   return <DropdownMenu.Separator className="mx-1 my-1 h-px bg-line" />
 }
 
-export function Kbd({ children, className }: { children: React.ReactNode; className?: string }) {
-  return (
-    <kbd
-      className={cn(
-        'inline-flex h-5 min-w-5 items-center justify-center rounded-[6px] border border-line-strong bg-surface px-1.5 font-mono text-[10.5px] font-medium text-fg-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_2px_rgba(0,0,0,0.08)]',
-        className
-      )}
-    >
-      {children}
-    </kbd>
-  )
-}
-
 /* ------------------------------------------------------------------ */
 /* Select：项目统一下拉选择，选项较多时自动带搜索                        */
 /* ------------------------------------------------------------------ */

@@ -65,8 +65,9 @@ const zh = {
   mustNotContain: '禁止包含',
   prefixSummary: '至少 {n} 位',
 
-  websiteTitle: '网站标题',
-  changeTitle: '修改标题',
+  websiteTitle: '站点名称',
+  websiteTitleHint: '展示在顶部导航栏、登录页与浏览器标签页（留空默认显示 K-Mail）',
+  changeTitle: '修改站点名称',
   loginBoxOpacity: '登录框透明度',
   loginBoxOpacityHint: '登录框背景的不透明度，0 为完全透明，1 为不透明',
   loginBackground: '登录背景',
@@ -277,8 +278,9 @@ const en: Record<DictKey, string> = {
   mustNotContain: 'Must not contain',
   prefixSummary: 'At least {n}',
 
-  websiteTitle: 'Title',
-  changeTitle: 'Change title',
+  websiteTitle: 'Site Name',
+  websiteTitleHint: 'Displayed in top navigation bar, sign-in screen, and browser tab (defaults to K-Mail)',
+  changeTitle: 'Change site name',
   loginBoxOpacity: 'Login box opacity',
   loginBoxOpacityHint: 'Background opacity of the login box, 0 is transparent and 1 is opaque',
   loginBackground: 'Background',

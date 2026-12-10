@@ -2,7 +2,7 @@ import { sqliteTable, text, integer} from 'drizzle-orm/sqlite-core';
 export const setting = sqliteTable('setting', {
 	register: integer('register').default(0).notNull(),
 	receive: integer('receive').default(0).notNull(),
-	title: text('title').default('').notNull(),
+	title: text('title').default('K-Mail').notNull(),
 	manyEmail: integer('many_email').default(0).notNull(),
 	addEmail: integer('add_email').default(0).notNull(),
 	autoRefresh: integer('auto_refresh').default(2).notNull(),
@@ -27,7 +27,7 @@ export const setting = sqliteTable('setting', {
 	ruleType: integer('rule_type').default(0).notNull(),
 	loginOpacity: integer('login_opacity').default(0.88),
 	resendTokens: text('resend_tokens').default("{}").notNull(),
-	noticeTitle: text('notice_title').default('').notNull(),
+	noticeTitle: text('notice_title').default('K-Mail').notNull(),
 	noticeContent: text('notice_content').default('').notNull(),
 	noticeType: text('notice_type').default('').notNull(),
 	noticeDuration: integer('notice_duration').default(0).notNull(),

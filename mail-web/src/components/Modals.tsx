@@ -14,7 +14,7 @@ import { api, type AccountItem } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import type { ThemeMode } from '@/lib/theme'
 import { cn, TTL_PRESETS } from '@/lib/utils'
-import { Button, Kbd, Modal, Select } from '@/components/ui'
+import { Button, Modal, Select } from '@/components/ui'
 import { useTurnstileGate } from '@/components/auth/useTurnstileGate'
 import type { AddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
 import { authText } from '@/components/auth/texts'
@@ -270,13 +270,6 @@ export function ComposeModal({
     void submitSend()
   }
 
-  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-      e.preventDefault()
-      void submitSend()
-    }
-  }
-
   const lineField =
     'flex items-center gap-3 border-b border-line px-1 py-2.5 transition-colors focus-within:border-accent'
 
@@ -317,27 +310,19 @@ export function ComposeModal({
         <textarea
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          onKeyDown={handleKeyDown}
           placeholder={t('bodyPlaceholder')}
           rows={9}
           className="mt-3 w-full resize-none bg-transparent px-1 text-sm leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none"
         />
 
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5 text-xs text-fg-3">
-            <Kbd>⌘</Kbd>
-            <Kbd>↵</Kbd>
-            <span>{t('send')}</span>
-          </span>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" onClick={() => onOpenChange(false)}>
-              {t('cancel')}
-            </Button>
-            <Button type="submit" variant="primary" disabled={sending || !to.trim()} className="px-5">
-              {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              <span>{sending ? t('sending') : t('send')}</span>
-            </Button>
-          </div>
+        <div className="mt-2 flex items-center justify-end gap-2">
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            {t('cancel')}
+          </Button>
+          <Button type="submit" variant="primary" disabled={sending || !to.trim()} className="px-5">
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            <span>{sending ? t('sending') : t('send')}</span>
+          </Button>
         </div>
       </form>
     </Modal>

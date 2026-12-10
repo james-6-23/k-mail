@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   Columns2,
-  Keyboard,
   Loader2,
   Lock,
   Megaphone,
@@ -43,7 +42,7 @@ import {
   type VisualStylePref,
 } from '@/lib/preferences'
 import { cn, getAvatarTone, getInitials } from '@/lib/utils'
-import { Button, Input, Kbd, Modal } from '@/components/ui'
+import { Button, Input, Modal } from '@/components/ui'
 import {
   MaterialArtwork,
   NavLayoutArtwork,
@@ -67,8 +66,8 @@ const DICT = {
     instantApply: '所有改动毫秒级即时生效',
     secAppearance: '外观工作室',
     secAppearanceDesc: '实时调校液态玻璃折射、12 套流光主题、强调色与导航布局。',
-    secReading: '阅读与快捷键',
-    secReadingDesc: '定制邮件分栏视图形态、富文本信纸底色与全局效率快捷键。',
+    secReading: '阅读与布局',
+    secReadingDesc: '定制邮件工作台分栏视图形态、多邮箱侧栏与富文本信纸底色。',
     secProfile: '账户与安全',
     secProfileDesc: '管理你的用户名、角色配额、登录密码、站点公告与账户注销。',
     resetBtn: '恢复默认外观',
@@ -137,12 +136,6 @@ const DICT = {
     readerThemeDesc: '控制深色主题下 HTML 邮件正文的渲染背景风格',
     readerAuto: '深色柔和卡片',
     readerLight: '始终白底信纸',
-    shortcutsGroup: '全局键盘快捷键',
-    scNextPrev: '在邮件列表中上 / 下切换阅读',
-    scSearch: '快速聚焦顶部邮件搜索框',
-    scRefresh: '立即刷新当前邮箱收件列表',
-    scCompose: '打开写新邮件窗口（需发件权限）',
-    scToggleRail: '展开或收起左侧多邮箱列表栏',
 
     // Profile
     profile: '个人资料',
@@ -180,8 +173,8 @@ const DICT = {
     instantApply: 'Changes apply live in real time',
     secAppearance: 'Appearance Studio',
     secAppearanceDesc: 'Customize Liquid Glass optics, 12 color themes, accent jewels, and navigation layout.',
-    secReading: 'Reading & Shortcuts',
-    secReadingDesc: 'Configure mail split layout, HTML email paper surface, and keyboard shortcuts.',
+    secReading: 'Reading & Layout',
+    secReadingDesc: 'Configure mail workbench split layout, mailbox rail, and HTML email paper surface.',
     secProfile: 'Account & Security',
     secProfileDesc: 'Manage your display name, role quota, password, site announcements, and account.',
     resetBtn: 'Reset Defaults',
@@ -245,12 +238,6 @@ const DICT = {
     readerThemeDesc: 'Choose how HTML email bodies are framed when using dark themes',
     readerAuto: 'Soft Dark Frame',
     readerLight: 'Classic White Paper',
-    shortcutsGroup: 'Keyboard Shortcuts',
-    scNextPrev: 'Navigate next / previous message',
-    scSearch: 'Focus global mail search input',
-    scRefresh: 'Refresh current mailbox messages',
-    scCompose: 'Open compose modal (when permitted)',
-    scToggleRail: 'Toggle left mailbox list rail',
 
     profile: 'Profile',
     username: 'Username',
@@ -434,10 +421,10 @@ export default function AccountSettingsPage({
       id: 'reading',
       label: tt('secReading'),
       subtitle: tt('secReadingDesc'),
-      icon: Keyboard,
+      icon: Columns2,
       squircleClass: 'bg-gradient-to-b from-[#38BDF8] to-[#0284C7]',
       keywords:
-        'mail layout split stacked list html paper shortcut keyboard 分栏 上下 列表 信纸 富文本 快捷键 键盘',
+        'mail layout split stacked list html paper rail 分栏 上下 列表 信纸 富文本 多邮箱侧栏',
     },
     {
       id: 'profile',
@@ -1074,7 +1061,7 @@ export default function AccountSettingsPage({
             )}
 
             {/* ============================================================== */}
-            {/* 分组 2：阅读布局与全局快捷键                                      */}
+            {/* 分组 2：阅读与工作台布局                                          */}
             {/* ============================================================== */}
             {section === 'reading' && (
               <div className="flex flex-col gap-6">
@@ -1149,32 +1136,6 @@ export default function AccountSettingsPage({
                         ))}
                       </div>
                     </div>
-                  </div>
-                </div>
-
-                <div>
-                  <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">
-                    {tt('shortcutsGroup')}
-                  </h3>
-                  <div className="rc-group">
-                    {[
-                      { keys: ['J', 'K'], desc: tt('scNextPrev') },
-                      { keys: ['/', '⌘ K'], desc: tt('scSearch') },
-                      { keys: ['R'], desc: tt('scRefresh') },
-                      { keys: ['C'], desc: tt('scCompose') },
-                      { keys: ['['], desc: tt('scToggleRail') },
-                    ].map((row) => (
-                      <div key={row.desc} className="rc-row">
-                        <span className="text-[13px] text-fg">{row.desc}</span>
-                        <span className="flex items-center gap-1.5">
-                          {row.keys.map((k) => (
-                            <Kbd key={k} className="h-6 px-2 text-[11px]">
-                              {k}
-                            </Kbd>
-                          ))}
-                        </span>
-                      </div>
-                    ))}
                   </div>
                 </div>
               </div>

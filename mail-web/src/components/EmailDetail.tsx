@@ -32,7 +32,7 @@ import {
   getInitials,
   stripHtmlSummary,
 } from '@/lib/utils'
-import { Button, Kbd } from '@/components/ui'
+import { Button } from '@/components/ui'
 import { ShadowHtml } from '@/components/ShadowHtml'
 
 export interface EmailDetailProps {
@@ -97,12 +97,6 @@ export function EmailDetail({
   }, [email])
 
   if (!email) {
-    const shortcuts = [
-      { keys: ['J', 'K'], label: t('shortcutNavigate') },
-      { keys: ['/', '⌘K'], label: t('shortcutSearch') },
-      { keys: ['R'], label: t('refresh') },
-    ]
-
     return (
       <div className="hidden flex-1 select-none flex-col items-center justify-center px-8 text-center lg:flex">
         <div className="relative mb-5">
@@ -114,19 +108,6 @@ export function EmailDetail({
 
         <h3 className="text-[13.5px] font-semibold text-fg">{t('selectEmailHint')}</h3>
         <p className="mt-1 max-w-xs text-xs leading-relaxed text-fg-3">{t('selectEmailSub')}</p>
-
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-          {shortcuts.map((item) => (
-            <div key={item.label} className="flex items-center gap-2 text-xs text-fg-3">
-              <span className="inline-flex items-center gap-1">
-                {item.keys.map((k) => (
-                  <Kbd key={k}>{k}</Kbd>
-                ))}
-              </span>
-              <span>{item.label}</span>
-            </div>
-          ))}
-        </div>
       </div>
     )
   }

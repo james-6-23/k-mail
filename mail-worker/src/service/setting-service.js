@@ -207,7 +207,7 @@ const settingService = {
 
 		return {
 			register: settingRow.register,
-			title: settingRow.title,
+			title: settingRow.title || 'K-Mail',
 			manyEmail: settingRow.manyEmail,
 			addEmail: settingRow.addEmail,
 			autoRefresh: settingRow.autoRefresh,

@@ -52,8 +52,8 @@ function EnableSwitch({ value, onChange, tt, disabled }: { value: number; onChan
 /* -------------------------------- 网站标题 -------------------------------- */
 
 export function TitleForm({ setting, saving, onSave, tt, canSet }: BaseProps) {
-  const [title, setTitle] = useState(setting.title || '')
-  const submit = () => onSave({ title })
+  const [title, setTitle] = useState(setting.title || 'K-Mail')
+  const submit = () => onSave({ title: title.trim() || 'K-Mail' })
   return (
     <form
       onSubmit={(e) => {
@@ -61,7 +61,7 @@ export function TitleForm({ setting, saving, onSave, tt, canSet }: BaseProps) {
         submit()
       }}
     >
-      <Input autoFocus value={title} placeholder={tt('websiteTitle')} onChange={(e) => setTitle(e.target.value)} />
+      <Input autoFocus value={title} placeholder="K-Mail" onChange={(e) => setTitle(e.target.value)} />
       <DialogFooter>
         <Button type="submit" variant="primary" disabled={saving || !canSet}>
           {saving && <Loader2 className="h-4 w-4 animate-spin" />}

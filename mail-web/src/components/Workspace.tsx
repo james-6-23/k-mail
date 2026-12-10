@@ -21,7 +21,6 @@ import {
   Infinity as InfinityIcon,
   KeyRound,
   Loader2,
-  Mail,
   Moon,
   MoreHorizontal,
   Palette,
@@ -43,6 +42,7 @@ import {
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { BrandLogo } from '@/components/BrandLogo'
 import {
   api,
   type AccountItem,
@@ -78,7 +78,6 @@ import {
   DropdownLabel,
   DropdownSeparator,
   DropdownTrigger,
-  Kbd,
 } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
 import { ComposeModal, CreateMailboxModal } from '@/components/Modals'
@@ -86,6 +85,11 @@ import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
 import { Checkbox, LoadingBlock } from '@/components/admin/kit'
 import { ADMIN_VIEWS, isAdminView, type AdminView } from '@/components/admin/registry'
+import {
+  SYS_SETTING_SECTIONS,
+  readSysSectionFromHash,
+  type SysSettingSectionId,
+} from '@/components/admin/sys-settings/sections'
 
 type NavTab = 'inbox' | 'starred' | 'sent'
 type WorkspaceView = 'mail' | AdminView
@@ -203,6 +207,12 @@ export function Workspace({
   const [createOpen, setCreateOpen] = useState(false)
   const [composeOpen, setComposeOpen] = useState(false)
   const [view, setView] = useState<WorkspaceView>(readViewFromHash)
+  const [sysSection, setSysSection] = useState<SysSettingSectionId>(readSysSectionFromHash)
+  const [sysMenuOpen, setSysMenuOpen] = useState<boolean>(
+    () =>
+      readViewFromHash() === 'sys-settings' ||
+      localStorage.getItem('kmail_sys_menu') === 'open'
+  )
   const [adminGroupOpen, setAdminGroupOpen] = useState(
     () => localStorage.getItem('kmail_admin_group') !== 'collapsed'
   )
@@ -300,22 +310,38 @@ export function Workspace({
   }, [adminGroupOpen])
 
   useEffect(() => {
+    localStorage.setItem('kmail_sys_menu', sysMenuOpen ? 'open' : 'closed')
+  }, [sysMenuOpen])
+
+  useEffect(() => {
     const currentHashBase = window.location.hash.split('?')[0]
     const target = view === 'mail' ? '' : `#/${view}`
     if (currentHashBase !== target) {
+      const suffix = view === 'sys-settings' ? `?sec=${sysSection}` : ''
       history.replaceState(
         null,
         '',
-        `${window.location.pathname}${window.location.search}${target}`
+        `${window.location.pathname}${window.location.search}${target}${suffix}`
       )
+      window.dispatchEvent(new Event('kmail:sys-sec'))
     }
     if (view !== 'mail' && view !== 'account') {
       lastAdminViewRef.current = view
     }
-  }, [view])
+    if (view === 'sys-settings') {
+      setSysMenuOpen(true)
+    }
+  }, [view, sysSection])
 
   useEffect(() => {
-    const onHashChange = () => setView(readViewFromHash())
+    const onHashChange = () => {
+      const nextView = readViewFromHash()
+      setView(nextView)
+      if (nextView === 'sys-settings') {
+        setSysSection(readSysSectionFromHash())
+        setSysMenuOpen(true)
+      }
+    }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
@@ -479,100 +505,6 @@ export function Workspace({
     },
     [mailLayout]
   )
-
-  // 全局键盘快捷键：J/K、/ 或 ⌘K、R、C、[
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null
-      const tagName = target?.tagName
-      const isTyping =
-        tagName === 'INPUT' ||
-        tagName === 'TEXTAREA' ||
-        tagName === 'SELECT' ||
-        Boolean(target?.isContentEditable)
-
-      if (createOpen || composeOpen || view !== 'mail') return
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        searchInputRef.current?.focus()
-        searchInputRef.current?.select()
-        return
-      }
-
-      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return
-
-      const key = e.key
-
-      if (key === '/') {
-        e.preventDefault()
-        searchInputRef.current?.focus()
-        return
-      }
-
-      if (key === '[') {
-        e.preventDefault()
-        if (isTopCapsules) {
-          updateUiPreferences({ mailboxRailOpen: !uiPrefs.mailboxRailOpen })
-        } else {
-          setSidebarCollapsed((v) => !v)
-        }
-        return
-      }
-
-      if (key === 'r' || key === 'R') {
-        e.preventDefault()
-        void loadEmails()
-        return
-      }
-
-      if ((key === 'c' || key === 'C') && canSendEmail) {
-        e.preventDefault()
-        setComposeOpen(true)
-        return
-      }
-
-      if (key === 'j' || key === 'ArrowDown' || key === 'k' || key === 'ArrowUp') {
-        if (filteredEmails.length === 0) return
-        e.preventDefault()
-        const isNext = key === 'j' || key === 'ArrowDown'
-        const currentIndex = filteredEmails.findIndex(
-          (m) => m.emailId === selectedEmailId
-        )
-        let nextIndex: number
-        if (currentIndex === -1) {
-          nextIndex = isNext ? 0 : filteredEmails.length - 1
-        } else {
-          nextIndex = isNext
-            ? Math.min(filteredEmails.length - 1, currentIndex + 1)
-            : Math.max(0, currentIndex - 1)
-        }
-        const nextEmail = filteredEmails[nextIndex]
-        if (nextEmail && nextEmail.emailId !== selectedEmailId) {
-          handleSelectEmail(nextEmail)
-          window.requestAnimationFrame(() => {
-            document
-              .querySelector(`[data-email-id="${nextEmail.emailId}"]`)
-              ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-          })
-        }
-      }
-    }
-
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [
-    filteredEmails,
-    selectedEmailId,
-    canSendEmail,
-    createOpen,
-    composeOpen,
-    view,
-    isTopCapsules,
-    uiPrefs.mailboxRailOpen,
-    loadEmails,
-    handleSelectEmail,
-  ])
 
   const startSplitResize = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -813,6 +745,27 @@ export function Workspace({
     setMobileMenuOpen(false)
   }
 
+  const openSysSection = (sec: SysSettingSectionId) => {
+    setSysSection(sec)
+    setSysMenuOpen(true)
+    setView('sys-settings')
+    history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${window.location.search}#/sys-settings?sec=${sec}`
+    )
+    window.dispatchEvent(new Event('kmail:sys-sec'))
+    setMobileMenuOpen(false)
+  }
+
+  const handleClickSysParent = () => {
+    if (view !== 'sys-settings') {
+      openSysSection(sysSection)
+    } else {
+      setSysMenuOpen((v) => !v)
+    }
+  }
+
   const openAccountTab = (subTab: 'appearance' | 'profile') => {
     window.location.hash = `#/account?tab=${subTab}`
     setView('account')
@@ -903,12 +856,12 @@ export function Workspace({
   /* ====================================================================== */
   /* 可复用的多邮箱列表块 (同时服务于胶囊顶栏模式的左侧邮箱轨 & 经典侧栏模式) */
   /* ====================================================================== */
-  const renderMailboxListSection = (compactHeader = false) => (
-    <div className="flex min-h-0 flex-1 flex-col">
+  const renderMailboxListSection = (standaloneScroll = false) => (
+    <div className={cn('flex flex-col', standaloneScroll && 'min-h-0 flex-1')}>
       <div
         className={cn(
           'flex shrink-0 items-center justify-between',
-          compactHeader ? 'px-3 pb-2 pt-2.5' : 'px-3.5 pb-1.5 pt-1'
+          standaloneScroll ? 'px-3 pb-2 pt-2.5' : 'px-3.5 pb-1.5 pt-1'
         )}
       >
         <span className="flex items-center gap-1.5 text-[12px] font-semibold tracking-tight text-fg">
@@ -1008,7 +961,12 @@ export function Workspace({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
+      <div
+        className={cn(
+          'space-y-1 px-2',
+          standaloneScroll ? 'min-h-0 flex-1 overflow-y-auto pb-3' : 'pb-4'
+        )}
+      >
         {mailboxQuery.trim() && filteredAccounts.length === 0 && (
           <div className="px-3 py-6 text-center text-xs text-fg-3">
             {t('noMailboxMatch')}
@@ -1143,11 +1101,124 @@ export function Workspace({
     </div>
   )
 
+  const renderAdminSidebarItem = (
+    item: (typeof ADMIN_VIEWS)[number],
+    opts?: { hideSubOnMobileStrip?: boolean }
+  ) => {
+    const Icon = item.icon
+    const isSys = item.id === 'sys-settings'
+    const isCurrentView = view === item.id
+
+    if (!isSys) {
+      return (
+        <button
+          key={item.id}
+          type="button"
+          data-active={isCurrentView}
+          onClick={() => openView(item.id)}
+          className="sidebar-nav-item shrink-0 md:w-full"
+        >
+          <span className={cn('rc-squircle', ADMIN_SQUIRCLE_TONES[item.id])}>
+            <Icon className="h-3.5 w-3.5 text-white" />
+          </span>
+          <span className="truncate">{item.label[lang]}</span>
+        </button>
+      )
+    }
+
+    const parentHighlighted = isCurrentView && !sysMenuOpen
+
+    return (
+      <div key={item.id} className="shrink-0 md:w-full">
+        <button
+          type="button"
+          data-active={parentHighlighted}
+          onClick={handleClickSysParent}
+          className={cn(
+            'sidebar-nav-item shrink-0 md:w-full',
+            isCurrentView && sysMenuOpen && 'font-semibold text-fg'
+          )}
+        >
+          <span className={cn('rc-squircle', ADMIN_SQUIRCLE_TONES[item.id])}>
+            <Icon className="h-3.5 w-3.5 text-white" />
+          </span>
+          <span className="flex-1 truncate text-left">{item.label[lang]}</span>
+          <span
+            role="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.stopPropagation()
+              setSysMenuOpen((v) => !v)
+            }}
+            className={cn(
+              'hidden rounded p-0.5 text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg md:inline-flex',
+              !opts?.hideSubOnMobileStrip && 'inline-flex'
+            )}
+          >
+            <ChevronRight
+              className={cn(
+                'h-3.5 w-3.5 transition-transform duration-150',
+                sysMenuOpen && 'rotate-90'
+              )}
+            />
+          </span>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {sysMenuOpen && (
+            <motion.div
+              key="sys-sub-nav"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className={cn(
+                'overflow-hidden',
+                opts?.hideSubOnMobileStrip && 'hidden md:block'
+              )}
+            >
+              <div className="mb-1 ml-[20px] mt-1 space-y-0.5 border-l border-line-strong/75 pl-2">
+                {SYS_SETTING_SECTIONS.map((sub) => {
+                  const SubIcon = sub.icon
+                  const subActive = isCurrentView && sysSection === sub.id
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => openSysSection(sub.id)}
+                      className={cn(
+                        'group relative flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2.5 text-left text-[12.5px] transition-all duration-150 cursor-pointer',
+                        subActive
+                          ? 'bg-white/85 font-semibold text-fg shadow-[0_0_0_0.5px_rgba(15,23,42,0.06),0_1px_2px_rgba(15,23,42,0.06)] dark:bg-white/11 dark:text-white dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
+                          : 'font-medium text-fg-2 hover:bg-black/[0.04] hover:text-fg dark:hover:bg-white/[0.055]'
+                      )}
+                    >
+                      <SubIcon
+                        className={cn(
+                          'h-3.5 w-3.5 shrink-0 transition-colors',
+                          subActive
+                            ? 'text-accent'
+                            : 'text-fg-3 group-hover:text-fg-2'
+                        )}
+                      />
+                      <span className="truncate">{sub.shortLabel[lang]}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    )
+  }
+
   /* ====================================================================== */
   /* 经典悬浮毛玻璃左侧栏 (floatingSidebar 模式 & 移动端抽屉)                  */
   /* ====================================================================== */
   const expandedVibrancySidebar = (
     <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="space-y-1 px-2.5 pt-2.5">
         {navItems.map((item) => {
           const active = view === 'mail' && tab === item.id
@@ -1210,24 +1281,7 @@ export function Workspace({
           </button>
           {adminGroupOpen && (
             <div className="space-y-0.5">
-              {adminViews.map((item) => {
-                const Icon = item.icon
-                const active = view === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-active={active}
-                    onClick={() => openView(item.id)}
-                    className="sidebar-nav-item"
-                  >
-                    <span className={cn('rc-squircle', ADMIN_SQUIRCLE_TONES[item.id])}>
-                      <Icon className="h-3.5 w-3.5 text-white" />
-                    </span>
-                    <span className="truncate">{item.label[lang]}</span>
-                  </button>
-                )
-              })}
+              {adminViews.map((item) => renderAdminSidebarItem(item))}
             </div>
           )}
         </div>
@@ -1235,6 +1289,7 @@ export function Workspace({
 
       <div className="mx-3 my-2.5 h-px shrink-0 bg-line" />
       {renderMailboxListSection(false)}
+      </div>
     </div>
   )
 
@@ -1607,37 +1662,17 @@ export function Workspace({
             <div className="glass-island flex min-h-0 min-w-0 flex-1 overflow-hidden">
               {activeAdminView ? (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
-                  {/* 胶囊顶栏模式下访问管理后台时，左侧展示 Raycast 多彩管理子导航栏 */}
+                  {/* 胶囊顶栏模式下访问管理后台时，左侧展示 Raycast 多彩管理子导航栏（含系统设置二级菜单） */}
                   {isTopCapsules &&
                     activeAdminView.group === 'admin' &&
-                    adminViews.length > 1 && (
-                      <aside className="rc-vibrancy-sidebar flex shrink-0 select-none gap-1 overflow-x-auto border-b border-line p-2 md:w-[208px] md:flex-col md:overflow-y-auto md:border-b-0 md:p-2.5">
+                    adminViews.length > 0 && (
+                      <aside className="rc-vibrancy-sidebar flex shrink-0 select-none gap-1 overflow-x-auto border-b border-line p-2 md:w-[228px] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:p-2.5">
                         <div className="mb-1 hidden px-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-fg-3 md:block">
                           {t('navAdmin')}
                         </div>
-                        {adminViews.map((item) => {
-                          const Icon = item.icon
-                          const active = view === item.id
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              data-active={active}
-                              onClick={() => openView(item.id)}
-                              className="sidebar-nav-item shrink-0 md:w-full"
-                            >
-                              <span
-                                className={cn(
-                                  'rc-squircle',
-                                  ADMIN_SQUIRCLE_TONES[item.id]
-                                )}
-                              >
-                                <Icon className="h-3.5 w-3.5 text-white" />
-                              </span>
-                              <span className="truncate">{item.label[lang]}</span>
-                            </button>
-                          )
-                        })}
+                        {adminViews.map((item) =>
+                          renderAdminSidebarItem(item, { hideSubOnMobileStrip: true })
+                        )}
                       </aside>
                     )}
 
@@ -1672,7 +1707,7 @@ export function Workspace({
                               mailboxRailOpen: !uiPrefs.mailboxRailOpen,
                             })
                           }
-                          title={`${t('toggleSidebar')} ([)`}
+                          title={t('toggleSidebar')}
                           className={cn(
                             'hidden h-7 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors md:inline-flex cursor-pointer',
                             uiPrefs.mailboxRailOpen
@@ -1883,9 +1918,9 @@ export function Workspace({
                               }
                             }}
                             placeholder={t('searchPlaceholder')}
-                            className="rc-search-input h-[30px] rounded-full pl-8 pr-8 text-[12px]"
+                            className="rc-search-input h-[30px] rounded-full pl-8 pr-7 text-[12px]"
                           />
-                          {searchQuery ? (
+                          {searchQuery && (
                             <button
                               type="button"
                               onClick={() => setSearchQuery('')}
@@ -1893,12 +1928,6 @@ export function Workspace({
                             >
                               <X className="h-3 w-3" />
                             </button>
-                          ) : (
-                            !searchFocused && (
-                              <Kbd className="pointer-events-none absolute right-2 top-1/2 hidden h-4 -translate-y-1/2 px-1 text-[9.5px] sm:inline-flex">
-                                /
-                              </Kbd>
-                            )
                           )}
                         </div>
                       )}
@@ -2006,7 +2035,7 @@ export function Workspace({
                       <button
                         type="button"
                         onClick={() => void loadEmails()}
-                        title={`${t('refresh')} (R)`}
+                        title={t('refresh')}
                         className="rc-pill-btn h-7 px-2.5 text-[11.5px]"
                       >
                         <RefreshCw
@@ -2196,9 +2225,7 @@ export function Workspace({
             >
               <div className="flex h-13 shrink-0 items-center justify-between border-b border-line px-4">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-7.5 w-7.5 items-center justify-center rounded-[9px] bg-accent text-white">
-                    <Mail className="h-4 w-4" />
-                  </div>
+                  <BrandLogo className="h-7.5 w-7.5 rounded-[9px]" />
                   <span className="text-[15px] font-semibold tracking-tight text-fg">
                     {config.title || 'K-Mail'}
                   </span>

@@ -5,7 +5,6 @@ import {
   Languages,
   Loader2,
   LogOut,
-  Mail,
   Menu,
   Moon,
   Palette,
@@ -31,9 +30,9 @@ import {
   DropdownItem,
   DropdownSeparator,
   DropdownTrigger,
-  Kbd,
 } from '@/components/ui'
 import { AppearancePopover } from '@/components/AppearancePopover'
+import { BrandLogo } from '@/components/BrandLogo'
 
 export type TopNavDest = 'mail' | 'admin' | 'account'
 
@@ -196,9 +195,7 @@ export function WorkspaceTopBar({
           onClick={() => onSelectDest('mail')}
           className="flex min-w-0 items-center gap-2 text-left cursor-pointer"
         >
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-accent text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.32),0_3px_10px_-2px_var(--c-accent-glow)]">
-            <Mail className="h-3.5 w-3.5" />
-          </div>
+          <BrandLogo className="h-7.5 w-7.5 rounded-[9px]" />
           <span className="truncate text-[14px] font-semibold tracking-tight text-fg">
             {title}
           </span>
@@ -294,9 +291,9 @@ export function WorkspaceTopBar({
               }
             }}
             placeholder={t('searchPlaceholder')}
-            className="h-8.5 w-full rounded-full border border-line bg-search pl-9.5 pr-10 text-[12.5px] text-fg placeholder:text-fg-3 transition-all focus:border-accent focus:bg-surface focus:ring-3 focus:ring-accent/15 focus:outline-none"
+            className="h-8.5 w-full rounded-full border border-line bg-search pl-9.5 pr-8 text-[12.5px] text-fg placeholder:text-fg-3 transition-all focus:border-accent focus:bg-surface focus:ring-3 focus:ring-accent/15 focus:outline-none"
           />
-          {searchQuery ? (
+          {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
@@ -304,10 +301,6 @@ export function WorkspaceTopBar({
             >
               <X className="h-3.5 w-3.5" />
             </button>
-          ) : (
-            !searchFocused && (
-              <Kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">/</Kbd>
-            )
           )}
         </div>
       )}
