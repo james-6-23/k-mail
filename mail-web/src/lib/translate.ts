@@ -1,20 +1,21 @@
-import { api, http, shareApi, type EmailItem, type TranslateResult } from './api'
+import { api, http, shareApi, type EmailItem, type TranslateFormat, type TranslateResult } from './api'
 import type { Lang } from './i18n'
 
-export type EmailTranslator = (email: EmailItem, lang: Lang) => Promise<TranslateResult>
+export type EmailTranslator = (email: EmailItem, lang: Lang, format: TranslateFormat) => Promise<TranslateResult>
 
 /** 收件箱：只能翻译自己的邮件 */
-export const translateOwnEmail: EmailTranslator = (email, lang) => api.translateEmail(email.emailId, lang)
+export const translateOwnEmail: EmailTranslator = (email, lang, format) =>
+  api.translateEmail(email.emailId, lang, format)
 
 /** 管理后台「全部邮件」 */
-export const translateAnyEmail: EmailTranslator = (email, lang) =>
-  http.post<TranslateResult>('/allEmail/translate', { emailId: email.emailId, lang })
+export const translateAnyEmail: EmailTranslator = (email, lang, format) =>
+  http.post<TranslateResult>('/allEmail/translate', { emailId: email.emailId, lang, format })
 
 /** 分享页：凭分享 token 翻译 */
 export const shareTranslator =
   (token: string): EmailTranslator =>
-  (email, lang) =>
-    shareApi.translate(token, email.emailId, lang)
+  (email, lang, format) =>
+    shareApi.translate(token, email.emailId, lang, format)
 
 const HAN = /[\u3400-\u9fff\uf900-\ufaff]/g
 const KANA = /[\u3040-\u30ff]/g
@@ -51,12 +52,12 @@ export function isLikelyLang(text: string, lang: Lang): boolean {
 const cache = new Map<string, TranslateResult>()
 const CACHE_LIMIT = 50
 
-export function getCachedTranslation(emailId: number, lang: Lang) {
-  return cache.get(`${emailId}:${lang}`)
+export function getCachedTranslation(emailId: number, lang: Lang, format: TranslateFormat) {
+  return cache.get(`${emailId}:${lang}:${format}`)
 }
 
-export function rememberTranslation(emailId: number, lang: Lang, result: TranslateResult) {
-  const key = `${emailId}:${lang}`
+export function rememberTranslation(emailId: number, lang: Lang, format: TranslateFormat, result: TranslateResult) {
+  const key = `${emailId}:${lang}:${format}`
   cache.delete(key)
   cache.set(key, result)
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value as string)

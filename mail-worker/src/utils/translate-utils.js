@@ -77,6 +77,17 @@ export function cleanOutput(content) {
 		.trim();
 }
 
+export function buildHtmlSystemPrompt(lang) {
+	const name = TRANSLATE_LANGS[lang];
+	return `You are a professional email translator. The user sends a JSON array of text segments taken from one HTML email. Translate every segment into ${name}.
+Rules:
+- Reply with only a JSON array of strings, with the same length and order as the input. No explanations or code fences.
+- Segments contain placeholder tags like <1>…</1> and <2/>. Keep every placeholder exactly once, keep paired tags properly nested, and place the translated words that belong to them inside them. Never add new tags.
+- &lt; &gt; &amp; are escaped characters; keep them escaped.
+- Keep URLs, email addresses, numbers, verification codes, and product or brand names unchanged.
+- Return a segment unchanged if it is already in ${name} or cannot be translated.`;
+}
+
 export function buildSystemPrompt(lang) {
 	const name = TRANSLATE_LANGS[lang];
 	return `You are a professional email translator. Translate the user's message into ${name}.

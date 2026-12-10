@@ -23,10 +23,10 @@ import {
   Sun,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { getAssetUrl, type EmailItem, type TranslateResult } from '@/lib/api'
+import { getAssetUrl, type EmailItem, type TranslateFormat, type TranslateResult } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
-import { useUiPreferences } from '@/lib/preferences'
+import { updateUiPreferences, useUiPreferences } from '@/lib/preferences'
 import { ACTION_LINK_LABEL_KEY, getMailInsight } from '@/lib/mail-insight'
 import {
   getCachedTranslation,
@@ -169,10 +169,12 @@ export function EmailDetail({
   const [copiedBody, setCopiedBody] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const [translation, setTranslation] = useState<TranslateResult | null>(null)
+  // 按请求的格式分别保存译文；html 请求可能因无法按段落翻译而得到 text 结果
+  const [translations, setTranslations] = useState<Partial<Record<TranslateFormat, TranslateResult>>>({})
   const [showTranslation, setShowTranslation] = useState(false)
   const [translating, setTranslating] = useState(false)
   const translateReq = useRef(0)
+  const segmentFallback = useRef(false)
 
   useEffect(() => {
     setCopiedCode(false)
@@ -186,7 +188,8 @@ export function EmailDetail({
   // 换邮件或切换界面语言时丢弃当前译文，进行中的请求结果也不再采用
   useEffect(() => {
     translateReq.current++
-    setTranslation(null)
+    segmentFallback.current = false
+    setTranslations({})
     setShowTranslation(false)
     setTranslating(false)
   }, [email?.emailId, lang])
@@ -205,9 +208,20 @@ export function EmailDetail({
     () => (email ? isLikelyLang(`${email.subject || ''}\n${plainText}`, lang) : false),
     [email, plainText, lang]
   )
+  // 富文本视图下按段落翻译并保留排版，纯文本视图下翻译纯文本
+  const wantFormat: TranslateFormat = email?.content && viewMode === 'html' ? 'html' : 'text'
+  const translation = translations[wantFormat] ?? null
+  const hasAnyTranslation = Object.keys(translations).length > 0
   const canTranslate =
-    Boolean(onTranslate) && Boolean(email && (plainText || email.subject)) && (!alreadyInLang || Boolean(translation))
+    Boolean(onTranslate) && Boolean(email && (plainText || email.subject)) && (!alreadyInLang || hasAnyTranslation)
   const showingTranslation = Boolean(translation && showTranslation)
+  const segmentMap = useMemo(
+    () =>
+      translation?.format === 'html' && translation.segments
+        ? new Map(translation.segments.map((seg) => [seg.src, seg.dst]))
+        : null,
+    [translation]
+  )
 
   if (!email) {
     return (
@@ -255,26 +269,26 @@ export function EmailDetail({
     }
   }
 
-  const handleTranslate = async () => {
-    if (!onTranslate || translating) return
-    if (translation) {
-      setShowTranslation((v) => !v)
-      return
-    }
-    const cached = getCachedTranslation(email.emailId, lang)
-    if (cached) {
-      setTranslation(cached)
+  /** 请求 format 格式的译文，结果存到 storeAs 下（段落译文对不上时用纯文本译文顶替） */
+  const requestTranslation = async (format: TranslateFormat, storeAs: TranslateFormat = format) => {
+    if (!onTranslate) return
+    const store = (result: TranslateResult) => {
+      setTranslations((prev) => ({ ...prev, [storeAs]: result }))
       setShowTranslation(true)
+    }
+    const cached = getCachedTranslation(email.emailId, lang, format)
+    if (cached) {
+      if (storeAs !== format) rememberTranslation(email.emailId, lang, storeAs, cached)
+      store(cached)
       return
     }
     const req = ++translateReq.current
     setTranslating(true)
     try {
-      const result = await onTranslate(email, lang)
-      rememberTranslation(email.emailId, lang, result)
-      if (req !== translateReq.current) return
-      setTranslation(result)
-      setShowTranslation(true)
+      const result = await onTranslate(email, lang, format)
+      rememberTranslation(email.emailId, lang, format, result)
+      if (storeAs !== format) rememberTranslation(email.emailId, lang, storeAs, result)
+      if (req === translateReq.current) store(result)
     } catch (err) {
       if (req === translateReq.current) toast.error(err instanceof Error ? err.message : String(err))
     } finally {
@@ -282,8 +296,41 @@ export function EmailDetail({
     }
   }
 
+  const handleTranslate = () => {
+    if (!onTranslate || translating) return
+    if (showingTranslation) {
+      setShowTranslation(false)
+      return
+    }
+    if (translation) {
+      setShowTranslation(true)
+      return
+    }
+    void requestTranslation(wantFormat)
+  }
+
+  // 页面上一个段落都没对上时（解析差异较大），改用纯文本译文
+  const handleSegmentsApplied = ({ applied }: { applied: number }) => {
+    if (applied > 0 || segmentFallback.current || translation?.format !== 'html') return
+    segmentFallback.current = true
+    void requestTranslation('text', 'html')
+  }
+
+  const translatedPlain =
+    translation?.format === 'html'
+      ? (translation.segments || [])
+          .map((seg) =>
+            seg.dst
+              .replace(/<\/?\d+\/?>/g, '')
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&amp;/g, '&')
+          )
+          .join('\n')
+      : translation?.text || ''
+
   const handleCopyBody = async () => {
-    const plain = showingTranslation && translation ? translation.text : plainText
+    const plain = showingTranslation ? translatedPlain : plainText
     if (!plain) return
     const ok = await copyToClipboard(plain)
     if (ok) {
@@ -294,7 +341,24 @@ export function EmailDetail({
   }
 
   const bodyContent =
-    showingTranslation && translation ? (
+    showingTranslation && translation?.format === 'html' && segmentMap ? (
+      <div>
+        <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-3">
+          <Languages className="h-3.5 w-3.5 shrink-0 text-accent" />
+          <span>{t('translateNote')}</span>
+          {translation.truncated && (
+            <span className="text-amber-600 dark:text-amber-400">{t('translateTruncatedHtml')}</span>
+          )}
+        </div>
+        <ShadowHtml
+          html={email.content}
+          forcePaper={effectivePaper}
+          translations={segmentMap}
+          translateMode={uiPrefs.translateMode}
+          onTranslationApplied={handleSegmentsApplied}
+        />
+      </div>
+    ) : showingTranslation && translation ? (
       <div>
         <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-3">
           <Languages className="h-3.5 w-3.5 shrink-0 text-accent" />
@@ -589,7 +653,7 @@ export function EmailDetail({
               </div>
 
               <div className="flex items-center gap-2">
-                {isDark && email.content && viewMode === 'html' && !showingTranslation && (
+                {isDark && email.content && viewMode === 'html' && (!showingTranslation || segmentMap) && (
                   <button
                     type="button"
                     onClick={() =>
@@ -612,6 +676,29 @@ export function EmailDetail({
                       </>
                     )}
                   </button>
+                )}
+
+                {showingTranslation && segmentMap && (
+                  <div role="tablist" aria-label="Translation layout" className="seg-track">
+                    {(
+                      [
+                        { id: 'replace' as const, label: t('translateReplace') },
+                        { id: 'bilingual' as const, label: t('translateBilingual') },
+                      ] as const
+                    ).map(({ id, label }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={uiPrefs.translateMode === id}
+                        data-active={uiPrefs.translateMode === id}
+                        onClick={() => updateUiPreferences({ translateMode: id })}
+                        className="seg-item h-[24px] px-2.5 text-[11.5px]"
+                      >
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
                 )}
 
                 {email.content && !showingTranslation && (

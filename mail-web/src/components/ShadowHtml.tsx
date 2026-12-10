@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import DOMPurify from 'dompurify'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
+import { applyTranslations, BILINGUAL_CLASS, type TranslateMode } from '@/lib/html-segments'
 
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:'])
 
@@ -13,12 +14,22 @@ function hasHardcodedTemplateBg(rawHtml: string): boolean {
 export function ShadowHtml({
   html,
   forcePaper,
+  translations,
+  translateMode = 'replace',
+  onTranslationApplied,
 }: {
   html: string
   /** 'light' 强制白底信纸；'dark' 强制深色阅读；'auto' 智能判断 */
   forcePaper?: 'auto' | 'light' | 'dark'
+  /** 段落译文（src → dst），传入时渲染后就地替换 */
+  translations?: Map<string, string> | null
+  translateMode?: TranslateMode
+  /** 译文应用完成后回调：applied 为替换成功的段落数 */
+  onTranslationApplied?: (result: { applied: number; total: number }) => void
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
+  const appliedRef = useRef(onTranslationApplied)
+  appliedRef.current = onTranslationApplied
   const { isDark } = useTheme()
 
   const useDarkSurface = useMemo(() => {
@@ -132,6 +143,11 @@ export function ShadowHtml({
         td, th {
           word-break: break-word;
         }
+        .${BILINGUAL_CLASS} {
+          display: block;
+          margin-top: 0.3em;
+          opacity: 0.82;
+        }
       </style>
       <div class="mail-body">${clean}</div>
     `
@@ -157,7 +173,12 @@ export function ShadowHtml({
         a.removeAttribute('href')
       }
     })
-  }, [html, useDarkSurface])
+
+    const body = shadow.querySelector('.mail-body')
+    if (body && translations && translations.size > 0) {
+      appliedRef.current?.(applyTranslations(body, translations, translateMode))
+    }
+  }, [html, useDarkSurface, translations, translateMode])
 
   return (
     <div

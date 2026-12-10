@@ -195,6 +195,89 @@ describe('translateService', () => {
 		expect(c.env.kv.store.size).toBe(0);
 	});
 
+	describe('HTML 就地翻译', () => {
+		const htmlEmail = {
+			emailId: 20,
+			subject: 'Verify',
+			text: '',
+			content: '<p>Click <a href="https://x.com">here</a> to verify.</p><p>Thanks</p>',
+		};
+		const reply = arr => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(arr) } }] }));
+		const userInputs = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).messages[1].content);
+
+		it('按段落批量翻译，返回原文与译文对照，并单独缓存', async () => {
+			fetchMock.mockImplementation(async (url, init) => {
+				const input = JSON.parse(init.body).messages[1].content;
+				if (input === 'Verify') return new Response(JSON.stringify({ choices: [{ message: { content: '验证' } }] }));
+				return reply(['点击<1>这里</1>完成验证。', '谢谢']);
+			});
+			const data = await translateService.translate(c, htmlEmail, 'zh', null, 'html');
+			expect(data).toMatchObject({
+				format: 'html',
+				subject: '验证',
+				segments: [
+					{ src: 'Click <1>here</1> to verify.', dst: '点击<1>这里</1>完成验证。' },
+					{ src: 'Thanks', dst: '谢谢' },
+				],
+				cached: false,
+			});
+			expect(userInputs()).toContain(JSON.stringify(['Click <1>here</1> to verify.', 'Thanks']));
+
+			const again = await translateService.translate(c, htmlEmail, 'zh', null, 'html');
+			expect(again).toMatchObject({ format: 'html', cached: true });
+			// 纯文本翻译另有缓存
+			await translateService.translate(c, htmlEmail, 'zh', null, 'text');
+			expect(c.env.kv.store.size).toBe(2);
+		});
+
+		it('占位符被弄乱的条目单独重试，仍失败则丢弃', async () => {
+			let batchCalls = 0;
+			fetchMock.mockImplementation(async (url, init) => {
+				const input = JSON.parse(init.body).messages[1].content;
+				if (input === 'Verify') return new Response(JSON.stringify({ choices: [{ message: { content: '验证' } }] }));
+				batchCalls++;
+				const arr = JSON.parse(input);
+				return reply(arr.map(src => (src === 'Thanks' ? '谢谢' : '点击这里完成验证')));
+			});
+			const data = await translateService.translate(c, htmlEmail, 'zh', null, 'html');
+			expect(data.segments).toEqual([{ src: 'Thanks', dst: '谢谢' }]);
+			expect(batchCalls).toBe(2);
+		});
+
+		it('整批返回格式不对时拆开重试', async () => {
+			fetchMock.mockImplementation(async (url, init) => {
+				const input = JSON.parse(init.body).messages[1].content;
+				if (input === 'Verify') return new Response(JSON.stringify({ choices: [{ message: { content: '验证' } }] }));
+				const arr = JSON.parse(input);
+				if (arr.length > 1) return new Response(JSON.stringify({ choices: [{ message: { content: 'Sorry, here you go' } }] }));
+				return reply([arr[0] === 'Thanks' ? '谢谢' : '点击<1>这里</1>完成验证。']);
+			});
+			const data = await translateService.translate(c, htmlEmail, 'zh', null, 'html');
+			expect(data.segments.map(s => s.dst)).toEqual(['点击<1>这里</1>完成验证。', '谢谢']);
+		});
+
+		it('提取不到段落或全部失败时退回纯文本翻译', async () => {
+			const imageOnly = { emailId: 21, subject: 'Promo', text: 'Big sale', content: '<p><img src="a.png"></p>' };
+			const data = await translateService.translate(c, imageOnly, 'zh', null, 'html');
+			expect(data).toMatchObject({ format: 'text', text: '[T] Big sale' });
+
+			fetchMock.mockImplementation(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'nope' } }] })));
+			const fallback = await translateService.translate(c, { ...htmlEmail, emailId: 22, text: 'Thanks' }, 'zh', null, 'html');
+			expect(fallback.format).toBe('text');
+		});
+
+		it('次数只计一次', async () => {
+			setting = apiSetting({ translateDailyLimit: 1 });
+			fetchMock.mockImplementation(async (url, init) => {
+				const input = JSON.parse(init.body).messages[1].content;
+				return input.startsWith('[') ? reply(JSON.parse(input).map(() => '好')) : new Response(JSON.stringify({ choices: [{ message: { content: '好' } }] }));
+			});
+			const quota = { scope: 'translate-user', subject: 1 };
+			await translateService.translate(c, htmlEmail, 'zh', quota, 'html');
+			await expect(translateService.translate(c, { ...htmlEmail, emailId: 23 }, 'zh', quota, 'html')).rejects.toMatchObject({ code: 429 });
+		});
+	});
+
 	it('未配置接口时回退 Workers AI', async () => {
 		setting = apiSetting({ translateBaseUrl: '', translateFallbackAi: 0 });
 		c.env.ai = { run: vi.fn(async (model, { messages }) => ({ response: `<think>...</think>AI: ${messages[1].content}` })) };

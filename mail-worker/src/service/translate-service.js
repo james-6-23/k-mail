@@ -7,6 +7,7 @@ import securityRateLimit from './security-rate-limit-service';
 import emailUtils from '../utils/email-utils';
 import {
 	TRANSLATE_LANGS,
+	buildHtmlSystemPrompt,
 	buildSystemPrompt,
 	cleanOutput,
 	normalizeBaseUrl,
@@ -14,11 +15,16 @@ import {
 	splitChunks,
 	translateAvailable
 } from '../utils/translate-utils';
+import { batchSegments, extractSegments, parseJsonArray, sameStructure } from '../utils/html-segments';
 
 const CHUNK_SIZE = 3000;
 const MAX_CHARS = 15000;
 const CACHE_TTL = 7 * 86400;
 const REQUEST_TIMEOUT = 45_000;
+const BATCH_CHARS = 2500;
+const BATCH_COUNT = 40;
+// 整批解析失败时对半拆开重试，失败的单条再重试一次；最多重试两层
+const MAX_RETRY_DEPTH = 2;
 const DAY = 86400;
 const TEST_SAMPLE = 'Hello! Your order #1024 has shipped and should arrive within 3 business days. Track it at https://example.com/track.';
 
@@ -64,8 +70,9 @@ const translateService = {
 	/**
 	 * quota 为 null 时不计次数（站点管理员）；否则按 scope + subject 计每日次数。
 	 * 命中缓存不计次数。
+	 * format 为 html 时按段落翻译并保留排版；提取不到段落时退回纯文本翻译。
 	 */
-	async translate(c, email, lang, quota) {
+	async translate(c, email, lang, quota, format = 'text') {
 		lang = normalizeLang(lang);
 		const setting = await settingService.query(c);
 		if (setting.aiTranslate !== settingConst.aiTranslate.OPEN) {
@@ -74,13 +81,17 @@ const translateService = {
 		const provider = resolveProvider(c.env, setting);
 		if (!provider) throw new BizError(t('translateNotConfigured'));
 
-		const cacheKey = `${KvConst.TRANSLATE}${email.emailId}:${lang}`;
+		const html = format === 'html' && !!email.content;
+		const cacheKey = html
+			? `${KvConst.TRANSLATE}html:v1:${email.emailId}:${lang}`
+			: `${KvConst.TRANSLATE}${email.emailId}:${lang}`;
 		const cached = await c.env.kv.get(cacheKey, { type: 'json' });
-		if (cached) return { ...cached, lang, cached: true };
+		if (cached) return { format: 'text', ...cached, lang, cached: true };
 
 		if (quota) await this.consumeQuota(c, setting, quota);
 
-		const result = await this.translateContent(c, provider, lang, email);
+		const result = (html && await this.translateHtml(c, provider, lang, email))
+			|| { format: 'text', ...await this.translateContent(c, provider, lang, email) };
 		await c.env.kv.put(cacheKey, JSON.stringify(result), { expirationTtl: CACHE_TTL });
 		return { ...result, lang, cached: false };
 	},
@@ -111,15 +122,61 @@ const translateService = {
 		return { subject: subjectOut, text: parts.join('\n'), truncated };
 	},
 
-	async complete(c, provider, system, input, { verbose = false } = {}) {
+	async translateHtml(c, provider, lang, email) {
+		const { segments, truncated } = extractSegments(email.content, MAX_CHARS);
+		if (!segments.length) return null;
+
+		const subject = String(email.subject || '').trim();
+		const system = buildHtmlSystemPrompt(lang);
+		const [subjectOut, ...results] = await Promise.all([
+			subject ? this.complete(c, provider, buildSystemPrompt(lang), subject) : '',
+			...batchSegments(segments, BATCH_CHARS, BATCH_COUNT).map(batch => this.translateBatch(c, provider, system, batch))
+		]);
+
+		const pairs = results.flat().filter(item => item.dst !== null);
+		// 几乎全部失败时，交给纯文本翻译
+		if (!pairs.length) return null;
+		return { format: 'html', subject: subjectOut, segments: pairs, truncated };
+	},
+
+	/** 返回 [{ src, dst }]，翻译失败的条目 dst 为 null；接口本身出错直接抛出 */
+	async translateBatch(c, provider, system, srcs, depth = 0) {
+		const output = parseJsonArray(cleanOutput(await this.call(c, provider, system, JSON.stringify(srcs))), srcs.length);
+
+		if (!output) {
+			if (depth >= MAX_RETRY_DEPTH) return srcs.map(src => ({ src, dst: null }));
+			if (srcs.length === 1) return this.translateBatch(c, provider, system, srcs, MAX_RETRY_DEPTH);
+			const mid = Math.ceil(srcs.length / 2);
+			const halves = await Promise.all([
+				this.translateBatch(c, provider, system, srcs.slice(0, mid), depth + 1),
+				this.translateBatch(c, provider, system, srcs.slice(mid), depth + 1)
+			]);
+			return halves.flat();
+		}
+
+		const pairs = srcs.map((src, i) => {
+			const dst = output[i].trim();
+			return { src, dst: dst && sameStructure(src, dst) ? dst : null };
+		});
+		const bad = pairs.filter(item => item.dst === null).map(item => item.src);
+		if (!bad.length || depth >= MAX_RETRY_DEPTH) return pairs;
+
+		const retried = new Map((await this.translateBatch(c, provider, system, bad, MAX_RETRY_DEPTH)).map(item => [item.src, item.dst]));
+		return pairs.map(item => (item.dst === null ? { src: item.src, dst: retried.get(item.src) ?? null } : item));
+	},
+
+	async call(c, provider, system, input, verbose = false) {
 		const messages = [
 			{ role: 'system', content: system },
 			{ role: 'user', content: input }
 		];
-		const content = provider.type === 'workers-ai'
+		return provider.type === 'workers-ai'
 			? await this.callWorkersAi(c, provider, messages, verbose)
 			: await this.callApi(provider, messages, verbose);
-		const output = cleanOutput(content);
+	},
+
+	async complete(c, provider, system, input, { verbose = false } = {}) {
+		const output = cleanOutput(await this.call(c, provider, system, input, verbose));
 		if (!output) throw failed('empty response');
 		return output;
 	},

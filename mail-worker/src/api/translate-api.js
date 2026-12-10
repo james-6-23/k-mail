@@ -5,6 +5,7 @@ import translateService from '../service/translate-service';
 import mailShareService from '../service/mail-share-service';
 
 const body = c => c.req.json().catch(() => ({}));
+const formatOf = params => (params.format === 'html' ? 'html' : 'text');
 
 // 站点管理员不计每日次数
 const userQuota = (c, user) => user.email === c.env.admin ? null : { scope: 'translate-user', subject: user.userId };
@@ -13,14 +14,14 @@ app.post('/email/translate', async (c) => {
 	const params = await body(c);
 	const user = userContext.getUser(c);
 	const email = await translateService.userEmail(c, params.emailId, user.userId);
-	const data = await translateService.translate(c, email, params.lang, userQuota(c, user));
+	const data = await translateService.translate(c, email, params.lang, userQuota(c, user), formatOf(params));
 	return c.json(result.ok(data));
 });
 
 app.post('/allEmail/translate', async (c) => {
 	const params = await body(c);
 	const email = await translateService.anyEmail(c, params.emailId);
-	const data = await translateService.translate(c, email, params.lang, userQuota(c, userContext.getUser(c)));
+	const data = await translateService.translate(c, email, params.lang, userQuota(c, userContext.getUser(c)), formatOf(params));
 	return c.json(result.ok(data));
 });
 
@@ -29,7 +30,7 @@ app.post('/mail-share/translate', async (c) => {
 	const params = await body(c);
 	const email = await mailShareService.translateSource(c, params);
 	const quota = { scope: 'translate-share-ip', subject: c.req.header('CF-Connecting-IP') || 'unknown' };
-	const data = await translateService.translate(c, email, params.lang, quota);
+	const data = await translateService.translate(c, email, params.lang, quota, formatOf(params));
 	return c.json(result.ok(data));
 });
 

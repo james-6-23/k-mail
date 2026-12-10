@@ -131,9 +131,16 @@ export interface SharedMailContent extends Omit<SharedMailSummary, 'listText'> {
   attList: AttachmentItem[]
 }
 
+export type TranslateFormat = 'text' | 'html'
+
 export interface TranslateResult {
+  /** html：按段落翻译、保留排版；text：纯文本译文 */
+  format: TranslateFormat
   subject: string
-  text: string
+  /** format 为 text 时的正文译文 */
+  text?: string
+  /** format 为 html 时的段落对照，src 为带占位符的原文 */
+  segments?: { src: string; dst: string }[]
   /** 正文过长，只翻译了前一部分 */
   truncated: boolean
   lang: string
@@ -375,8 +382,8 @@ export const api = {
       },
     }),
 
-  translateEmail: (emailId: number, lang: string) =>
-    request<TranslateResult>('/email/translate', { method: 'POST', body: { emailId, lang } }),
+  translateEmail: (emailId: number, lang: string, format: TranslateFormat) =>
+    request<TranslateResult>('/email/translate', { method: 'POST', body: { emailId, lang, format } }),
 
   getStarredEmails: (emailId = 0, size = 30) =>
     request<{ list: EmailItem[]; total: number }>('/star/list', {
@@ -444,6 +451,6 @@ export const shareApi = {
     shareRequest<SharedInboxData>('/mail-share/read', { token, ...cursor }),
   content: (token: string, emailId: number) =>
     shareRequest<SharedMailContent>('/mail-share/content', { token, emailId }),
-  translate: (token: string, emailId: number, lang: string) =>
-    shareRequest<TranslateResult>('/mail-share/translate', { token, emailId, lang }),
+  translate: (token: string, emailId: number, lang: string, format: TranslateFormat) =>
+    shareRequest<TranslateResult>('/mail-share/translate', { token, emailId, lang, format }),
 }

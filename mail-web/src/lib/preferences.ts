@@ -35,6 +35,9 @@ export type UiDensityPref = 'comfortable' | 'compact'
 export type FontScalePref = 'small' | 'default' | 'large'
 export type ReaderThemePref = 'auto' | 'lightPaper'
 
+/** 邮件翻译显示方式：只看译文 / 原文下方附译文 */
+export type TranslateModePref = 'replace' | 'bilingual'
+
 export interface GradientThemeMeta {
   id: ColorThemePref
   mode: 'dark' | 'light'
@@ -282,6 +285,7 @@ export interface UiPreferences {
   uiDensity: UiDensityPref
   fontScale: FontScalePref
   readerTheme: ReaderThemePref
+  translateMode: TranslateModePref
 }
 
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
@@ -297,6 +301,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   uiDensity: 'comfortable',
   fontScale: 'default',
   readerTheme: 'auto',
+  translateMode: 'replace',
 }
 
 const STORAGE_KEY = 'kmail_ui_prefs_v1'
@@ -332,6 +337,7 @@ const VALID_INTENSITIES = new Set<GlassIntensityPref>(['airy', 'balanced', 'deep
 const VALID_DENSITIES = new Set<UiDensityPref>(['comfortable', 'compact'])
 const VALID_FONT_SCALES = new Set<FontScalePref>(['small', 'default', 'large'])
 const VALID_READER_THEMES = new Set<ReaderThemePref>(['auto', 'lightPaper'])
+const VALID_TRANSLATE_MODES = new Set<TranslateModePref>(['replace', 'bilingual'])
 
 function normalizePreferences(raw: unknown): UiPreferences {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_UI_PREFERENCES }
@@ -378,6 +384,9 @@ function normalizePreferences(raw: unknown): UiPreferences {
     readerTheme: VALID_READER_THEMES.has(obj.readerTheme as ReaderThemePref)
       ? (obj.readerTheme as ReaderThemePref)
       : DEFAULT_UI_PREFERENCES.readerTheme,
+    translateMode: VALID_TRANSLATE_MODES.has(obj.translateMode as TranslateModePref)
+      ? (obj.translateMode as TranslateModePref)
+      : DEFAULT_UI_PREFERENCES.translateMode,
   }
 }
 
