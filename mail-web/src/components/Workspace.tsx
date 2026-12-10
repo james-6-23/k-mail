@@ -16,12 +16,11 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  Columns2,
   Copy,
   Inbox,
   Infinity as InfinityIcon,
-  KeyRound,
   Layers,
+  LayoutList,
   Loader2,
   Moon,
   MoreHorizontal,
@@ -32,7 +31,6 @@ import {
   PenSquare,
   Plus,
   RefreshCw,
-  Rows2,
   Search,
   Send,
   Settings,
@@ -40,7 +38,6 @@ import {
   Sparkles,
   Star,
   Sun,
-  Table2,
   Trash2,
   X,
 } from 'lucide-react'
@@ -55,12 +52,9 @@ import {
 } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
-import {
-  updateUiPreferences,
-  useUiPreferences,
-  type MailLayoutPref,
-} from '@/lib/preferences'
+import { updateUiPreferences, useUiPreferences } from '@/lib/preferences'
 import { createRealtimeClient } from '@/lib/ws'
+import { getMailInsight } from '@/lib/mail-insight'
 import {
   cn,
   copyToClipboard,
@@ -73,7 +67,6 @@ import {
   getMailboxSquircleTone,
   getRemainingProgress,
   isExpired,
-  stripHtmlSummary,
   TTL_PRESETS,
 } from '@/lib/utils'
 import {
@@ -87,6 +80,7 @@ import {
 } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
 import { showMailToast } from '@/components/MailToast'
+import { CodeChip, LinkChip, MailListFooter, MailTable } from '@/components/MailTable'
 import { ComposeModal, CreateMailboxModal } from '@/components/Modals'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
@@ -98,10 +92,12 @@ import {
   type SysSettingSectionId,
 } from '@/components/admin/sys-settings/sections'
 
-type NavTab = 'inbox' | 'starred' | 'sent'
+type NavTab = 'inbox' | 'all' | 'starred' | 'sent'
 type WorkspaceView = 'mail' | AdminView
 type MailQuickFilter = 'all' | 'unread' | 'code' | 'attachment'
 type MailboxKindFilter = 'all' | 'temp' | 'perm'
+
+const EMAIL_PAGE_SIZE = 30
 
 const ADMIN_SQUIRCLE_TONES: Record<AdminView, string> = {
   account: 'bg-gradient-to-b from-[#7C7AFF] to-[#4F46E5]',
@@ -201,6 +197,16 @@ export function Workspace({
   const [selectedEmailId, setSelectedEmailId] = useState<number | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [loadingEmails, setLoadingEmails] = useState(false)
+  // emails 里的数据属于哪个标签页；切换范围后，新数据到达前仍是上一个范围的
+  const [listTab, setListTab] = useState<NavTab>('inbox')
+  const [listPending, setListPending] = useState(true)
+  const [listReady, setListReady] = useState(false)
+  // 每次换范围后递增，用作卡片列表的 key：整表直接替换，不逐条播放进出场动画
+  const [listEpoch, setListEpoch] = useState(0)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [hasMoreEmails, setHasMoreEmails] = useState(false)
+  const [emailTotal, setEmailTotal] = useState<number | null>(null)
+  const [freshEmailIds, setFreshEmailIds] = useState<Set<number>>(() => new Set())
   const [searchQuery, setSearchQuery] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
   const [wsConnected, setWsConnected] = useState(false)
@@ -209,9 +215,6 @@ export function Workspace({
   const [copiedAccountId, setCopiedAccountId] = useState<number | null>(null)
   const [copiedCodeEmailId, setCopiedCodeEmailId] = useState<number | null>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(
-    () => localStorage.getItem('kmail_sidebar') === 'collapsed'
-  )
   const [createOpen, setCreateOpen] = useState(false)
   const [composeOpen, setComposeOpen] = useState(false)
   const [view, setView] = useState<WorkspaceView>(readViewFromHash)
@@ -233,19 +236,13 @@ export function Workspace({
 
   // 可拖拽分栏尺寸
   const [splitWidth, setSplitWidth] = useState(uiPrefs.mailSplitWidth)
-  const [stackedHeight, setStackedHeight] = useState(uiPrefs.mailStackedHeight)
   const [railWidth, setRailWidth] = useState(uiPrefs.mailboxRailWidth)
   const [isDraggingSplit, setIsDraggingSplit] = useState(false)
-  const [isDraggingStacked, setIsDraggingStacked] = useState(false)
   const [isDraggingRail, setIsDraggingRail] = useState(false)
 
   useEffect(() => {
     setSplitWidth(uiPrefs.mailSplitWidth)
   }, [uiPrefs.mailSplitWidth])
-
-  useEffect(() => {
-    setStackedHeight(uiPrefs.mailStackedHeight)
-  }, [uiPrefs.mailStackedHeight])
 
   useEffect(() => {
     setRailWidth(uiPrefs.mailboxRailWidth)
@@ -257,11 +254,17 @@ export function Workspace({
   const [mailboxSearchOpen, setMailboxSearchOpen] = useState(false)
   const [mailboxFilter, setMailboxFilter] = useState<MailboxKindFilter>('all')
   const latestEmailIdRef = useRef<number>(0)
+  const emailRequestRef = useRef(0)
+  const listPendingRef = useRef(true)
+  listPendingRef.current = listPending
+  const loadingMoreRef = useRef(false)
   const lastAdminViewRef = useRef<AdminView | null>(null)
 
-  const isTopCapsules = uiPrefs.navLayout === 'topCapsules'
   const isCrispOpaque = uiPrefs.visualStyle === 'crispStudio'
-  const mailLayout = uiPrefs.mailLayout
+  // “全部收件”用表格 + 抽屉详情；其余标签页是左右分栏。
+  // 跟随已加载的数据而不是刚点击的标签页，这样切换时旧列表原样保留到新数据到达
+  const tableMode = listTab === 'all'
+  const inboxLike = listTab === 'inbox' || listTab === 'all'
 
   const activeAccount = useMemo(
     () =>
@@ -287,8 +290,8 @@ export function Workspace({
   )
 
   const unreadCount = useMemo(
-    () => (tab === 'inbox' ? emails.filter((e) => e.unread === 0).length : 0),
-    [emails, tab]
+    () => (inboxLike ? emails.filter((e) => e.unread === 0).length : 0),
+    [emails, inboxLike]
   )
   const codeEmailCount = useMemo(
     () => emails.filter((e) => Boolean(e.code)).length,
@@ -330,10 +333,6 @@ export function Workspace({
     () => splitEmailAddress(activeAccount.email),
     [activeAccount.email]
   )
-
-  useEffect(() => {
-    localStorage.setItem('kmail_sidebar', sidebarCollapsed ? 'collapsed' : 'expanded')
-  }, [sidebarCollapsed])
 
   useEffect(() => {
     localStorage.setItem('kmail_admin_group', adminGroupOpen ? 'expanded' : 'collapsed')
@@ -418,38 +417,109 @@ export function Workspace({
     void loadAccounts()
   }, [loadAccounts])
 
-  const loadEmails = useCallback(
-    async (opts?: { silent?: boolean }) => {
-      if (!opts?.silent) setLoadingEmails(true)
-      try {
-        if (tab === 'starred') {
-          const res = await api.getStarredEmails(0, 30)
-          setEmails(res.list || [])
-        } else {
-          const res = await api.getEmails({
-            accountId: activeAccount.accountId,
-            allReceive: activeAccount.allReceive || 0,
-            type: tab === 'sent' ? 1 : 0,
-            text: searchQuery.trim() || undefined,
-            searchType: searchQuery.trim() ? 'subject' : undefined,
-          })
-          const list = res.list || []
-          setEmails(list)
-          if (list.length > 0) {
-            latestEmailIdRef.current = Math.max(
-              latestEmailIdRef.current,
-              list[0].emailId
-            )
-          }
+  const fetchEmailPage = useCallback(
+    async (cursor: number) => {
+      if (tab === 'starred') {
+        const res = await api.getStarredEmails(cursor, EMAIL_PAGE_SIZE)
+        const list = res.list || []
+        return {
+          list,
+          total: null as number | null,
+          latestId: 0,
+          hasMore: list.length >= EMAIL_PAGE_SIZE,
         }
-      } catch (err: any) {
-        if (!opts?.silent) toast.error(err?.message || 'Failed to load emails')
-      } finally {
-        if (!opts?.silent) setLoadingEmails(false)
+      }
+      const res = await api.getEmails({
+        accountId: tab === 'all' ? user.account.accountId : activeAccount.accountId,
+        allReceive: tab === 'all' ? 1 : activeAccount.allReceive || 0,
+        emailId: cursor,
+        size: EMAIL_PAGE_SIZE,
+        type: tab === 'sent' ? 1 : 0,
+        text: searchQuery.trim() || undefined,
+        searchType: searchQuery.trim() ? 'subject' : undefined,
+      })
+      const list = res.list || []
+      return {
+        list,
+        total: res.total ?? null,
+        latestId: Math.max(res.latestEmail?.emailId ?? 0, list[0]?.emailId ?? 0),
+        hasMore: list.length >= EMAIL_PAGE_SIZE,
       }
     },
-    [tab, activeAccount.accountId, activeAccount.allReceive, searchQuery]
+    [tab, activeAccount.accountId, activeAccount.allReceive, user.account.accountId, searchQuery]
   )
+
+  const loadEmails = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      const requestId = ++emailRequestRef.current
+      if (!opts?.silent) setLoadingEmails(true)
+      try {
+        const page = await fetchEmailPage(0)
+        if (requestId !== emailRequestRef.current) return
+        setEmails(page.list)
+        setEmailTotal(page.total)
+        setHasMoreEmails(page.hasMore)
+        setListTab(tab)
+        if (listPendingRef.current) setListEpoch((n) => n + 1)
+        latestEmailIdRef.current = Math.max(latestEmailIdRef.current, page.latestId)
+      } catch (err: any) {
+        if (requestId !== emailRequestRef.current) return
+        // 新范围加载失败时不能继续展示上一个范围的邮件
+        if (listPendingRef.current) {
+          setEmails([])
+          setEmailTotal(null)
+          setHasMoreEmails(false)
+          setListTab(tab)
+        }
+        if (!opts?.silent) toast.error(err?.message || 'Failed to load emails')
+      } finally {
+        if (requestId === emailRequestRef.current) {
+          setLoadingEmails(false)
+          setListPending(false)
+          setListReady(true)
+        }
+      }
+    },
+    [fetchEmailPage, tab]
+  )
+
+  const loadMoreEmails = useCallback(async () => {
+    // 滚动哨兵可能在一次渲染内连续触发，用 ref 而不是 state 挡住重复请求
+    if (
+      loadingMoreRef.current ||
+      loadingEmails ||
+      listPending ||
+      !hasMoreEmails ||
+      emails.length === 0
+    ) {
+      return
+    }
+    const requestId = emailRequestRef.current
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+    try {
+      const page = await fetchEmailPage(emails[emails.length - 1].emailId)
+      if (requestId !== emailRequestRef.current) return
+      setEmails((prev) => {
+        const known = new Set(prev.map((m) => m.emailId))
+        return [...prev, ...page.list.filter((m) => !known.has(m.emailId))]
+      })
+      setHasMoreEmails(page.hasMore)
+      if (page.total !== null) setEmailTotal(page.total)
+    } catch (err: any) {
+      if (requestId === emailRequestRef.current) {
+        toast.error(err?.message || 'Failed to load emails')
+      }
+    } finally {
+      loadingMoreRef.current = false
+      setLoadingMore(false)
+    }
+  }, [loadingEmails, listPending, hasMoreEmails, emails, fetchEmailPage])
+
+  // 切换标签页或邮箱时不清空列表：旧内容淡化保留，新数据到达后一次性替换，避免整页闪烁
+  useEffect(() => {
+    setListPending(true)
+  }, [tab, activeAccountId])
 
   useEffect(() => {
     latestEmailIdRef.current = 0
@@ -457,47 +527,70 @@ export function Workspace({
     void loadEmails()
   }, [loadEmails])
 
+  // 实时推送要用到的当前范围。放在 ref 里，切换邮箱 / 标签页时不必断开重连 WebSocket
+  const liveScope = {
+    key: `${tab}:${activeAccount.accountId}`,
+    unified: tab === 'all' || Boolean(activeAccount.allReceive),
+    accountId: tab === 'all' ? user.account.accountId : activeAccount.accountId,
+    mergeIntoList: tab === 'inbox' || tab === 'all',
+    lang,
+    reload: () => void loadEmails({ silent: true }),
+  }
+  const liveScopeRef = useRef(liveScope)
+  liveScopeRef.current = liveScope
+
   // WebSocket 实时新邮件推送
   useEffect(() => {
     const client = createRealtimeClient()
     let pullTimer: number | null = null
+    let freshTimer: number | null = null
 
     client.start({
       enabled: Number(config.autoRefresh) !== 1,
       onStatusChange: setWsConnected,
       onMail: (event) => {
+        const current = liveScopeRef.current
         if (
-          !activeAccount.allReceive &&
+          !current.unified &&
           event.accountId != null &&
-          Number(event.accountId) !== Number(activeAccount.accountId)
+          Number(event.accountId) !== Number(current.accountId)
         ) {
           return
         }
         if (pullTimer) window.clearTimeout(pullTimer)
         pullTimer = window.setTimeout(async () => {
+          const scope = liveScopeRef.current
           try {
             const latest = await api.getLatestEmails(
               latestEmailIdRef.current,
-              activeAccount.accountId,
-              activeAccount.allReceive || 0
+              scope.accountId,
+              scope.unified ? 1 : 0
             )
-            if (latest && latest.length > 0) {
-              latestEmailIdRef.current = Math.max(
-                latestEmailIdRef.current,
-                ...latest.map((m) => m.emailId)
-              )
-              setEmails((prev) => {
-                const existing = new Set(prev.map((m) => m.emailId))
-                const fresh = latest.filter((m) => !existing.has(m.emailId))
-                if (fresh.length === 0) return prev
-                showMailToast(fresh[0], lang)
-                return [...fresh, ...prev]
-              })
-            } else {
-              void loadEmails({ silent: true })
+            // 请求期间用户已切到别的邮箱 / 标签页，这批结果不属于当前列表
+            if (liveScopeRef.current.key !== scope.key) return
+            if (!latest || latest.length === 0) {
+              scope.reload()
+              return
             }
+            latestEmailIdRef.current = Math.max(
+              latestEmailIdRef.current,
+              ...latest.map((m) => m.emailId)
+            )
+            showMailToast(latest[0], scope.lang)
+
+            // 星标 / 已发送列表不混入新来信，只提醒
+            if (!scope.mergeIntoList) return
+            setEmails((prev) => {
+              const known = new Set(prev.map((m) => m.emailId))
+              const fresh = latest.filter((m) => !known.has(m.emailId))
+              return fresh.length === 0 ? prev : [...fresh, ...prev]
+            })
+            setEmailTotal((prev) => (prev === null ? prev : prev + latest.length))
+            setFreshEmailIds(new Set(latest.map((m) => m.emailId)))
+            if (freshTimer) window.clearTimeout(freshTimer)
+            freshTimer = window.setTimeout(() => setFreshEmailIds(new Set()), 2600)
           } catch {
-            void loadEmails({ silent: true })
+            if (liveScopeRef.current.key === scope.key) scope.reload()
           }
         }, 180)
       },
@@ -505,20 +598,15 @@ export function Workspace({
 
     return () => {
       if (pullTimer) window.clearTimeout(pullTimer)
+      if (freshTimer) window.clearTimeout(freshTimer)
       client.stop()
     }
-  }, [
-    config.autoRefresh,
-    activeAccount.accountId,
-    activeAccount.allReceive,
-    loadEmails,
-    lang,
-  ])
+  }, [config.autoRefresh])
 
   const handleSelectEmail = useCallback(
     (item: EmailItem) => {
       setSelectedEmailId(item.emailId)
-      if (mailLayout === 'list') {
+      if (tableMode) {
         setDrawerOpen(true)
       }
       if (item.unread === 0) {
@@ -528,7 +616,7 @@ export function Workspace({
         void api.markRead([item.emailId]).catch(() => {})
       }
     },
-    [mailLayout]
+    [tableMode]
   )
 
   const startSplitResize = useCallback(
@@ -553,30 +641,6 @@ export function Workspace({
       window.addEventListener('pointerup', onUp)
     },
     [splitWidth]
-  )
-
-  const startStackedResize = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      e.preventDefault()
-      const startY = e.clientY
-      const startH = stackedHeight
-      let latest = startH
-      setIsDraggingStacked(true)
-
-      const onMove = (ev: PointerEvent) => {
-        latest = Math.max(170, Math.min(440, Math.round(startH + (ev.clientY - startY))))
-        setStackedHeight(latest)
-      }
-      const onUp = () => {
-        setIsDraggingStacked(false)
-        updateUiPreferences({ mailStackedHeight: latest })
-        window.removeEventListener('pointermove', onMove)
-        window.removeEventListener('pointerup', onUp)
-      }
-      window.addEventListener('pointermove', onMove)
-      window.addEventListener('pointerup', onUp)
-    },
-    [stackedHeight]
   )
 
   const startRailResize = useCallback(
@@ -901,8 +965,19 @@ export function Workspace({
       label: t('inbox'),
       Icon: Inbox,
       squircle: 'bg-gradient-to-b from-[#3B9EFF] to-[#126DFF]',
-      badge: unreadCount,
+      badge: tab === 'inbox' && listTab === 'inbox' ? unreadCount : 0,
     },
+    ...(accounts.length > 1
+      ? [
+          {
+            id: 'all' as NavTab,
+            label: t('allMail'),
+            Icon: LayoutList,
+            squircle: 'bg-gradient-to-b from-[#A78BFA] to-[#6D5AE6]',
+            badge: tab === 'all' && listTab === 'all' ? unreadCount : 0,
+          },
+        ]
+      : []),
     {
       id: 'starred',
       label: t('starred'),
@@ -939,7 +1014,7 @@ export function Workspace({
     ))
 
   /* ====================================================================== */
-  /* 可复用的多邮箱列表块 (同时服务于胶囊顶栏模式的左侧邮箱轨 & 经典侧栏模式) */
+  /* 可复用的多邮箱列表块 (同时服务于左侧邮箱轨 & 移动端抽屉)               */
   /* ====================================================================== */
   const renderMailboxListSection = (standaloneScroll = false) => {
     const showFilterPills =
@@ -1111,6 +1186,51 @@ export function Workspace({
               : 'pb-4'
           )}
         >
+          {/* 移动端抽屉顶部的导航里已有“全部收件”，这里只在独立邮箱轨道中再放一个入口 */}
+          {standaloneScroll && accounts.length > 1 && !mailboxQuery.trim() && (
+            <div
+              data-active={view === 'mail' && tab === 'all'}
+              onClick={() => selectTab('all')}
+              title={t('allMailDesc')}
+              className="mailbox-card group cursor-pointer overflow-hidden px-2.5 py-2"
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  'pointer-events-none absolute bottom-2.5 left-0 top-2.5 w-[3px] rounded-r-full transition-all duration-200',
+                  view === 'mail' && tab === 'all'
+                    ? 'bg-accent opacity-100 shadow-[0_0_8px_var(--c-accent)]'
+                    : 'bg-fg-3/35 opacity-0 group-hover:opacity-55'
+                )}
+              />
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-gradient-to-br from-violet-500 to-indigo-500 text-white shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.45),0_2px_6px_-1px_rgba(124,58,237,0.4)] transition-transform duration-150 group-hover:scale-[1.03]">
+                  <LayoutList className="h-3.5 w-3.5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex h-[20px] items-center justify-between gap-1.5">
+                    <span
+                      className={cn(
+                        'truncate text-[12.5px] leading-4.5 tracking-[-0.01em]',
+                        view === 'mail' && tab === 'all'
+                          ? 'font-semibold text-fg'
+                          : 'font-medium text-fg/90 group-hover:text-fg'
+                      )}
+                    >
+                      {t('allMail')}
+                    </span>
+                    <span className="shrink-0 rounded-md bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-3.5 tabular-nums text-accent-ink">
+                      {accounts.length}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] leading-4 text-fg-3">
+                    {accounts.length} {t('mailboxUnit')} · {t('newestFirst')}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {filteredAccounts.length === 0 && (
             <div className="px-3 py-7 text-center text-xs text-fg-3">
               {t('noMailboxMatch')}
@@ -1118,7 +1238,8 @@ export function Workspace({
           )}
 
           {filteredAccounts.map(({ acc, hits }, idx) => {
-            const isCurrent = view === 'mail' && acc.accountId === activeAccount.accountId
+            const isCurrent =
+              view === 'mail' && tab !== 'all' && acc.accountId === activeAccount.accountId
             const isPrimary = isPrimaryAccount(acc)
             const isUnified = Boolean(acc.allReceive)
             const rem = acc.expireTime ? formatRemainingTime(acc.expireTime, lang) : ''
@@ -1481,7 +1602,7 @@ export function Workspace({
   }
 
   /* ====================================================================== */
-  /* 经典悬浮毛玻璃左侧栏 (floatingSidebar 模式 & 移动端抽屉)                  */
+  /* 移动端抽屉里的完整导航：文件夹、管理入口与邮箱列表                        */
   /* ====================================================================== */
   const expandedVibrancySidebar = (
     <div className="flex h-full flex-col">
@@ -1560,371 +1681,318 @@ export function Workspace({
     </div>
   )
 
-  const collapsedVibrancySidebar = (
-    <div className="flex h-full flex-col items-center overflow-y-auto py-3">
-      <nav className="flex flex-col items-center gap-1.5">
-        {navItems.map((item) => {
-          const active = view === 'mail' && tab === item.id
-          const Icon = item.Icon
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => selectTab(item.id)}
-              title={item.label}
-              className={cn(
-                'relative flex h-9 w-11 items-center justify-center rounded-xl transition-colors cursor-pointer',
-                active ? 'bg-accent-tint' : 'hover:bg-surface-3/70'
-              )}
-            >
-              <span className={cn('rc-squircle', item.squircle)}>
-                <Icon className="h-3.5 w-3.5 text-white" />
-              </span>
-              {item.badge ? (
-                <span className="absolute -right-0.5 -top-1 min-w-4 rounded-full bg-accent px-1 text-center font-mono text-[9px] font-bold leading-4 text-white">
-                  {item.badge > 99 ? '99+' : item.badge}
-                </span>
-              ) : null}
-            </button>
-          )
-        })}
-
-        {[...personalViews, ...adminViews].map((item) => {
-          const Icon = item.icon
-          const active = view === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => openView(item.id)}
-              title={item.label[lang]}
-              className={cn(
-                'flex h-9 w-11 items-center justify-center rounded-xl transition-colors cursor-pointer',
-                active ? 'bg-accent-tint' : 'hover:bg-surface-3/70'
-              )}
-            >
-              <span className={cn('rc-squircle', ADMIN_SQUIRCLE_TONES[item.id])}>
-                <Icon className="h-3.5 w-3.5 text-white" />
-              </span>
-            </button>
-          )
-        })}
-      </nav>
-
-      <div className="my-3 h-px w-8 shrink-0 bg-line" />
-
-      <div className="flex flex-col items-center gap-2 px-2">
-        {accounts.map((acc) => {
-          const isCurrent = view === 'mail' && acc.accountId === activeAccount.accountId
-          const isPrimary = isPrimaryAccount(acc)
-          const isUnified = Boolean(acc.allReceive)
-          const parts = splitEmailAddress(acc.email)
-          return (
-            <button
-              key={acc.accountId}
-              type="button"
-              onClick={() => selectAccount(acc.accountId)}
-              title={acc.email}
-              className={cn(
-                'flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[10.5px] font-bold transition-all cursor-pointer',
-                isUnified
-                  ? 'bg-gradient-to-br from-indigo-500 to-cyan-500 text-white'
-                  : isPrimary
-                    ? 'bg-indigo-500/20 text-indigo-700 ring-1 ring-indigo-500/25 dark:text-indigo-200'
-                    : getMailboxSquircleTone(acc.email),
-                isCurrent
-                  ? 'ring-2 ring-accent ring-offset-2 ring-offset-canvas'
-                  : 'opacity-80 hover:opacity-100'
-              )}
-            >
-              {isUnified ? (
-                <Layers className="h-3.5 w-3.5" />
-              ) : isPrimary ? (
-                <ShieldCheck className="h-3.5 w-3.5" />
-              ) : (
-                getMailboxMonogram(parts.local)
-              )}
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-
   const activeRemaining = activeAccount.expireTime
     ? formatRemainingTime(activeAccount.expireTime, lang)
     : ''
   const activeExpired = isExpired(activeAccount.expireTime)
 
-  /* ====================================================================== */
-  /* ModelProbe 风格邮件卡片列表渲染                                          */
-  /* ====================================================================== */
-  const emailListContent = (
-    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-      {loadingEmails && emails.length === 0 ? (
-        <div className="space-y-1.5 px-1">
-          {[1, 2, 3, 4, 5].map((n) => (
-            <div key={n} className="surface-card flex gap-3 p-3">
-              <div className="h-8 w-8 shrink-0 animate-pulse rounded-xl bg-surface-3" />
-              <div className="flex-1 space-y-2 pt-0.5">
-                <div className="flex justify-between gap-4">
-                  <div className="h-3 w-28 animate-pulse rounded-full bg-surface-3" />
-                  <div className="h-3 w-10 animate-pulse rounded-full bg-surface-2" />
-                </div>
-                <div className="h-3 w-3/4 animate-pulse rounded-full bg-surface-3" />
-                <div className="h-2 w-11/12 animate-pulse rounded-full bg-surface-2" />
+  // 多邮箱混排的列表里，标出每封邮件落在哪个邮箱
+  const showMailboxColumn =
+    listTab === 'all' ||
+    listTab === 'starred' ||
+    (listTab === 'inbox' && Boolean(activeAccount.allReceive))
+
+  const emailListFooter = (
+    <MailListFooter
+      lang={lang}
+      shown={emails.length}
+      total={emailTotal}
+      hasMore={hasMoreEmails}
+      loading={loadingMore}
+      onLoadMore={() => void loadMoreEmails()}
+    />
+  )
+
+  const emailListPlaceholder =
+    !listReady ? (
+      <div className="space-y-1.5 px-1">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <div key={n} className="surface-card flex gap-3 p-3">
+            <div className="h-8 w-8 shrink-0 animate-pulse rounded-xl bg-surface-3" />
+            <div className="flex-1 space-y-2 pt-0.5">
+              <div className="flex justify-between gap-4">
+                <div className="h-3 w-28 animate-pulse rounded-full bg-surface-3" />
+                <div className="h-3 w-10 animate-pulse rounded-full bg-surface-2" />
               </div>
-            </div>
-          ))}
-        </div>
-      ) : filteredEmails.length === 0 ? (
-        <div className="flex h-full flex-col items-center justify-center px-6 py-12 text-center">
-          <div className="relative mb-4 flex h-13 w-13 items-center justify-center">
-            {wsConnected && emails.length === 0 && (
-              <motion.span
-                aria-hidden="true"
-                animate={{ scale: [1, 1.5], opacity: [0.45, 0] }}
-                transition={{ duration: 2.4, repeat: Infinity, ease: 'easeOut' }}
-                className="absolute inset-0 rounded-full bg-accent-tint"
-              />
-            )}
-            <div className="relative flex h-13 w-13 items-center justify-center rounded-2xl border border-accent/20 bg-accent-soft text-accent">
-              <Inbox className="h-5.5 w-5.5" strokeWidth={1.7} />
+              <div className="h-3 w-3/4 animate-pulse rounded-full bg-surface-3" />
+              <div className="h-2 w-11/12 animate-pulse rounded-full bg-surface-2" />
             </div>
           </div>
-          <h3 className="text-[13px] font-semibold text-fg">
-            {emails.length === 0 ? t('emptyInboxTitle') : t('emptyFilterTitle')}
-          </h3>
-          <p className="mt-1 max-w-[250px] text-xs leading-relaxed text-fg-3">
-            {emails.length === 0 ? t('emptyInboxDesc') : t('emptyFilterDesc')}
-          </p>
+        ))}
+      </div>
+    ) : filteredEmails.length === 0 ? (
+      <div className="flex h-full flex-col items-center justify-center px-6 py-12 text-center">
+        <div className="relative mb-4 flex h-13 w-13 items-center justify-center">
+          {wsConnected && emails.length === 0 && (
+            <motion.span
+              aria-hidden="true"
+              animate={{ scale: [1, 1.5], opacity: [0.45, 0] }}
+              transition={{ duration: 2.4, repeat: Infinity, ease: 'easeOut' }}
+              className="absolute inset-0 rounded-full bg-accent-tint"
+            />
+          )}
+          <div className="relative flex h-13 w-13 items-center justify-center rounded-2xl border border-accent/20 bg-accent-soft text-accent">
+            <Inbox className="h-5.5 w-5.5" strokeWidth={1.7} />
+          </div>
         </div>
-      ) : (
-        <div className="space-y-1.5">
-          <AnimatePresence initial={false}>
-            {filteredEmails.map((item) => {
-              const selected = item.emailId === selectedEmailId
-              const unread = item.unread === 0 && tab === 'inbox'
-              const summary = stripHtmlSummary(item.content, item.text)
-              const codeCopied = copiedCodeEmailId === item.emailId
-              const batchChecked = batchIds.has(item.emailId)
+        <h3 className="text-[13px] font-semibold text-fg">
+          {emails.length > 0
+            ? t('emptyFilterTitle')
+            : listTab === 'all'
+              ? t('emptyAllMailTitle')
+              : t('emptyInboxTitle')}
+        </h3>
+        <p className="mt-1 max-w-[250px] text-xs leading-relaxed text-fg-3">
+          {emails.length > 0
+            ? t('emptyFilterDesc')
+            : listTab === 'all'
+              ? t('emptyAllMailDesc')
+              : t('emptyInboxDesc')}
+        </p>
+      </div>
+    ) : null
 
-              return (
-                <motion.div
-                  key={item.emailId}
-                  data-email-id={item.emailId}
-                  layout="position"
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.16 }}
-                  onClick={() =>
-                    batchMode ? toggleBatchId(item.emailId) : handleSelectEmail(item)
-                  }
-                  className={cn(
-                    'group relative cursor-pointer select-none overflow-hidden rounded-xl border px-3 py-2.5 transition-all duration-150',
-                    selected || batchChecked
-                      ? 'border-accent/40 bg-accent-soft shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_4px_14px_-6px_var(--c-accent-glow)]'
-                      : 'border-line/60 bg-surface/45 hover:border-line-strong hover:bg-surface-2/75'
-                  )}
-                >
-                  {/* ModelProbe 标志性左侧悬浮内发光药丸指示条 */}
-                  {!batchMode && (
-                    <span
-                      aria-hidden
-                      className={cn(
-                        'pointer-events-none absolute left-[4px] top-1/2 w-[2.5px] -translate-y-1/2 rounded-full transition-all duration-200',
-                        selected
-                          ? 'h-6 bg-accent opacity-100 shadow-[0_0_8px_var(--c-accent)]'
-                          : unread
-                            ? 'h-3.5 bg-emerald-400 opacity-95 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
-                            : 'h-3.5 bg-fg-3/35 opacity-0 group-hover:opacity-70'
-                      )}
-                    />
-                  )}
+  /* ====================================================================== */
+  /* 邮件列表：全部收件用表格，其余标签页用 ModelProbe 风格卡片               */
+  /* ====================================================================== */
+  const emailListBody = emailListPlaceholder ? (
+    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">{emailListPlaceholder}</div>
+  ) : tableMode ? (
+    <MailTable
+      emails={filteredEmails}
+      lang={lang}
+      selectedId={selectedEmailId}
+      showMailbox={showMailboxColumn}
+      trackUnread={inboxLike}
+      batchMode={batchMode}
+      batchIds={batchIds}
+      copiedCodeId={copiedCodeEmailId}
+      freshIds={freshEmailIds}
+      canDelete={canDeleteEmail}
+      footer={emailListFooter}
+      onOpen={handleSelectEmail}
+      onToggleBatch={toggleBatchId}
+      onCopyCode={handleCopyCodeDirect}
+      onToggleStar={handleToggleStar}
+      onDelete={handleDeleteEmail}
+    />
+  ) : (
+    <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <div key={listEpoch} className="space-y-1.5">
+        <AnimatePresence initial={false}>
+          {filteredEmails.map((item) => {
+            const selected = item.emailId === selectedEmailId
+            const unread = item.unread === 0 && inboxLike
+            const { summary, link } = getMailInsight(item)
+            const attCount = item.attList?.length ?? 0
+            const batchChecked = batchIds.has(item.emailId)
 
-                  <div className="flex items-start gap-2.5 pl-1">
-                    {batchMode && (
-                      <div className="pt-1" onClick={(e) => e.stopPropagation()}>
-                        <Checkbox
-                          checked={batchChecked}
-                          onChange={() => toggleBatchId(item.emailId)}
-                        />
-                      </div>
+            return (
+              <motion.div
+                key={item.emailId}
+                data-email-id={item.emailId}
+                layout="position"
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.16 }}
+                onClick={() =>
+                  batchMode ? toggleBatchId(item.emailId) : handleSelectEmail(item)
+                }
+                className={cn(
+                  'group relative cursor-pointer select-none overflow-hidden rounded-xl border px-3 py-2.5 transition-all duration-150',
+                  selected || batchChecked
+                    ? 'border-accent/40 bg-accent-soft shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_4px_14px_-6px_var(--c-accent-glow)]'
+                    : 'border-line/60 bg-surface/45 hover:border-line-strong hover:bg-surface-2/75'
+                )}
+              >
+                {/* ModelProbe 标志性左侧悬浮内发光药丸指示条 */}
+                {!batchMode && (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'pointer-events-none absolute left-[4px] top-1/2 w-[2.5px] -translate-y-1/2 rounded-full transition-all duration-200',
+                      selected
+                        ? 'h-6 bg-accent opacity-100 shadow-[0_0_8px_var(--c-accent)]'
+                        : unread
+                          ? 'h-3.5 bg-emerald-400 opacity-95 shadow-[0_0_6px_rgba(52,211,153,0.75)]'
+                          : 'h-3.5 bg-fg-3/35 opacity-0 group-hover:opacity-70'
                     )}
+                  />
+                )}
+
+                <div className="flex items-start gap-2.5 pl-1">
+                  {batchMode && (
+                    <div className="pt-1" onClick={(e) => e.stopPropagation()}>
+                      <Checkbox
+                        checked={batchChecked}
+                        onChange={() => toggleBatchId(item.emailId)}
+                      />
+                    </div>
+                  )}
+
+                  <div
+                    className={cn(
+                      'flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold',
+                      getAvatarTone(item.sendEmail)
+                    )}
+                  >
+                    {getInitials(item.name, item.sendEmail)}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="relative flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className={cn(
+                            'truncate text-[12.5px] leading-4.5',
+                            unread
+                              ? 'font-semibold text-fg'
+                              : 'font-medium text-fg-2'
+                          )}
+                        >
+                          {item.name || item.sendEmail}
+                        </span>
+                      </div>
+
+                      <div className="relative flex shrink-0 items-center gap-1.5">
+                        {Boolean(item.isStar) && (
+                          <Star className="h-3 w-3 fill-amber-400 text-amber-400 transition-opacity group-hover:opacity-0" />
+                        )}
+                        <span
+                          className={cn(
+                            'font-mono text-[10.5px] tabular-nums transition-opacity',
+                            !batchMode &&
+                              'group-hover:opacity-0 group-focus-within:opacity-0',
+                            unread ? 'font-semibold text-accent' : 'text-fg-3'
+                          )}
+                        >
+                          {formatEmailTime(item.createTime, lang)}
+                        </span>
+
+                        {!batchMode && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-lg border border-line bg-surface px-1 py-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleToggleStar(item)}
+                              title={t('starred')}
+                              className="rounded p-1 text-fg-3 transition-colors hover:bg-surface-3 hover:text-amber-400 cursor-pointer"
+                            >
+                              <Star
+                                className={cn(
+                                  'h-3.5 w-3.5',
+                                  Boolean(item.isStar) &&
+                                    'fill-amber-400 text-amber-400'
+                                )}
+                              />
+                            </button>
+                            {canDeleteEmail && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteEmail(item)}
+                                title={t('delete')}
+                                className="rounded p-1 text-fg-3 transition-colors hover:bg-red-500/15 hover:text-red-500 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
 
                     <div
                       className={cn(
-                        'flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold',
-                        getAvatarTone(item.sendEmail)
+                        'mt-0.5 truncate text-[12.5px] leading-4.5',
+                        unread ? 'font-semibold text-fg' : 'text-fg/90'
                       )}
                     >
-                      {getInitials(item.name, item.sendEmail)}
+                      {item.subject || t('noSubject')}
                     </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="relative flex items-center justify-between gap-2">
+                    {summary && (
+                      <p className="mt-0.5 line-clamp-1 text-[11.5px] leading-4 text-fg-3">
+                        {summary}
+                      </p>
+                    )}
+
+                    {/* 底部状态条：验证码 / 链接快捷胶囊 + 附件标记 */}
+                    {(item.code || link || attCount > 0) && (
+                      <div className="mt-2 flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className={cn(
-                              'truncate text-[12.5px] leading-4.5',
-                              unread
-                                ? 'font-semibold text-fg'
-                                : 'font-medium text-fg-2'
-                            )}
-                          >
-                            {item.name || item.sendEmail}
-                          </span>
-                        </div>
-
-                        <div className="relative flex shrink-0 items-center gap-1.5">
-                          {Boolean(item.isStar) && (
-                            <Star className="h-3 w-3 fill-amber-400 text-amber-400 transition-opacity group-hover:opacity-0" />
-                          )}
-                          <span
-                            className={cn(
-                              'font-mono text-[10.5px] tabular-nums transition-opacity',
-                              !batchMode &&
-                                'group-hover:opacity-0 group-focus-within:opacity-0',
-                              unread ? 'font-semibold text-accent' : 'text-fg-3'
-                            )}
-                          >
-                            {formatEmailTime(item.createTime, lang)}
-                          </span>
-
-                          {!batchMode && (
-                            <div
-                              onClick={(e) => e.stopPropagation()}
-                              className="pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-lg border border-line bg-surface px-1 py-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => handleToggleStar(item)}
-                                title={t('starred')}
-                                className="rounded p-1 text-fg-3 transition-colors hover:bg-surface-3 hover:text-amber-400 cursor-pointer"
-                              >
-                                <Star
-                                  className={cn(
-                                    'h-3.5 w-3.5',
-                                    Boolean(item.isStar) &&
-                                      'fill-amber-400 text-amber-400'
-                                  )}
-                                />
-                              </button>
-                              {canDeleteEmail && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteEmail(item)}
-                                  title={t('delete')}
-                                  className="rounded p-1 text-fg-3 transition-colors hover:bg-red-500/15 hover:text-red-500 cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div
-                        className={cn(
-                          'mt-0.5 truncate text-[12.5px] leading-4.5',
-                          unread ? 'font-semibold text-fg' : 'text-fg/90'
-                        )}
-                      >
-                        {item.subject || t('noSubject')}
-                      </div>
-
-                      {summary && (
-                        <p className="mt-0.5 line-clamp-1 text-[11.5px] leading-4 text-fg-3">
-                          {summary}
-                        </p>
-                      )}
-
-                      {/* 底部状态条：细进度装饰线 + 验证码快捷复制胶囊 / 附件标记 (ModelProbe RunRow 同款) */}
-                      {(item.code || (item.attList && item.attList.length > 0)) && (
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                          {item.code ? (
-                            <button
-                              type="button"
-                              onClick={(e) => handleCopyCodeDirect(e, item)}
+                          {item.code && (
+                            <CodeChip
+                              code={item.code}
+                              copied={copiedCodeEmailId === item.emailId}
                               title={t('copyCode')}
-                              className={cn(
-                                'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold tracking-wider transition-all active:scale-95 cursor-pointer',
-                                codeCopied
-                                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-500'
-                                  : 'border-accent/30 bg-surface text-accent-ink hover:border-accent/60 hover:bg-accent-soft'
-                              )}
-                            >
-                              {codeCopied ? (
-                                <Check className="h-2.5 w-2.5" />
-                              ) : (
-                                <KeyRound className="h-2.5 w-2.5" />
-                              )}
-                              <span>{item.code}</span>
-                            </button>
-                          ) : (
-                            <span />
+                              onCopy={(e) => handleCopyCodeDirect(e, item)}
+                            />
                           )}
-
-                          {item.attList && item.attList.length > 0 && (
-                            <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-fg-3">
-                              <Paperclip className="h-3 w-3" />
-                              <span>{item.attList.length}</span>
-                            </span>
-                          )}
+                          {link && <LinkChip link={link} lang={lang} />}
                         </div>
-                      )}
-                    </div>
+
+                        {attCount > 0 && (
+                          <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] text-fg-3">
+                            <Paperclip className="h-3 w-3" />
+                            <span>{attCount}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {showMailboxColumn && item.toEmail && (
+                      <div
+                        title={item.toEmail}
+                        className="mt-1.5 flex items-center gap-1 font-mono text-[10.5px] leading-4 text-fg-3"
+                      >
+                        <Inbox className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{item.toEmail}</span>
+                      </div>
+                    )}
                   </div>
-                </motion.div>
-              )
-            })}
-          </AnimatePresence>
-        </div>
+                </div>
+              </motion.div>
+            )
+          })}
+        </AnimatePresence>
+      </div>
+      {emailListFooter}
+    </div>
+  )
+
+  // 切换范围后新数据到达前：保留旧列表并淡化，期间不响应点击
+  const emailListContent = (
+    <div
+      className={cn(
+        'flex min-h-0 flex-1 flex-col transition-opacity duration-150',
+        listPending && listReady && 'pointer-events-none opacity-55'
       )}
+    >
+      {emailListBody}
     </div>
   )
 
   return (
     <div className="app-frame flex h-full w-full flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* 经典悬浮毛玻璃侧栏模式 */}
-        {!isTopCapsules && (
-          <aside
-            className={cn(
-              'rc-vibrancy-sidebar hidden shrink-0 select-none overflow-hidden transition-[width] duration-200 md:block',
-              sidebarCollapsed ? 'w-[68px]' : 'w-[238px]'
-            )}
-          >
-            {sidebarCollapsed ? collapsedVibrancySidebar : expandedVibrancySidebar}
-          </aside>
-        )}
-
-        {/* 右侧主列：全局 TopBar + 悬浮玻璃主岛 */}
+        {/* 主列：全局 TopBar + 悬浮玻璃主岛 */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <WorkspaceTopBar
             title={config.title || 'K-Mail'}
             user={user}
             lang={lang}
-            navLayout={uiPrefs.navLayout}
             activeDest={activeTopDest}
             hasAdminAccess={adminViews.length > 0}
             unreadCount={unreadCount}
             wsConnected={wsConnected}
-            sidebarCollapsed={sidebarCollapsed}
-            searchQuery={searchQuery}
-            searchInputRef={searchInputRef}
             canSendEmail={canSendEmail}
             canAddAccount={canAddAccount}
             generatingRandom={generatingRandom}
             onSelectDest={handleSelectTopDest}
-            onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
-            onSearchChange={(q) => {
-              setSearchQuery(q)
-              if (view !== 'mail') setView('mail')
-            }}
             onCompose={() => setComposeOpen(true)}
             onQuickRandom={() => void handleQuickRandom(1440)}
             onChangeLang={onChangeLang}
@@ -1941,19 +2009,17 @@ export function Workspace({
             <div className="glass-island flex min-h-0 min-w-0 flex-1 overflow-hidden">
               {activeAdminView ? (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
-                  {/* 胶囊顶栏模式下访问管理后台时，左侧展示 Raycast 多彩管理子导航栏（含系统设置二级菜单） */}
-                  {isTopCapsules &&
-                    activeAdminView.group === 'admin' &&
-                    adminViews.length > 0 && (
-                      <aside className="rc-vibrancy-sidebar flex shrink-0 select-none gap-1 overflow-x-auto border-b border-line p-2 md:w-[228px] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:p-2.5">
-                        <div className="mb-1 hidden px-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-fg-3 md:block">
-                          {t('navAdmin')}
-                        </div>
-                        {adminViews.map((item) =>
-                          renderAdminSidebarItem(item, { hideSubOnMobileStrip: true })
-                        )}
-                      </aside>
-                    )}
+                  {/* 访问管理后台时，左侧展示 Raycast 多彩管理子导航栏（含系统设置二级菜单） */}
+                  {activeAdminView.group === 'admin' && adminViews.length > 0 && (
+                    <aside className="rc-vibrancy-sidebar flex shrink-0 select-none gap-1 overflow-x-auto border-b border-line p-2 md:w-[228px] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:p-2.5">
+                      <div className="mb-1 hidden px-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-fg-3 md:block">
+                        {t('navAdmin')}
+                      </div>
+                      {adminViews.map((item) =>
+                        renderAdminSidebarItem(item, { hideSubOnMobileStrip: true })
+                      )}
+                    </aside>
+                  )}
 
                   <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
                     <Suspense fallback={<LoadingBlock className="flex-1" />}>
@@ -1978,97 +2044,107 @@ export function Workspace({
                   {/* 第 1 层：顶部邮箱状态与实时指标横幅 */}
                   <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/35 px-3.5 py-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
-                      {isTopCapsules && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateUiPreferences({
-                              mailboxRailOpen: !uiPrefs.mailboxRailOpen,
-                            })
-                          }
-                          title={t('toggleSidebar')}
-                          className={cn(
-                            'hidden h-7 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors md:inline-flex cursor-pointer',
-                            uiPrefs.mailboxRailOpen
-                              ? 'border-accent/35 bg-accent-soft text-accent-ink'
-                              : 'border-line bg-surface/70 text-fg-2 hover:text-fg'
-                          )}
-                        >
-                          {uiPrefs.mailboxRailOpen ? (
-                            <PanelLeftClose className="h-3.5 w-3.5" />
-                          ) : (
-                            <PanelLeftOpen className="h-3.5 w-3.5" />
-                          )}
-                          <span className="font-mono text-[11px]">{accounts.length}</span>
-                        </button>
-                      )}
-
-                      {/* 当前邮箱一键复制胶囊 */}
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyAddress(activeAccount.email)}
-                          title={t('copyAddress')}
-                          className="group inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface/80 px-2.5 py-1 text-left shadow-xs transition-colors hover:border-accent/45 cursor-pointer"
-                        >
-                          <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
-                          <span className="truncate font-mono text-[12.5px] font-semibold text-fg">
-                            {activeEmailParts.local}
-                            <span className="font-normal text-fg-3">
-                              {activeEmailParts.domain}
-                            </span>
-                          </span>
-                          {copiedAddr ? (
-                            <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3 w-3 shrink-0 text-fg-3 transition-colors group-hover:text-accent" />
-                          )}
-                        </button>
-
-                        {/* 有效期与一键续期胶囊 */}
-                        {activeRemaining ? (
-                          <Dropdown>
-                            <DropdownTrigger asChild>
-                              <button
-                                type="button"
-                                className={cn(
-                                  'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors cursor-pointer',
-                                  activeExpired
-                                    ? 'border-red-500/30 bg-red-500/12 text-red-500'
-                                    : 'border-amber-500/30 bg-amber-500/12 text-amber-500 hover:bg-amber-500/18'
-                                )}
-                              >
-                                <Clock className="h-3 w-3" />
-                                <span className="font-mono tabular-nums">
-                                  {activeExpired
-                                    ? activeRemaining
-                                    : `${t('remaining')} ${activeRemaining}`}
-                                </span>
-                                <ChevronDown className="h-3 w-3 opacity-65" />
-                              </button>
-                            </DropdownTrigger>
-                            <DropdownContent align="start">
-                              <DropdownLabel>{t('extend')}</DropdownLabel>
-                              {renderExtendItems(
-                                activeAccount.accountId,
-                                isPrimaryAccount(activeAccount)
-                              )}
-                            </DropdownContent>
-                          </Dropdown>
-                        ) : (
-                          <span className="hidden h-7 shrink-0 items-center gap-1 rounded-full border border-line bg-surface/60 px-2.5 text-[11px] font-medium text-fg-2 sm:inline-flex">
-                            <InfinityIcon className="h-3 w-3 text-emerald-500" />
-                            <span>{t('permanent')}</span>
-                          </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateUiPreferences({
+                            mailboxRailOpen: !uiPrefs.mailboxRailOpen,
+                          })
+                        }
+                        title={t('toggleSidebar')}
+                        className={cn(
+                          'hidden h-7 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition-colors md:inline-flex cursor-pointer',
+                          uiPrefs.mailboxRailOpen
+                            ? 'border-accent/35 bg-accent-soft text-accent-ink'
+                            : 'border-line bg-surface/70 text-fg-2 hover:text-fg'
                         )}
-                      </div>
+                      >
+                        {uiPrefs.mailboxRailOpen ? (
+                          <PanelLeftClose className="h-3.5 w-3.5" />
+                        ) : (
+                          <PanelLeftOpen className="h-3.5 w-3.5" />
+                        )}
+                        <span className="font-mono text-[11px]">{accounts.length}</span>
+                      </button>
+
+                      {/* 全部收件范围标识 / 当前邮箱一键复制胶囊 */}
+                      {tab === 'all' ? (
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-accent/30 bg-accent-soft px-2.5 py-1 text-[12.5px] font-semibold text-accent-ink shadow-xs">
+                            <LayoutList className="h-3.5 w-3.5" />
+                            <span>{t('allMail')}</span>
+                          </span>
+                          <span className="hidden truncate text-[11.5px] text-fg-3 sm:inline">
+                            {accounts.length} {t('mailboxUnit')} · {t('newestFirst')}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyAddress(activeAccount.email)}
+                            title={t('copyAddress')}
+                            className="group inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-surface/80 px-2.5 py-1 text-left shadow-xs transition-colors hover:border-accent/45 cursor-pointer"
+                          >
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
+                            <span className="truncate font-mono text-[12.5px] font-semibold text-fg">
+                              {activeEmailParts.local}
+                              <span className="font-normal text-fg-3">
+                                {activeEmailParts.domain}
+                              </span>
+                            </span>
+                            {copiedAddr ? (
+                              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3 w-3 shrink-0 text-fg-3 transition-colors group-hover:text-accent" />
+                            )}
+                          </button>
+
+                          {/* 有效期与一键续期胶囊 */}
+                          {activeRemaining ? (
+                            <Dropdown>
+                              <DropdownTrigger asChild>
+                                <button
+                                  type="button"
+                                  className={cn(
+                                    'inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors cursor-pointer',
+                                    activeExpired
+                                      ? 'border-red-500/30 bg-red-500/12 text-red-500'
+                                      : 'border-amber-500/30 bg-amber-500/12 text-amber-500 hover:bg-amber-500/18'
+                                  )}
+                                >
+                                  <Clock className="h-3 w-3" />
+                                  <span className="font-mono tabular-nums">
+                                    {activeExpired
+                                      ? activeRemaining
+                                      : `${t('remaining')} ${activeRemaining}`}
+                                  </span>
+                                  <ChevronDown className="h-3 w-3 opacity-65" />
+                                </button>
+                              </DropdownTrigger>
+                              <DropdownContent align="start">
+                                <DropdownLabel>{t('extend')}</DropdownLabel>
+                                {renderExtendItems(
+                                  activeAccount.accountId,
+                                  isPrimaryAccount(activeAccount)
+                                )}
+                              </DropdownContent>
+                            </Dropdown>
+                          ) : (
+                            <span className="hidden h-7 shrink-0 items-center gap-1 rounded-full border border-line bg-surface/60 px-2.5 text-[11px] font-medium text-fg-2 sm:inline-flex">
+                              <InfinityIcon className="h-3 w-3 text-emerald-500" />
+                              <span>{t('permanent')}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {/* ModelProbe 风格实时指标组 */}
                       <div className="hidden items-center gap-4 text-[12px] text-fg-3 lg:flex">
                         <span className="inline-flex items-center gap-1.5">
                           <span>{t('statTotal')}</span>
                           <strong className="font-mono font-semibold tabular-nums text-fg">
-                            {emails.length}
+                            {emailTotal ?? emails.length}
                           </strong>
                         </span>
                         <span className="inline-flex items-center gap-1.5">
@@ -2096,7 +2172,7 @@ export function Workspace({
                       </div>
                     </div>
 
-                    {/* 右侧：随机/自定义邮箱快捷组 + 3 种视图布局切换器 */}
+                    {/* 右侧：随机/自定义邮箱快捷组 */}
                     <div className="flex shrink-0 items-center gap-2">
                       {canAddAccount && (
                         <div className="inline-flex h-7 items-stretch overflow-hidden rounded-full border border-line-strong bg-surface/75">
@@ -2146,75 +2222,47 @@ export function Workspace({
                           </Dropdown>
                         </div>
                       )}
-
-                      {/* ModelProbe 右上角分栏/上下/列表布局胶囊 */}
-                      <div className="seg-track hidden lg:inline-flex">
-                        {(
-                          [
-                            { id: 'split' as MailLayoutPref, title: t('layoutSplit'), Icon: Columns2 },
-                            { id: 'stacked' as MailLayoutPref, title: t('layoutStacked'), Icon: Rows2 },
-                            { id: 'list' as MailLayoutPref, title: t('layoutList'), Icon: Table2 },
-                          ] as const
-                        ).map(({ id, title, Icon }) => (
-                          <button
-                            key={id}
-                            type="button"
-                            title={title}
-                            aria-label={title}
-                            data-active={mailLayout === id}
-                            onClick={() => {
-                              updateUiPreferences({ mailLayout: id })
-                              if (id !== 'list') setDrawerOpen(false)
-                            }}
-                            className="seg-item h-[23px] w-7 px-0"
-                          >
-                            <Icon className="h-3.5 w-3.5" />
-                          </button>
-                        ))}
-                      </div>
                     </div>
                   </div>
 
                   {/* 第 2 层：ModelProbe 同款搜索框 + 文件夹胶囊 + 快速筛选胶囊 + 多选/刷新栏 */}
                   <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/20 px-3.5 py-2">
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                      {/* 胶囊顶栏模式下此搜索框为主搜索框 */}
-                      {isTopCapsules && (
-                        <div className="relative w-full sm:w-[236px]">
-                          <Search
-                            className={cn(
-                              'pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 transition-colors',
-                              searchFocused ? 'text-accent' : 'text-fg-3'
-                            )}
-                          />
-                          <input
-                            ref={searchInputRef}
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            onFocus={() => setSearchFocused(true)}
-                            onBlur={() => setSearchFocused(false)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Escape') {
-                                if (searchQuery) setSearchQuery('')
-                                else searchInputRef.current?.blur()
-                              }
-                            }}
-                            placeholder={t('searchPlaceholder')}
-                            className="rc-search-input h-[30px] rounded-full pl-8 pr-7 text-[12px]"
-                          />
-                          {searchQuery && (
-                            <button
-                              type="button"
-                              onClick={() => setSearchQuery('')}
-                              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-fg-3 hover:text-fg cursor-pointer"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
+                      {/* 主搜索框 */}
+                      <div className="relative w-full sm:w-[236px]">
+                        <Search
+                          className={cn(
+                            'pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 transition-colors',
+                            searchFocused ? 'text-accent' : 'text-fg-3'
                           )}
-                        </div>
-                      )}
+                        />
+                        <input
+                          ref={searchInputRef}
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          onFocus={() => setSearchFocused(true)}
+                          onBlur={() => setSearchFocused(false)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              if (searchQuery) setSearchQuery('')
+                              else searchInputRef.current?.blur()
+                            }
+                          }}
+                          placeholder={t('searchPlaceholder')}
+                          className="rc-search-input h-[30px] rounded-full pl-8 pr-7 text-[12px]"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-fg-3 hover:text-fg cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
 
-                      {/* 收件箱 / 星标 / 已发送 分段胶囊 */}
+                      {/* 收件箱 / 全部收件 / 星标 / 已发送 分段胶囊 */}
                       <div className="seg-track">
                         {navItems.map((item) => (
                           <button
@@ -2328,10 +2376,10 @@ export function Workspace({
                     </div>
                   </div>
 
-                  {/* 第 3 层：左侧可折叠多邮箱轨道 + 右侧分栏/上下/宽幅邮件工作区 */}
+                  {/* 第 3 层：左侧可折叠多邮箱轨道 + 右侧邮件工作区 */}
                   <div className="relative flex min-h-0 flex-1 overflow-hidden">
-                    {/* 胶囊顶栏模式下的左侧可拖拽调宽多邮箱轨道 */}
-                    {isTopCapsules && uiPrefs.mailboxRailOpen && (
+                    {/* 左侧可拖拽调宽多邮箱轨道 */}
+                    {uiPrefs.mailboxRailOpen && (
                       <>
                         <aside
                           style={{ width: railWidth }}
@@ -2358,53 +2406,8 @@ export function Workspace({
                     )}
 
                     {/* 邮件列表与阅读详情区 */}
-                    {mailLayout === 'stacked' ? (
-                      /* 上下分栏模式 */
-                      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                        <div
-                          style={{ height: stackedHeight }}
-                          className={cn(
-                            'flex shrink-0 flex-col overflow-hidden border-b border-line',
-                            selectedEmail && 'hidden lg:flex'
-                          )}
-                        >
-                          {emailListContent}
-                        </div>
-
-                        {/* 上下拖拽分割条 */}
-                        <div
-                          role="separator"
-                          aria-orientation="horizontal"
-                          onPointerDown={startStackedResize}
-                          onDoubleClick={() =>
-                            updateUiPreferences({ mailStackedHeight: 260 })
-                          }
-                          className={cn(
-                            'group relative hidden h-1.5 shrink-0 cursor-row-resize items-center justify-center transition-colors hover:bg-accent/20 lg:flex',
-                            isDraggingStacked && 'bg-accent/35'
-                          )}
-                        >
-                          <span className="h-0.5 w-9 rounded-full bg-line-strong transition-colors group-hover:bg-accent" />
-                        </div>
-
-                        <div
-                          className={cn(
-                            'flex min-h-0 flex-1 overflow-hidden',
-                            !selectedEmail && 'hidden lg:flex'
-                          )}
-                        >
-                          <EmailDetail
-                            email={selectedEmail}
-                            lang={lang}
-                            canDelete={canDeleteEmail}
-                            onBack={() => setSelectedEmailId(null)}
-                            onToggleStar={tab === 'sent' ? undefined : handleToggleStar}
-                            onDelete={handleDeleteEmail}
-                          />
-                        </div>
-                      </div>
-                    ) : mailLayout === 'list' ? (
-                      /* 宽幅列表 + 右侧毛玻璃抽屉详情模式 */
+                    {tableMode ? (
+                      /* 全部收件：宽幅表格 + 右侧毛玻璃抽屉详情 */
                       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
                         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                           {emailListContent}
@@ -2438,9 +2441,7 @@ export function Workspace({
                                   canDelete={canDeleteEmail}
                                   alwaysShowBack
                                   onBack={() => setDrawerOpen(false)}
-                                  onToggleStar={
-                                    tab === 'sent' ? undefined : handleToggleStar
-                                  }
+                                  onToggleStar={handleToggleStar}
                                   onDelete={handleDeleteEmail}
                                 />
                               </motion.div>
@@ -2449,7 +2450,7 @@ export function Workspace({
                         </AnimatePresence>
                       </div>
                     ) : (
-                      /* 默认：ModelProbe 同款左右可拖拽分栏模式 */
+                      /* 其余标签页：ModelProbe 同款左右可拖拽分栏 */
                       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
                         <section
                           style={

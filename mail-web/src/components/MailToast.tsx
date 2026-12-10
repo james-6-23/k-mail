@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, Inbox, X } from 'lucide-react'
+import { Check, Copy, ExternalLink, Inbox, Link2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { EmailItem } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
+import { ACTION_LINK_LABEL_KEY, getMailInsight } from '@/lib/mail-insight'
 import { cn, copyToClipboard, getAvatarTone, getInitials } from '@/lib/utils'
 
 interface MailToastProps {
@@ -13,6 +14,7 @@ interface MailToastProps {
 
 function MailToast({ id, email, lang }: MailToastProps) {
   const [copied, setCopied] = useState(false)
+  const link = email.code ? null : getMailInsight(email).link
   const dismissTimer = useRef<number | null>(null)
 
   useEffect(
@@ -77,6 +79,28 @@ function MailToast({ id, email, lang }: MailToastProps) {
           </span>
         </div>
       )}
+
+      {link && (
+        <a
+          href={link.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={link.url}
+          className="flex items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-sky-700 transition-colors hover:border-sky-500/60 hover:bg-sky-500/18 dark:text-sky-300"
+        >
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <Link2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="shrink-0 text-[12.5px] font-semibold">
+              {getText(lang, ACTION_LINK_LABEL_KEY[link.kind])}
+            </span>
+            <span className="truncate font-mono text-[11px] opacity-80">{link.hostname}</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium">
+            {getText(lang, 'openVerifyLink')}
+            <ExternalLink className="h-3 w-3" />
+          </span>
+        </a>
+      )}
     </>
   )
 
@@ -110,6 +134,6 @@ function MailToast({ id, email, lang }: MailToastProps) {
 export function showMailToast(email: EmailItem, lang: Lang) {
   toast.custom((id) => <MailToast id={id} email={email} lang={lang} />, {
     id: `mail-${email.emailId}`,
-    duration: email.code ? 8000 : undefined,
+    duration: email.code || getMailInsight(email).link ? 8000 : undefined,
   })
 }

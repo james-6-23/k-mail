@@ -1266,6 +1266,23 @@ html[data-style='crispStudio'] .mailbox-card[data-active='true'] {
   }
 }
 
+/* 表格列表里实时到达的新邮件：短暂高亮后淡出 */
+@keyframes mail-row-fresh {
+  from {
+    background-color: var(--c-accent-tint);
+  }
+}
+
+.mail-row[data-fresh='true'] {
+  animation: mail-row-fresh 2.4s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mail-row[data-fresh='true'] {
+    animation: none;
+  }
+}
+
 /* Sonner 毛玻璃通知定制 */
 .app-toaster[data-sonner-toaster] [data-sonner-toast][data-styled='true'],
 .app-toaster[data-sonner-toaster] .mail-toast {

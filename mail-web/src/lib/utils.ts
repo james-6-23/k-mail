@@ -51,6 +51,37 @@ export function formatEmailTime(dateStr?: string | null, lang: 'zh' | 'en' = 'zh
   return d.format('YYYY/MM/DD')
 }
 
+export function formatClockTime(dateStr?: string | null): string {
+  if (!dateStr) return ''
+  const d = dayjs.utc(dateStr).local()
+  return d.isValid() ? d.format('HH:mm') : ''
+}
+
+const WEEKDAYS_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+/** 按本地日期给邮件分组：今天 / 昨天 / 12月8日 周二 / 2025年3月1日 */
+export function getMailDayGroup(
+  dateStr: string | null | undefined,
+  lang: 'zh' | 'en' = 'zh'
+): { key: string; label: string } {
+  const d = dateStr ? dayjs.utc(dateStr).local() : null
+  if (!d || !d.isValid()) return { key: 'unknown', label: lang === 'zh' ? '更早' : 'Earlier' }
+
+  const key = d.format('YYYY-MM-DD')
+  const now = dayjs()
+  if (d.isSame(now, 'day')) return { key, label: lang === 'zh' ? '今天' : 'Today' }
+  if (d.isSame(now.subtract(1, 'day'), 'day')) {
+    return { key, label: lang === 'zh' ? '昨天' : 'Yesterday' }
+  }
+  if (d.isSame(now, 'year')) {
+    return {
+      key,
+      label: lang === 'zh' ? `${d.format('M月D日')} ${WEEKDAYS_ZH[d.day()]}` : d.format('ddd, MMM D'),
+    }
+  }
+  return { key, label: d.format(lang === 'zh' ? 'YYYY年M月D日' : 'MMM D, YYYY') }
+}
+
 export function formatFullDate(dateStr?: string | null): string {
   if (!dateStr) return ''
   const d = dayjs.utc(dateStr).local()
@@ -95,38 +126,6 @@ export function stripHtmlSummary(html?: string | null, text?: string | null): st
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 140)
-}
-
-const VERIFY_LINK_KEYWORDS = /(verify|confirm|activate|activation|validate|magic|signin|sign-in|login|auth|token|reset|invite|accept)/i
-const EXCLUDE_LINK_KEYWORDS = /(unsubscribe|privacy|terms|twitter\.com|x\.com|facebook\.com|instagram\.com|linkedin\.com|youtube\.com|mailto:|javascript:|\.(png|jpg|jpeg|gif|svg|webp|ico|css|js)(\?|$))/i
-
-export function extractVerifyLink(html?: string | null, text?: string | null): string {
-  const candidates: Array<{ url: string; score: number }> = []
-  if (html) {
-    const anchorRegex = /<a\b[^>]*href=["'](https?:\/\/[^"'\s<>]+)["'][^>]*>([\s\S]*?)<\/a>/gi
-    let match: RegExpExecArray | null
-    while ((match = anchorRegex.exec(html)) !== null) {
-      const url = match[1].replace(/&amp;/g, '&')
-      const label = match[2].replace(/<[^>]+>/g, '').trim()
-      if (EXCLUDE_LINK_KEYWORDS.test(url)) continue
-      let score = 0
-      if (VERIFY_LINK_KEYWORDS.test(url)) score += 3
-      if (/(验证|确认|激活|登录|点击|verify|confirm|activate|sign in|log in|continue|accept)/i.test(label)) score += 4
-      if (url.length > 40) score += 1
-      if (score >= 3) candidates.push({ url, score })
-    }
-  }
-  if (candidates.length === 0 && text) {
-    const urlRegex = /https?:\/\/[^\s<>"')]+/gi
-    let match: RegExpExecArray | null
-    while ((match = urlRegex.exec(text)) !== null) {
-      const url = match[0].replace(/[.,;!?]+$/, '')
-      if (EXCLUDE_LINK_KEYWORDS.test(url)) continue
-      if (VERIFY_LINK_KEYWORDS.test(url)) candidates.push({ url, score: 3 })
-    }
-  }
-  candidates.sort((a, b) => b.score - a.score)
-  return candidates[0]?.url || ''
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

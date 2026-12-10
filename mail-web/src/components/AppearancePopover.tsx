@@ -21,7 +21,6 @@ import {
   updateUiPreferences,
   useUiPreferences,
   type GradientThemeMeta,
-  type NavLayoutPref,
   type UiDensityPref,
   type VisualStylePref,
 } from '@/lib/preferences'
@@ -143,58 +142,6 @@ export function MaterialArtwork({
   )
 }
 
-/**
- * 顶栏悬浮胶囊 vs 经典毛玻璃侧栏布局微缩示意
- */
-export function NavLayoutArtwork({
-  layout,
-  active,
-}: {
-  layout: NavLayoutPref
-  active: boolean
-}) {
-  return (
-    <div
-      className={cn(
-        'relative h-[68px] w-[114px] overflow-hidden rounded-[9px] p-2 transition-all duration-200',
-        active
-          ? 'ring-2 ring-accent shadow-[0_6px_18px_-6px_var(--c-accent-glow)]'
-          : 'ring-1 ring-black/10 group-hover:ring-black/20 dark:ring-white/10 dark:group-hover:ring-white/22'
-      )}
-      style={{
-        background:
-          layout === 'topCapsules'
-            ? 'radial-gradient(100% 90% at 15% 15%, #6366F1 0%, #1D243A 68%, #111527 100%)'
-            : 'radial-gradient(100% 90% at 85% 20%, #3B82F6 0%, #1E2536 68%, #111827 100%)',
-      }}
-    >
-      {layout === 'topCapsules' ? (
-        <div className="flex h-full w-full flex-col gap-1.5 rounded-[6px] border border-white/20 bg-[#0F1420]/70 p-1.5 backdrop-blur-sm">
-          <div className="flex items-center justify-center gap-1">
-            <span className="h-2 w-8 rounded-full bg-white/35" />
-            <span className="h-2 w-4 rounded-full bg-[#6D6AFF]/85" />
-          </div>
-          <div className="grid flex-1 grid-cols-3 gap-1">
-            <span className="rounded-[3px] bg-white/12" />
-            <span className="col-span-2 rounded-[3px] bg-white/8" />
-          </div>
-        </div>
-      ) : (
-        <div className="flex h-full w-full overflow-hidden rounded-[6px] border border-white/20 bg-[#0F1420]/70 backdrop-blur-sm">
-          <div className="flex w-6 flex-col gap-1 border-r border-white/10 bg-indigo-400/15 p-1">
-            <span className="h-1.5 w-full rounded-sm bg-[#6D6AFF]/85" />
-            <span className="h-1.5 w-3/4 rounded-sm bg-white/25" />
-            <span className="h-1.5 w-3/4 rounded-sm bg-white/20" />
-          </div>
-          <div className="flex-1 p-1.5">
-            <div className="h-full rounded-[3px] bg-white/8" />
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
 const POP_TEXT = {
   zh: {
     title: '外观工作室',
@@ -211,9 +158,6 @@ const POP_TEXT = {
     matLiquid: '液态玻璃',
     matFrosted: '磨砂水晶',
     matCrisp: '极简纯色',
-    navLabel: '导航形态',
-    navTop: '胶囊顶栏',
-    navSide: '毛玻璃侧栏',
     densityLabel: '空间密度',
     denComfort: '舒展',
     denCompact: '紧凑',
@@ -234,9 +178,6 @@ const POP_TEXT = {
     matLiquid: 'Liquid Glass',
     matFrosted: 'Frosted',
     matCrisp: 'Crisp Solid',
-    navLabel: 'Navigation',
-    navTop: 'Top Capsules',
-    navSide: 'Glass Sidebar',
     densityLabel: 'Density',
     denComfort: 'Comfort',
     denCompact: 'Compact',
@@ -248,12 +189,10 @@ export function AppearancePopover({
   lang,
   onOpenFullStudio,
   triggerClassName,
-  showNavOption = true,
 }: {
   lang: Lang
   onOpenFullStudio?: () => void
   triggerClassName?: string
-  showNavOption?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const { mode, isDark, setMode, applyColorTheme } = useTheme()
@@ -439,42 +378,21 @@ export function AppearancePopover({
               </div>
             </div>
 
-            {/* 导航形态 + 密度 */}
-            <div className={cn('grid gap-2', showNavOption ? 'grid-cols-2' : 'grid-cols-1')}>
-              {showNavOption && (
-                <div>
-                  <div className="mb-1 px-0.5 text-[11px] font-medium text-fg-3">{tt.navLabel}</div>
-                  <div className="seg-track grid w-full grid-cols-2">
-                    {(['topCapsules', 'floatingSidebar'] as NavLayoutPref[]).map((nav) => (
-                      <button
-                        key={nav}
-                        type="button"
-                        data-active={prefs.navLayout === nav}
-                        onClick={() => updateUiPreferences({ navLayout: nav })}
-                        className="seg-item w-full px-1.5 text-[11px]"
-                      >
-                        {nav === 'topCapsules' ? tt.navTop : tt.navSide}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <div className="mb-1 px-0.5 text-[11px] font-medium text-fg-3">{tt.densityLabel}</div>
-                <div className="seg-track grid w-full grid-cols-2">
-                  {(['comfortable', 'compact'] as UiDensityPref[]).map((den) => (
-                    <button
-                      key={den}
-                      type="button"
-                      data-active={prefs.uiDensity === den}
-                      onClick={() => updateUiPreferences({ uiDensity: den })}
-                      className="seg-item w-full px-1.5 text-[11px]"
-                    >
-                      {den === 'comfortable' ? tt.denComfort : tt.denCompact}
-                    </button>
-                  ))}
-                </div>
+            {/* 密度 */}
+            <div>
+              <div className="mb-1 px-0.5 text-[11px] font-medium text-fg-3">{tt.densityLabel}</div>
+              <div className="seg-track grid w-full grid-cols-2">
+                {(['comfortable', 'compact'] as UiDensityPref[]).map((den) => (
+                  <button
+                    key={den}
+                    type="button"
+                    data-active={prefs.uiDensity === den}
+                    onClick={() => updateUiPreferences({ uiDensity: den })}
+                    className="seg-item w-full px-1.5 text-[11px]"
+                  >
+                    {den === 'comfortable' ? tt.denComfort : tt.denCompact}
+                  </button>
+                ))}
               </div>
             </div>
 

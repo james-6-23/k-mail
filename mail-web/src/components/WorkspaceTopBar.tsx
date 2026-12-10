@@ -8,20 +8,15 @@ import {
   Menu,
   Moon,
   Palette,
-  PanelLeftClose,
-  PanelLeftOpen,
   PenSquare,
-  Search,
   Settings,
   Sparkles,
   Sun,
   UserCog,
-  X,
 } from 'lucide-react'
 import type { UserInfo } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
-import type { NavLayoutPref } from '@/lib/preferences'
 import { cn, getAvatarTone, getInitials } from '@/lib/utils'
 import {
   Button,
@@ -40,21 +35,15 @@ export interface WorkspaceTopBarProps {
   title: string
   user: UserInfo
   lang: Lang
-  navLayout: NavLayoutPref
   activeDest: TopNavDest
   hasAdminAccess: boolean
   unreadCount: number
   wsConnected: boolean
-  sidebarCollapsed: boolean
-  searchQuery: string
-  searchInputRef: React.RefObject<HTMLInputElement | null>
   canSendEmail: boolean
   canAddAccount: boolean
   generatingRandom: boolean
   onSelectDest: (dest: TopNavDest) => void
-  onToggleSidebar: () => void
   onOpenMobileMenu: () => void
-  onSearchChange: (q: string) => void
   onCompose: () => void
   onQuickRandom: () => void
   onChangeLang: (lang: Lang) => void
@@ -66,21 +55,15 @@ export function WorkspaceTopBar({
   title,
   user,
   lang,
-  navLayout,
   activeDest,
   hasAdminAccess,
   unreadCount,
   wsConnected,
-  sidebarCollapsed,
-  searchQuery,
-  searchInputRef,
   canSendEmail,
   canAddAccount,
   generatingRandom,
   onSelectDest,
-  onToggleSidebar,
   onOpenMobileMenu,
-  onSearchChange,
   onCompose,
   onQuickRandom,
   onChangeLang,
@@ -89,8 +72,6 @@ export function WorkspaceTopBar({
 }: WorkspaceTopBarProps) {
   const t = useCallback((k: Parameters<typeof getText>[1]) => getText(lang, k), [lang])
   const { isDark, toggleQuick } = useTheme()
-  const inTopCapsuleMode = navLayout === 'topCapsules'
-  const [searchFocused, setSearchFocused] = useState(false)
 
   const navItems = [
     { id: 'mail' as TopNavDest, label: t('navMail'), Icon: Inbox, badge: unreadCount },
@@ -133,16 +114,11 @@ export function WorkspaceTopBar({
   )
 
   useLayoutEffect(() => {
-    if (!inTopCapsuleMode) {
-      hasMeasuredRef.current = false
-      setIndicator({ left: 0, width: 0, ready: false, animated: false })
-      return
-    }
     syncIndicator(true)
-  }, [inTopCapsuleMode, syncIndicator, lang, unreadCount, hasAdminAccess])
+  }, [syncIndicator, lang, unreadCount, hasAdminAccess])
 
   useEffect(() => {
-    if (!inTopCapsuleMode || typeof ResizeObserver === 'undefined') return
+    if (typeof ResizeObserver === 'undefined') return
     const navEl = navRef.current
     if (!navEl) return
     const observer = new ResizeObserver(() => syncIndicator(false))
@@ -153,17 +129,10 @@ export function WorkspaceTopBar({
     }
     return () => observer.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inTopCapsuleMode, syncIndicator, hasAdminAccess])
+  }, [syncIndicator, hasAdminAccess])
 
   return (
-    <header
-      className={cn(
-        'app-topbar h-[52px] shrink-0 select-none px-3 sm:px-4',
-        inTopCapsuleMode
-          ? 'flex items-center justify-between gap-2 md:grid md:grid-cols-[minmax(auto,1fr)_auto_minmax(auto,1fr)] md:gap-3'
-          : 'flex items-center justify-between gap-3'
-      )}
-    >
+    <header className="app-topbar flex h-[52px] shrink-0 select-none items-center justify-between gap-2 px-3 sm:px-4 md:grid md:grid-cols-[minmax(auto,1fr)_auto_minmax(auto,1fr)] md:gap-3">
       {/* 左侧：品牌 Logo + 实时 WebSocket 状态胶囊 */}
       <div className="flex min-w-0 items-center gap-2">
         <button
@@ -174,21 +143,6 @@ export function WorkspaceTopBar({
         >
           <Menu className="h-4.5 w-4.5" />
         </button>
-
-        {!inTopCapsuleMode && (
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            title={t('toggleSidebar')}
-            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-2 transition-colors hover:bg-surface-3/80 hover:text-fg md:inline-flex cursor-pointer"
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
-          </button>
-        )}
 
         <button
           type="button"
@@ -220,90 +174,55 @@ export function WorkspaceTopBar({
         </span>
       </div>
 
-      {/* 中间：ModelProbe 风格悬浮玻璃导航胶囊（胶囊顶栏模式） 或 搜索框（毛玻璃侧栏模式） */}
-      {inTopCapsuleMode ? (
-        <nav
-          ref={navRef}
-          aria-label="Primary"
-          className="glass-capsule relative hidden shrink-0 items-center gap-0.5 justify-self-center rounded-full p-[3px] md:inline-flex"
-        >
-          {indicator.ready && (
-            <span
-              aria-hidden
-              data-animated={indicator.animated ? 'true' : 'false'}
-              className="topbar-nav-indicator"
-              style={{
-                width: `${indicator.width}px`,
-                transform: `translate3d(${indicator.left}px, 0, 0)`,
-              }}
-            />
-          )}
-
-          {navItems.map(({ id, label, Icon, badge }) => {
-            const active = activeDest === id
-            return (
-              <button
-                key={id}
-                ref={(el) => {
-                  tabRefs.current[id] = el
-                }}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                data-active={active}
-                onClick={() => onSelectDest(id)}
-                className="topbar-nav-item whitespace-nowrap"
-              >
-                <Icon
-                  className={cn(
-                    'h-3.5 w-3.5 shrink-0 transition-transform duration-200',
-                    active ? 'scale-105 text-accent' : 'text-fg-3'
-                  )}
-                  strokeWidth={active ? 2.1 : 1.8}
-                />
-                <span>{label}</span>
-                {badge && badge > 0 ? (
-                  <span className="rounded-full bg-accent/18 px-1.5 py-px font-mono text-[10px] font-semibold tabular-nums text-accent-ink">
-                    {badge > 99 ? '99+' : badge}
-                  </span>
-                ) : null}
-              </button>
-            )
-          })}
-        </nav>
-      ) : (
-        <div className="relative hidden max-w-[480px] flex-1 md:block">
-          <Search
-            className={cn(
-              'pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 transition-colors',
-              searchFocused ? 'text-accent' : 'text-fg-3'
-            )}
-          />
-          <input
-            ref={searchInputRef}
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                if (searchQuery) onSearchChange('')
-                else searchInputRef.current?.blur()
-              }
+      {/* 中间：ModelProbe 风格悬浮玻璃导航胶囊 */}
+      <nav
+        ref={navRef}
+        aria-label="Primary"
+        className="glass-capsule relative hidden shrink-0 items-center gap-0.5 justify-self-center rounded-full p-[3px] md:inline-flex"
+      >
+        {indicator.ready && (
+          <span
+            aria-hidden
+            data-animated={indicator.animated ? 'true' : 'false'}
+            className="topbar-nav-indicator"
+            style={{
+              width: `${indicator.width}px`,
+              transform: `translate3d(${indicator.left}px, 0, 0)`,
             }}
-            placeholder={t('searchPlaceholder')}
-            className="h-8.5 w-full rounded-full border border-line bg-search pl-9.5 pr-8 text-[12.5px] text-fg placeholder:text-fg-3 transition-all focus:border-accent focus:bg-surface focus:ring-3 focus:ring-accent/15 focus:outline-none"
           />
-          {searchQuery && (
+        )}
+
+        {navItems.map(({ id, label, Icon, badge }) => {
+          const active = activeDest === id
+          return (
             <button
+              key={id}
+              ref={(el) => {
+                tabRefs.current[id] = el
+              }}
               type="button"
-              onClick={() => onSearchChange('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-fg-3 hover:bg-surface-3 hover:text-fg cursor-pointer"
+              aria-current={active ? 'page' : undefined}
+              data-active={active}
+              onClick={() => onSelectDest(id)}
+              className="topbar-nav-item whitespace-nowrap"
             >
-              <X className="h-3.5 w-3.5" />
+              <Icon
+                className={cn(
+                  'h-3.5 w-3.5 shrink-0 transition-transform duration-200',
+                  active ? 'scale-105 text-accent' : 'text-fg-3'
+                )}
+                strokeWidth={active ? 2.1 : 1.8}
+              />
+              <span>{label}</span>
+              {badge && badge > 0 ? (
+                <span className="rounded-full bg-accent/18 px-1.5 py-px font-mono text-[10px] font-semibold tabular-nums text-accent-ink">
+                  {badge > 99 ? '99+' : badge}
+                </span>
+              ) : null}
             </button>
-          )}
-        </div>
-      )}
+          )
+        })}
+      </nav>
 
       {/* 右侧：主操作胶囊按钮 (ModelProbe +新建验真 同款) + 系统控制玻璃胶囊 + 用户菜单 */}
       <div className="flex shrink-0 items-center justify-end gap-1.5">
@@ -312,7 +231,7 @@ export function WorkspaceTopBar({
             variant="primary"
             size="sm"
             onClick={onCompose}
-            className="h-8 gap-1.5 px-3 text-[12px]"
+            className="h-8 shrink-0 gap-1.5 whitespace-nowrap px-3 text-[12px]"
           >
             <PenSquare className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t('compose')}</span>
@@ -323,7 +242,7 @@ export function WorkspaceTopBar({
             size="sm"
             disabled={generatingRandom}
             onClick={onQuickRandom}
-            className="h-8 gap-1.5 px-3 text-[12px]"
+            className="h-8 shrink-0 gap-1.5 whitespace-nowrap px-3 text-[12px]"
           >
             {generatingRandom ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

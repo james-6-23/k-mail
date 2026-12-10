@@ -31,8 +31,6 @@ export type AccentColorPref =
   | 'graphite'
 
 export type GlassIntensityPref = 'airy' | 'balanced' | 'deep'
-export type NavLayoutPref = 'topCapsules' | 'floatingSidebar'
-export type MailLayoutPref = 'split' | 'stacked' | 'list'
 export type UiDensityPref = 'comfortable' | 'compact'
 export type FontScalePref = 'small' | 'default' | 'large'
 export type ReaderThemePref = 'auto' | 'lightPaper'
@@ -278,10 +276,7 @@ export interface UiPreferences {
   accentColor: AccentColorPref
   glassIntensity: GlassIntensityPref
   ambientGlow: boolean
-  navLayout: NavLayoutPref
-  mailLayout: MailLayoutPref
   mailSplitWidth: number
-  mailStackedHeight: number
   mailboxRailOpen: boolean
   mailboxRailWidth: number
   uiDensity: UiDensityPref
@@ -296,10 +291,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   accentColor: 'indigo',
   glassIntensity: 'balanced',
   ambientGlow: true,
-  navLayout: 'topCapsules',
-  mailLayout: 'split',
   mailSplitWidth: 348,
-  mailStackedHeight: 260,
   mailboxRailOpen: true,
   mailboxRailWidth: 248,
   uiDensity: 'comfortable',
@@ -337,8 +329,6 @@ const VALID_ACCENTS = new Set<AccentColorPref>([
   'graphite',
 ])
 const VALID_INTENSITIES = new Set<GlassIntensityPref>(['airy', 'balanced', 'deep'])
-const VALID_NAV_LAYOUTS = new Set<NavLayoutPref>(['topCapsules', 'floatingSidebar'])
-const VALID_MAIL_LAYOUTS = new Set<MailLayoutPref>(['split', 'stacked', 'list'])
 const VALID_DENSITIES = new Set<UiDensityPref>(['comfortable', 'compact'])
 const VALID_FONT_SCALES = new Set<FontScalePref>(['small', 'default', 'large'])
 const VALID_READER_THEMES = new Set<ReaderThemePref>(['auto', 'lightPaper'])
@@ -350,10 +340,6 @@ function normalizePreferences(raw: unknown): UiPreferences {
     typeof obj.mailSplitWidth === 'number' && Number.isFinite(obj.mailSplitWidth)
       ? Math.max(260, Math.min(520, Math.round(obj.mailSplitWidth)))
       : DEFAULT_UI_PREFERENCES.mailSplitWidth
-  const stackedHeight =
-    typeof obj.mailStackedHeight === 'number' && Number.isFinite(obj.mailStackedHeight)
-      ? Math.max(170, Math.min(440, Math.round(obj.mailStackedHeight)))
-      : DEFAULT_UI_PREFERENCES.mailStackedHeight
   const railWidth =
     typeof obj.mailboxRailWidth === 'number' && Number.isFinite(obj.mailboxRailWidth)
       ? Math.max(208, Math.min(340, Math.round(obj.mailboxRailWidth)))
@@ -377,14 +363,7 @@ function normalizePreferences(raw: unknown): UiPreferences {
       : DEFAULT_UI_PREFERENCES.glassIntensity,
     ambientGlow:
       typeof obj.ambientGlow === 'boolean' ? obj.ambientGlow : DEFAULT_UI_PREFERENCES.ambientGlow,
-    navLayout: VALID_NAV_LAYOUTS.has(obj.navLayout as NavLayoutPref)
-      ? (obj.navLayout as NavLayoutPref)
-      : DEFAULT_UI_PREFERENCES.navLayout,
-    mailLayout: VALID_MAIL_LAYOUTS.has(obj.mailLayout as MailLayoutPref)
-      ? (obj.mailLayout as MailLayoutPref)
-      : DEFAULT_UI_PREFERENCES.mailLayout,
     mailSplitWidth: splitWidth,
-    mailStackedHeight: stackedHeight,
     mailboxRailOpen:
       typeof obj.mailboxRailOpen === 'boolean'
         ? obj.mailboxRailOpen
@@ -432,7 +411,6 @@ export function applyAppearanceAttributes(prefs: UiPreferences = currentPrefs): 
   root.dataset.accent = prefs.accentColor
   root.dataset.glassIntensity = prefs.glassIntensity
   root.dataset.ambient = String(prefs.ambientGlow)
-  root.dataset.navLayout = prefs.navLayout
   root.dataset.density = prefs.uiDensity
   root.dataset.fontScale = prefs.fontScale
   root.style.colorScheme = isDark ? 'dark' : 'light'

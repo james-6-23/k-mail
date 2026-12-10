@@ -1,0 +1,268 @@
+import type { EmailItem } from '@/lib/api'
+import type { MessageKey } from '@/lib/i18n'
+import { stripHtmlSummary } from '@/lib/utils'
+
+export type ActionLinkKind = 'verify' | 'login' | 'reset' | 'invite'
+
+export interface ActionLink {
+  url: string
+  hostname: string
+  kind: ActionLinkKind
+}
+
+export const ACTION_LINK_LABEL_KEY: Record<ActionLinkKind, MessageKey> = {
+  verify: 'verifyLinkLabel',
+  login: 'loginLinkLabel',
+  reset: 'resetLinkLabel',
+  invite: 'inviteLinkLabel',
+}
+
+export interface MailInsight {
+  summary: string
+  link: ActionLink | null
+}
+
+/** 判定顺序即优先级：“Confirm password reset” 归为重置，“Verify and sign in” 归为验证 */
+const KIND_ORDER: ActionLinkKind[] = ['reset', 'verify', 'login', 'invite']
+
+const KIND_WORDING: Record<ActionLinkKind, RegExp> = {
+  reset:
+    /reset|(?:change|set|create|choose|update)\s+(?:your\s+|a\s+)?(?:new\s+)?password|recover\s+(?:your\s+)?(?:account|password)|重置|重設|重设|(?:修改|设置|設定|找回)(?:密码|密碼)|パスワード.{0,6}(?:再設定|リセット|変更)|비밀번호.{0,6}(?:재설정|변경)|restablecer|r[ée]initialiser|zur[üu]cksetzen|redefinir|сбро[сш]/i,
+  verify:
+    /verif|confirm|activat|validat|authenticat|complete\s+(?:your\s+)?(?:registration|sign[\s-]?up)|验证|驗證|确认|確認|激活|啟用|启用|认证|認證|認証|有効化|인증|확인|best[äa]tig|v[ée]rifi|подтверд/i,
+  login:
+    /sign[\s-]?in|log[\s-]?in|magic\s+link|登录|登入|登錄|ログイン|로그인|iniciar\s+sesi[oó]n|se\s+connecter|anmelden|войти/i,
+  invite:
+    /accept|\bjoin\b|invitation|invite|加入|接受邀|邀请|邀請|招待|초대|rejoindre|beitreten|unirse/i,
+}
+
+const KIND_URL: Record<ActionLinkKind, RegExp> = {
+  reset: /reset|recover|forgot|passw(?:or)?d/i,
+  verify: /verif|confirm|activat|validat|opt-?in/i,
+  login: /magic|sign-?in|log-?in|passwordless|authenticate|\/auth\b|\bsso\b|\botp\b|callback/i,
+  invite: /invit|accept|\/join\b/i,
+}
+
+const NEGATIVE_LABEL =
+  /unsubscribe|opt[\s-]?out|退订|退訂|取消订阅|取消訂閱|manage\s+(?:your\s+)?(?:preferences|notifications|subscription)|privacy|terms|\bhelp\b|support|contact|faq|view\s+(?:in|this|it)\s+(?:in\s+)?(?:your\s+)?(?:browser|email|online)|在浏览器中|download|app\s+store|google\s+play|learn\s+more|了解更多|report|举报|舉報|didn['’]?t\s+(?:request|sign|create|make|ask)|wasn['’]?t\s+(?:you|me)|not\s+you|secure\s+your\s+account|不是您|非本人|block|disable|deactivate|cancel|revoke|decline|reject|拒绝|拒絕/i
+
+const GENERIC_CTA =
+  /click\s+here|tap\s+here|\bcontinue\b|get\s+started|\bhere\b|\bgo\b|\bopen\b|this\s+link|点击这里|點擊這裡|点此|點此|继续|繼續|立即|开始|開始|こちら|여기/i
+
+const CONTEXT_CTA =
+  /click|tap|button|link|below|following|点击|點擊|按钮|按鈕|链接|連結|以下|下方|クリック|リンク|버튼|링크/i
+
+const EXCLUDED_URL =
+  /unsubscribe|unsub[/?=]|opt-?out|list-manage|email-?preferences|notification-?settings|apps\.apple\.com|itunes\.apple\.com|play\.google\.com|\.(?:png|jpe?g|gif|svg|webp|ico|css|js|woff2?)(?:[?#]|$)/i
+
+const SOCIAL_HOST =
+  /(?:^|\.)(?:twitter\.com|x\.com|facebook\.com|fb\.com|instagram\.com|linkedin\.com|youtube\.com|youtu\.be|tiktok\.com|t\.me|weibo\.com|pinterest\.com|medium\.com|discord\.gg)$/i
+
+const SUPPORT_PATH = /\/(?:help|support|faq|docs?|privacy|terms|legal|polic(?:y|ies)|about|blog|status|contact)(?:[/?#.]|$)/i
+
+/** 路径段或参数值里的长随机串，是一次性链接的典型特征 */
+const OPAQUE_TOKEN = /[A-Za-z0-9_\-.~%]{20,}/
+
+const ACCEPT_HTML = 7
+const ACCEPT_TEXT = 5
+
+function squash(text: string | null | undefined): string {
+  return (text || '').replace(/\s+/g, ' ').trim()
+}
+
+function parseHttpUrl(raw: string): URL | null {
+  try {
+    const url = new URL(raw.trim())
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null
+  } catch {
+    return null
+  }
+}
+
+function matchKind(table: Record<ActionLinkKind, RegExp>, text: string): ActionLinkKind | null {
+  if (!text) return null
+  return KIND_ORDER.find((kind) => table[kind].test(text)) ?? null
+}
+
+/** 向上逐层找锚点之前的说明文字：按钮常被包在多层表格里，提示语在上一个单元格或上一行 */
+function precedingText(anchor: Element): string {
+  let node: Element | null = anchor
+  for (let depth = 0; depth < 7 && node; depth++) {
+    let text = ''
+    let sibling = node.previousSibling
+    while (sibling && text.length < 240) {
+      text = `${sibling.textContent || ''} ${text}`
+      sibling = sibling.previousSibling
+    }
+    text = squash(text)
+    if (text.length >= 12) return text.slice(-240)
+    node = node.parentElement
+  }
+  return ''
+}
+
+function looksLikeButton(anchor: Element): boolean {
+  if (anchor.getAttribute('role') === 'button') return true
+  if (/\b(?:btn|button|cta)\b/i.test(anchor.getAttribute('class') || '')) return true
+  const style = anchor.getAttribute('style') || ''
+  if (/background(?:-color)?\s*:\s*(?!transparent|none)/i.test(style)) return true
+  if (/padding/i.test(style) && /border-radius|border\s*:/i.test(style)) return true
+  // “防弹按钮”：带底色的单元格里只有这一个链接
+  const cell = anchor.closest('td, th')
+  if (cell && squash(cell.textContent) === squash(anchor.textContent)) {
+    const cellStyle = cell.getAttribute('style') || ''
+    if (cell.hasAttribute('bgcolor') || /background(?:-color)?\s*:\s*(?!transparent|none)/i.test(cellStyle)) {
+      return true
+    }
+  }
+  return false
+}
+
+interface Scored {
+  url: URL
+  kind: ActionLinkKind
+  score: number
+}
+
+function pickBest(candidates: Scored[], threshold: number): ActionLink | null {
+  let best: Scored | null = null
+  for (const candidate of candidates) {
+    if (candidate.score >= threshold && (!best || candidate.score > best.score)) best = candidate
+  }
+  if (!best) return null
+  return {
+    url: best.url.toString(),
+    hostname: best.url.hostname.replace(/^www\./, ''),
+    kind: best.kind,
+  }
+}
+
+function urlSignals(url: URL) {
+  const pathAndQuery = `${url.pathname}${url.search}`
+  let decoded = pathAndQuery
+  try {
+    decoded = decodeURIComponent(pathAndQuery)
+  } catch {
+    /* 保留原样 */
+  }
+  return {
+    kind: matchKind(KIND_URL, decoded),
+    opaque: OPAQUE_TOKEN.test(pathAndQuery),
+    homepage: url.pathname.replace(/\/+$/, '') === '' && !url.search,
+    supportPage: SUPPORT_PATH.test(url.pathname),
+  }
+}
+
+function fromAnchors(html: string, subjectKind: ActionLinkKind | null): ActionLink | null {
+  if (!/<a\s/i.test(html)) return null
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const candidates: Scored[] = []
+
+  for (const anchor of Array.from(doc.querySelectorAll('a[href]'))) {
+    const url = parseHttpUrl(anchor.getAttribute('href') || '')
+    if (!url || EXCLUDED_URL.test(url.href) || SOCIAL_HOST.test(url.hostname)) continue
+
+    const image = anchor.querySelector('img')
+    const visibleText = squash(anchor.textContent)
+    const label =
+      visibleText ||
+      squash(image?.getAttribute('alt')) ||
+      squash(anchor.getAttribute('title')) ||
+      squash(anchor.getAttribute('aria-label'))
+    // 链接文字就是网址本身时，文字不携带意图，只能靠上下文
+    const labelIsUrl = /^https?:\/\//i.test(label)
+    const context = precedingText(anchor)
+    const signals = urlSignals(url)
+
+    const labelKind = labelIsUrl ? null : matchKind(KIND_WORDING, label)
+    const contextKind = matchKind(KIND_WORDING, context)
+    const kind = labelKind || signals.kind || contextKind
+    if (!kind) continue
+    // 仅凭上文判断意图时，上文必须明确在引导点击，否则验证码邮件里的任何链接都会被误认
+    if (!labelKind && !signals.kind && !CONTEXT_CTA.test(context)) continue
+
+    let score = 0
+    if (labelKind) score += 5
+    else if (!labelIsUrl && GENERIC_CTA.test(label)) score += 2
+    if (signals.kind) score += 3
+    if (signals.opaque) score += 2
+    // 裸网址没有按钮文字可看，上文的引导语就是主要依据
+    if (contextKind) score += labelIsUrl ? 6 : 2
+    if (CONTEXT_CTA.test(context)) score += 1
+    if (looksLikeButton(anchor)) score += 2
+    if (subjectKind === kind) score += 3
+
+    if (!labelIsUrl && NEGATIVE_LABEL.test(label)) score -= 8
+    if (signals.homepage || signals.supportPage) score -= 4
+    if (!visibleText && image) score -= 3
+    // “登录 / 加入”在页眉页脚里随处可见，没有主题或上文佐证就不算一次性链接
+    if ((kind === 'login' || kind === 'invite') && subjectKind !== kind && contextKind !== kind) {
+      score -= 4
+    }
+
+    candidates.push({ url, kind, score })
+  }
+
+  return pickBest(candidates, ACCEPT_HTML)
+}
+
+function fromPlainText(text: string, subjectKind: ActionLinkKind | null): ActionLink | null {
+  const candidates: Scored[] = []
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"'）】]+/gi)) {
+    const url = parseHttpUrl(match[0].replace(/[.,;:!?)\]}>。，；！？]+$/, ''))
+    if (!url || EXCLUDED_URL.test(url.href) || SOCIAL_HOST.test(url.hostname)) continue
+
+    const context = squash(text.slice(Math.max(0, match.index - 240), match.index))
+    const signals = urlSignals(url)
+    const contextKind = matchKind(KIND_WORDING, context)
+    const kind = signals.kind || contextKind
+    if (!kind) continue
+    if (!signals.kind && !CONTEXT_CTA.test(context)) continue
+
+    let score = 0
+    if (signals.kind) score += 3
+    if (signals.opaque) score += 2
+    if (contextKind) score += 4
+    if (CONTEXT_CTA.test(context)) score += 1
+    if (subjectKind === kind) score += 3
+    if (signals.homepage || signals.supportPage) score -= 4
+    if (NEGATIVE_LABEL.test(context.slice(-60))) score -= 6
+
+    candidates.push({ url, kind, score })
+  }
+  return pickBest(candidates, ACCEPT_TEXT)
+}
+
+/** 从邮件中找出最可能需要用户点击的验证 / 登录 / 重置密码 / 邀请链接 */
+export function extractActionLink(
+  html?: string | null,
+  text?: string | null,
+  subject?: string | null
+): ActionLink | null {
+  const subjectKind = matchKind(KIND_WORDING, subject || '')
+  if (html) {
+    const found = fromAnchors(html, subjectKind)
+    if (found) return found
+  }
+  return text ? fromPlainText(text, subjectKind) : null
+}
+
+const INSIGHT_CACHE_LIMIT = 800
+const insightCache = new Map<number, MailInsight>()
+
+/** 列表每次渲染都会用到摘要与链接，按 emailId 缓存，避免反复解析整封 HTML */
+export function getMailInsight(email: EmailItem): MailInsight {
+  const cached = insightCache.get(email.emailId)
+  if (cached) return cached
+
+  const insight: MailInsight = {
+    summary: stripHtmlSummary(email.content, email.text),
+    link: email.type === 1 ? null : extractActionLink(email.content, email.text, email.subject),
+  }
+  if (insightCache.size >= INSIGHT_CACHE_LIMIT) {
+    const oldest = insightCache.keys().next().value
+    if (oldest !== undefined) insightCache.delete(oldest)
+  }
+  insightCache.set(email.emailId, insight)
+  return insight
+}

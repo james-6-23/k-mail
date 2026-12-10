@@ -13,11 +13,9 @@ import {
   Palette,
   Pencil,
   RotateCcw,
-  Rows2,
   Search,
   Sparkles,
   Sun,
-  Table2,
   Trash2,
   UserCog,
   X,
@@ -35,8 +33,6 @@ import {
   type ColorThemePref,
   type FontScalePref,
   type GlassIntensityPref,
-  type MailLayoutPref,
-  type NavLayoutPref,
   type ReaderThemePref,
   type UiDensityPref,
   type VisualStylePref,
@@ -45,7 +41,6 @@ import { cn, getAvatarTone, getInitials } from '@/lib/utils'
 import { Button, Input, Modal } from '@/components/ui'
 import {
   MaterialArtwork,
-  NavLayoutArtwork,
   ThemeMoonSunBadge,
 } from '@/components/AppearancePopover'
 import { Badge, Field, Switch, pick, useConfirm, type AdminPageProps } from './kit'
@@ -65,7 +60,7 @@ const DICT = {
     noMatch: '未找到匹配的设置分组',
     instantApply: '所有改动毫秒级即时生效',
     secAppearance: '外观工作室',
-    secAppearanceDesc: '实时调校液态玻璃折射、12 套流光主题、强调色与导航布局。',
+    secAppearanceDesc: '实时调校液态玻璃折射、12 套流光主题与强调色。',
     secReading: '阅读与布局',
     secReadingDesc: '定制邮件工作台分栏视图形态、多邮箱侧栏与富文本信纸底色。',
     secProfile: '账户与安全',
@@ -97,18 +92,13 @@ const DICT = {
     fontLarge: '舒朗偏大',
 
     // Group B
-    materialGroup: '视觉材质流派与导航骨架',
+    materialGroup: '视觉材质流派',
     matLiquidName: '液态玻璃',
     matLiquidDesc: '高折射光学高光边缘、柔彩流光底韵与原生毛玻璃主岛层叠',
     matFrostedName: '柔光磨砂水晶',
     matFrostedDesc: '温润细腻的雾面半透明亚克力，专注长时邮件阅读与低视觉干扰',
     matCrispName: '极简纯色工程',
     matCrispDesc: '零模糊高对比实色表面与 1px 锐利分割线（Linear 极客风）',
-    navLayoutLabel: '主导航栏形态',
-    navTopDesc: 'ModelProbe 同款居中悬浮玻璃胶囊顶栏，工作区视野更沉浸开阔',
-    navSideDesc: '经典 Raycast 双色调毛玻璃左侧栏，收件箱与管理项一栏直达',
-    navTopShort: '悬浮胶囊顶栏',
-    navSideShort: '经典毛玻璃侧栏',
 
     // Group C
     opticsGroup: '液态玻璃光学细节',
@@ -125,11 +115,6 @@ const DICT = {
 
     // Reading & Shortcuts
     readingGroup: '邮件工作台布局与信纸',
-    mailLayoutLabel: '默认邮件视图布局',
-    mailLayoutDesc: '可在邮件工作台右上角随时一键切换，分栏宽度支持拖拽记忆',
-    layoutSplit: '左右分栏',
-    layoutStacked: '上下分栏',
-    layoutList: '宽幅列表',
     railOpenLabel: '默认展开多邮箱侧栏',
     railOpenDesc: '在邮箱工作台左侧常驻显示所有临时邮箱与到期倒计时',
     readerThemeLabel: 'HTML 富文本邮件底色',
@@ -172,7 +157,7 @@ const DICT = {
     noMatch: 'No matching settings section',
     instantApply: 'Changes apply live in real time',
     secAppearance: 'Appearance Studio',
-    secAppearanceDesc: 'Customize Liquid Glass optics, 12 color themes, accent jewels, and navigation layout.',
+    secAppearanceDesc: 'Customize Liquid Glass optics, 12 color themes, and accent jewels.',
     secReading: 'Reading & Layout',
     secReadingDesc: 'Configure mail workbench split layout, mailbox rail, and HTML email paper surface.',
     secProfile: 'Account & Security',
@@ -202,18 +187,13 @@ const DICT = {
     fontDefault: 'Default',
     fontLarge: 'Large',
 
-    materialGroup: 'Surface Material & Navigation Skeleton',
+    materialGroup: 'Surface Material',
     matLiquidName: 'Liquid Glass',
     matLiquidDesc: 'Optical specular rims, ambient silk refraction wash, and translucent glass islands',
     matFrostedName: 'Frosted Crystal',
     matFrostedDesc: 'Calm satin-matte translucent acrylic tuned for long, low-distraction mail reading',
     matCrispName: 'Crisp Studio',
     matCrispDesc: 'Zero-blur high-contrast opaque surfaces with razor-sharp 1px hairlines',
-    navLayoutLabel: 'Primary Navigation Layout',
-    navTopDesc: 'ModelProbe-style centered floating glass capsule topbar for an expansive canvas',
-    navSideDesc: 'Classic Raycast two-tone vibrancy left sidebar with instant folder & admin access',
-    navTopShort: 'Top Capsules',
-    navSideShort: 'Glass Sidebar',
 
     opticsGroup: 'Liquid Glass Optical Fine-Tuning',
     intensityLabel: 'Translucency & Blur Depth',
@@ -227,11 +207,6 @@ const DICT = {
     language: 'Display Language',
 
     readingGroup: 'Mail Workbench Layout & Reader',
-    mailLayoutLabel: 'Default Mail Workbench Layout',
-    mailLayoutDesc: 'Switchable anytime from the workbench toolbar; split sizes are remembered',
-    layoutSplit: 'Split Pane',
-    layoutStacked: 'Stacked',
-    layoutList: 'Full List',
     railOpenLabel: 'Expand Mailbox Rail by Default',
     railOpenDesc: 'Show all temporary mailboxes and TTL timers alongside the message list',
     readerThemeLabel: 'Rich HTML Email Paper',
@@ -415,7 +390,7 @@ export default function AccountSettingsPage({
       icon: Palette,
       squircleClass: 'bg-gradient-to-b from-[#7C7AFF] to-[#4F46E5]',
       keywords:
-        'appearance theme dark light system accent liquid glass frosted crisp sidebar topbar density font language 外观 主题 深色 浅色 跟随系统 强调色 液态玻璃 磨砂 纯色 导航 顶栏 侧栏 密度 字号 语言',
+        'appearance theme dark light system accent liquid glass frosted crisp density font language 外观 主题 深色 浅色 跟随系统 强调色 液态玻璃 磨砂 纯色 密度 字号 语言',
     },
     {
       id: 'reading',
@@ -893,7 +868,7 @@ export default function AccountSettingsPage({
                   </div>
                 </div>
 
-                {/* Group B: 视觉材质流派 & 导航栏形态 */}
+                {/* Group B: 视觉材质流派 */}
                 <div>
                   <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">
                     {tt('materialGroup')}
@@ -940,45 +915,6 @@ export default function AccountSettingsPage({
                       </div>
                     </div>
 
-                    {/* 主导航形态 */}
-                    <div className="rc-row flex-col !items-start gap-4 py-4 sm:flex-row sm:!items-center">
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[13px] font-medium text-fg">
-                          {tt('navLayoutLabel')}
-                        </div>
-                        <p className="mt-0.5 text-[12px] leading-relaxed text-fg-3">
-                          {uiPrefs.navLayout === 'topCapsules'
-                            ? tt('navTopDesc')
-                            : tt('navSideDesc')}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-3.5">
-                        {(['topCapsules', 'floatingSidebar'] as NavLayoutPref[]).map((navId) => {
-                          const active = uiPrefs.navLayout === navId
-                          return (
-                            <button
-                              key={navId}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => updateUiPreferences({ navLayout: navId })}
-                              className="group flex flex-col items-center gap-2 text-center cursor-pointer"
-                            >
-                              <NavLayoutArtwork layout={navId} active={active} />
-                              <span
-                                className={cn(
-                                  'inline-flex items-center rounded-[7px] px-2.5 py-0.5 text-[11.5px] font-medium transition-all',
-                                  active
-                                    ? 'bg-accent-soft font-semibold text-accent-ink'
-                                    : 'text-fg-2 group-hover:text-fg'
-                                )}
-                              >
-                                {navId === 'topCapsules' ? tt('navTopShort') : tt('navSideShort')}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
                   </div>
                 </div>
 
@@ -1070,35 +1006,6 @@ export default function AccountSettingsPage({
                     {tt('readingGroup')}
                   </h3>
                   <div className="rc-group">
-                    <div className="rc-row flex-wrap">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium text-fg">
-                          {tt('mailLayoutLabel')}
-                        </div>
-                        <p className="mt-0.5 text-[12px] text-fg-3">{tt('mailLayoutDesc')}</p>
-                      </div>
-                      <div className="seg-track">
-                        {(
-                          [
-                            { id: 'split' as MailLayoutPref, label: tt('layoutSplit'), Icon: Columns2 },
-                            { id: 'stacked' as MailLayoutPref, label: tt('layoutStacked'), Icon: Rows2 },
-                            { id: 'list' as MailLayoutPref, label: tt('layoutList'), Icon: Table2 },
-                          ] as const
-                        ).map(({ id, label, Icon }) => (
-                          <button
-                            key={id}
-                            type="button"
-                            data-active={uiPrefs.mailLayout === id}
-                            onClick={() => updateUiPreferences({ mailLayout: id })}
-                            className="seg-item"
-                          >
-                            <Icon className="h-3.5 w-3.5" />
-                            <span>{label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
                     <div className="rc-row">
                       <div className="min-w-0">
                         <div className="text-[13px] font-medium text-fg">{tt('railOpenLabel')}</div>

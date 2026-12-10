@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileText,
   KeyRound,
+  Link2,
   MailOpen,
   Moon,
   Paperclip,
@@ -22,10 +23,10 @@ import { getAssetUrl, type EmailItem } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
 import { useUiPreferences } from '@/lib/preferences'
+import { ACTION_LINK_LABEL_KEY, getMailInsight } from '@/lib/mail-insight'
 import {
   cn,
   copyToClipboard,
-  extractVerifyLink,
   formatBytes,
   formatFullDate,
   getAvatarTone,
@@ -47,20 +48,6 @@ export interface EmailDetailProps {
   onDelete: (email: EmailItem) => void
 }
 
-function parseSafeLink(raw: string): { url: string; hostname: string } | null {
-  if (!raw) return null
-  try {
-    const parsed = new URL(raw)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-    return {
-      url: parsed.toString(),
-      hostname: parsed.hostname.replace(/^www\./, ''),
-    }
-  } catch {
-    return null
-  }
-}
-
 export function EmailDetail({
   email,
   lang,
@@ -79,22 +66,20 @@ export function EmailDetail({
   const [copiedCode, setCopiedCode] = useState(false)
   const [copiedSender, setCopiedSender] = useState(false)
   const [copiedBody, setCopiedBody] = useState(false)
+  const [copiedLink, setCopiedLink] = useState(false)
 
   useEffect(() => {
     setCopiedCode(false)
     setCopiedSender(false)
     setCopiedBody(false)
+    setCopiedLink(false)
     setPaperOverride(null)
   }, [email?.emailId])
 
   const effectivePaper: 'auto' | 'light' | 'dark' =
     paperOverride ?? (uiPrefs.readerTheme === 'lightPaper' ? 'light' : 'auto')
 
-  const verifyLinkInfo = useMemo(() => {
-    if (!email) return null
-    const raw = extractVerifyLink(email.content, email.text)
-    return parseSafeLink(raw)
-  }, [email])
+  const actionLink = useMemo(() => (email ? getMailInsight(email).link : null), [email])
 
   if (!email) {
     return (
@@ -129,6 +114,16 @@ export function EmailDetail({
       setCopiedSender(true)
       toast.success(`${t('copied')}: ${email.sendEmail}`)
       window.setTimeout(() => setCopiedSender(false), 1800)
+    }
+  }
+
+  const handleCopyLink = async () => {
+    if (!actionLink) return
+    const ok = await copyToClipboard(actionLink.url)
+    if (ok) {
+      setCopiedLink(true)
+      toast.success(t('copied'))
+      window.setTimeout(() => setCopiedLink(false), 1600)
     }
   }
 
@@ -270,7 +265,7 @@ export function EmailDetail({
           </div>
 
           {/* 2. 验证码与确认链接高光指标条 (ModelProbe 绿色通过率指标卡同款) */}
-          {(email.code || verifyLinkInfo) && (
+          {(email.code || actionLink) && (
             <div className="surface-card overflow-hidden border-accent/25 bg-accent-soft/75">
               {email.code && (
                 <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -333,7 +328,7 @@ export function EmailDetail({
                 </div>
               )}
 
-              {verifyLinkInfo && (
+              {actionLink && (
                 <div
                   className={cn(
                     'flex flex-wrap items-center justify-between gap-3 px-4 py-2.5',
@@ -341,26 +336,40 @@ export function EmailDetail({
                   )}
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2 text-xs">
-                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-accent" />
-                    <span className="shrink-0 font-medium text-fg">{t('verifyLinkLabel')}</span>
+                    <Link2 className="h-3.5 w-3.5 shrink-0 text-accent" />
+                    <span className="shrink-0 font-medium text-fg">
+                      {t(ACTION_LINK_LABEL_KEY[actionLink.kind])}
+                    </span>
                     <span className="shrink-0 rounded-full border border-line bg-surface px-2 py-0.5 font-mono text-[11px] font-medium text-accent-ink">
-                      {verifyLinkInfo.hostname}
+                      {actionLink.hostname}
                     </span>
                     <span className="hidden truncate font-mono text-[11px] text-fg-3 sm:inline">
-                      {verifyLinkInfo.url}
+                      {actionLink.url}
                     </span>
                   </div>
-                  <a
-                    href={verifyLinkInfo.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="shrink-0"
-                  >
-                    <Button variant="primary" size="sm" className="h-7 px-3 text-xs">
-                      <span>{t('openVerifyLink')}</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </Button>
-                  </a>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleCopyLink}
+                      title={t('copyLink')}
+                      className="rc-pill-btn h-7 px-2.5 text-xs"
+                    >
+                      {copiedLink ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-3 w-3 opacity-75" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {copiedLink ? t('copied') : t('copyLink')}
+                      </span>
+                    </button>
+                    <a href={actionLink.url} target="_blank" rel="noopener noreferrer">
+                      <Button variant="primary" size="sm" className="h-7 px-3 text-xs">
+                        <span>{t('openVerifyLink')}</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </Button>
+                    </a>
+                  </div>
                 </div>
               )}
             </div>

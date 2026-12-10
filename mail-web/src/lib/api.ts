@@ -282,7 +282,7 @@ export const api = {
 
   getStarredEmails: (emailId = 0, size = 30) =>
     request<{ list: EmailItem[]; total: number }>('/star/list', {
-      params: { emailId, size },
+      params: { emailId, size, full: 1 },
     }),
 
   addStar: (emailId: number) =>
