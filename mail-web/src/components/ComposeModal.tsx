@@ -67,6 +67,41 @@ function matchAccounts(accounts: AccountItem[], query: string) {
   return accounts.filter((a) => a.email.toLowerCase().includes(q) || (a.name || '').toLowerCase().includes(q))
 }
 
+const RemoteAccounts = React.createContext(false)
+
+function useOptions(accounts: AccountItem[], query: string, open: boolean) {
+  const remote = React.useContext(RemoteAccounts)
+  const [page, setPage] = useState<{ query: string; list: AccountItem[]; more: boolean }>()
+  const [busy, setBusy] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  const q = query.trim()
+  const fetchPage = React.useCallback(async (previous: AccountItem[] = []) => {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    setBusy(true)
+    try {
+      const result = await api.getAccounts(previous.at(-1) ?? null, 0, controller.signal, { q, suggest: 1 })
+      if (!controller.signal.aborted) setPage({ query: q, list: [...previous, ...result.list], more: result.more })
+    } catch (error) {
+      if (!controller.signal.aborted) toast.error((error as Error).message)
+    } finally {
+      if (request.current === controller) setBusy(false)
+    }
+  }, [q])
+  useEffect(() => {
+    if (!remote || !open) return
+    const timer = window.setTimeout(() => void fetchPage(), q ? 250 : 0)
+    return () => {
+      window.clearTimeout(timer)
+      request.current?.abort()
+    }
+  }, [remote, open, fetchPage, q])
+  const list = useMemo(() => remote && page?.query === q ? page.list : matchAccounts(accounts, q),
+    [accounts, q, remote, page])
+  return { list, busy, more: remote && page?.query === q && page.more, next: () => fetchPage(list) }
+}
+
 /** 下拉里的一行邮箱：头像 + 地址（命中部分高亮）+ 主号 / 剩余时间标记 */
 function MailboxOption({
   account,
@@ -202,7 +237,8 @@ function SenderCombobox({
   const listId = useId()
 
   // 刚聚焦时展示全部邮箱；开始输入后才按关键字筛选
-  const filtered = useMemo(() => matchAccounts(accounts, typing ? query : ''), [accounts, query, typing])
+  const options = useOptions(accounts, typing ? query : '', open)
+  const filtered = options.list
 
   useEffect(() => {
     if (!open) return
@@ -332,6 +368,9 @@ function SenderCombobox({
                 />
               ))
             )}
+            {options.more && <button type="button" disabled={options.busy}
+              className="rc-pill-btn mx-2 my-1 px-3 py-1 text-xs" onMouseDown={e => e.preventDefault()}
+              onClick={() => void options.next()}>{t('loadMore')}</button>}
           </OptionsPanel>
         )}
       </AnimatePresence>
@@ -368,12 +407,13 @@ function RecipientInput({
   const listId = useId()
 
   const added = useMemo(() => new Set(value.map((v) => v.toLowerCase())), [value])
+  const matches = useOptions(accounts, draft, focused && !!draft.trim())
   const suggestions = useMemo(() => {
     if (!draft.trim()) return []
-    return matchAccounts(accounts, draft)
+    return matches.list
       .filter((a) => !added.has(a.email.toLowerCase()) && a.email !== exclude)
       .slice(0, 8)
-  }, [accounts, draft, added, exclude])
+  }, [matches.list, draft, added, exclude])
 
   const typed = draft.trim().replace(/[,;]+$/, '')
   const showTyped = Boolean(typed) && !suggestions.some((a) => a.email.toLowerCase() === typed.toLowerCase())
@@ -570,7 +610,32 @@ function snapshot(
   return JSON.stringify({ s: sender?.accountId ?? null, r: recipients, c: cc, bc: bcc, j: subject, b: body })
 }
 
-export function ComposeModal({
+export function ComposeModal({ remoteAccounts, ...props }: React.ComponentProps<typeof ComposeForm> & { remoteAccounts: boolean }) {
+  const id = props.draft?.accountId ?? props.preset?.accountId
+  const missing = remoteAccounts && id && !props.accounts.some(a => a.accountId === id)
+  const [resolved, setResolved] = useState<AccountItem | null>()
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (!missing || !id) return
+    const controller = new AbortController()
+    void api.getAccounts(null, id, controller.signal, { lookup: 1 })
+      .then(page => { if (!controller.signal.aborted) setResolved(page.list[0] ?? null) })
+      .catch(() => { if (!controller.signal.aborted) setError(true) })
+    return () => controller.abort()
+  }, [missing, id])
+  if (missing && resolved === undefined) return (
+    <div className="fixed inset-0 z-50 grid place-content-center bg-black/20">
+      <button className="rc-pill-btn bg-surface px-4 py-2" onClick={() => props.onOpenChange(false)}>
+        {error ? (props.lang === 'zh' ? '发件邮箱加载失败' : 'Failed to load sender') : '…'} · {getText(props.lang, 'cancel')}
+      </button>
+    </div>
+  )
+  return <RemoteAccounts.Provider value={remoteAccounts}>
+    <ComposeForm {...props} accounts={resolved ? [resolved, ...props.accounts] : props.accounts} />
+  </RemoteAccounts.Provider>
+}
+
+function ComposeForm({
   open,
   onOpenChange,
   fromAccount,

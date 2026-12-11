@@ -4,7 +4,9 @@ import result from '../model/result';
 import subWorkerService from '../service/sub-worker-service';
 
 app.get('/allEmail/list', async (c) => {
-	if (!Number(c.req.query('emailId'))) await subWorkerService.syncInBackground(c);
+	if (!Number(c.req.query('emailId')) && !c.req.query('detailId') && !c.req.query('text') && !c.req.query('startDate') && !c.req.query('endDate')) {
+		await subWorkerService.syncInBackground(c);
+	}
 	const data = await emailService.allList(c, c.req.query());
 	return c.json(result.ok(data));
 })

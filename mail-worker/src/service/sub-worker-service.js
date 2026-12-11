@@ -206,7 +206,7 @@ const subWorkerService = {
 	 * 同步一个子服务器。拿不到锁（正在同步或刚同步过）时直接返回 { skipped: true }。
 	 * maxPages：本次最多拉几页，剩下的留给下一次
 	 */
-	async syncWorker(c, id, { ctx, maxPages = 5, minInterval = 0 } = {}) {
+	async syncWorker(c, id, { ctx, maxPages = 5, minInterval = 0, retry = false } = {}) {
 		const setting = await settingService.query(c);
 		if (setting.receive === settingConst.receive.CLOSE) {
 			return { skipped: true, reason: 'receiveClosed' };
@@ -217,15 +217,18 @@ const subWorkerService = {
 			return { skipped: true };
 		}
 
-		const stats = { imported: 0, rejected: 0, skipped: 0, pending: 0 };
+		const stats = { imported: 0, rejected: 0, skipped: 0, pending: 0, isolated: 0 };
 		try {
 			const row = await subWorkerStore.get(c, id);
 			let cursor = row.cursor;
 			let domains = row.domains;
+			let reason = row.lastError?.startsWith('Isolated:') ? row.lastError.split(' · ')[1] : '';
+			if (retry) await callSub(row.url, row.apiToken, '/api/retry', { method: 'POST', body: {} });
 			await subWorkerStore.takeDirty(c, id);
 
 			for (let page = 0; page < maxPages; page++) {
-				const data = await callSub(row.url, row.apiToken, `/api/pull?after=${cursor}&limit=${PAGE_SIZE}`, { timeout: 25_000 });
+				const data = await callSub(row.url, row.apiToken, `/api/pull?after=${cursor}&limit=${PAGE_SIZE}&isolate=1`, { timeout: 25_000 });
+				stats.isolated = Number(data.isolated || 0);
 
 				// 子服务器改了 domain 变量：顺手更新主站的域名列表
 				const latestDomains = normalizeDomains(data.domains);
@@ -238,7 +241,9 @@ const subWorkerService = {
 				const items = (data.items || []).filter(item => Number(item.id) > cursor);
 				for (const item of items) {
 					if (!Number.isSafeInteger(Number(item.id)) || Number(item.id) <= cursor) throw new Error('Invalid mail cursor');
-					const outcome = await this.importItem(c, row, domains, item, setting, ctx, owner);
+					const outcome = await this.importOrIsolate(c, row, item, owner, data.isolated !== undefined,
+						() => this.importItem(c, row, domains, item, setting, ctx, owner),
+						error => { stats.isolated++; reason = error.message; });
 					stats[outcome]++;
 					cursor = Number(item.id);
 					if (outcome !== 'imported') await subWorkerStore.advance(c, id, cursor, owner);
@@ -257,7 +262,8 @@ const subWorkerService = {
 				break;
 			}
 
-			await subWorkerStore.update(c, id, { lastOkAt: Date.now(), lastError: '', pending: stats.pending });
+			const lastError = stats.isolated ? `Isolated: ${stats.isolated} · ${reason || 'Retry required'}`.slice(0, 300) : '';
+			await subWorkerStore.update(c, id, { lastOkAt: Date.now(), lastError, pending: stats.pending });
 		} catch (e) {
 			console.error(`sub worker ${id} sync failed:`, e);
 			await subWorkerStore.update(c, id, { lastError: String(e.message || e).slice(0, 300) }).catch(() => {});
@@ -266,6 +272,29 @@ const subWorkerService = {
 			await subWorkerStore.unlock(c, id, owner).catch(() => {});
 		}
 		return stats;
+	},
+
+	async importOrIsolate(c, row, item, owner, supported, attempt, onIsolated) {
+		for (let tries = 0; ; tries++) {
+			try {
+				return await attempt();
+			} catch (error) {
+				// 请求失败不代表事务失败；检查进度和锁，避免重投已提交的邮件。
+				const current = await subWorkerStore.get(c, row.id);
+				if (!current || current.lastSyncAt !== owner || !current.status || Date.now() >= owner + LOCK_TTL) {
+					throw new Error('Sync lease lost');
+				}
+				if (current.cursor >= Number(item.id)) return 'imported';
+				if (!supported) throw error;
+				if (!tries && !item.incomplete) {
+					await new Promise(resolve => setTimeout(resolve, 400));
+					continue;
+				}
+				await callSub(row.url, row.apiToken, '/api/isolate', { method: 'POST', body: { id: Number(item.id) } });
+				onIsolated(error);
+				return 'skipped';
+			}
+		}
 	},
 
 	/**
@@ -282,6 +311,7 @@ const subWorkerService = {
 		}
 
 		try {
+			if (item.incomplete || (!item.raw && !item.parsed)) throw new Error('Incomplete message');
 			const email = item.raw ? await PostalMime.parse(base64ToBytes(item.raw)) : { attachments: [], ...(item.parsed || {}) };
 			const outcome = await deliverEmail(c.env, ctx, {
 				email,
@@ -313,11 +343,11 @@ const subWorkerService = {
 	},
 
 	/** 后台「立即同步」：等同步完成，返回结果 */
-	async syncNow(c, id) {
+	async syncNow(c, id, retry = false) {
 		const row = await subWorkerStore.get(c, Number(id));
 		if (!row) throw new BizError(t('subWorkerNotFound'));
 		if (row.status !== 1) throw new BizError(t('subWorkerDisabled'));
-		const result = await this.syncWorker(c, row.id, { ctx: executionCtx(c), maxPages: 10 });
+		const result = await this.syncWorker(c, row.id, { ctx: executionCtx(c), maxPages: 10, retry });
 		if (result.reason === 'receiveClosed') throw new BizError(t('subWorkerReceiveClosed'));
 		if (result.skipped === true) throw new BizError(t('subWorkerBusy'));
 		return result;

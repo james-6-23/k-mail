@@ -43,6 +43,7 @@ interface TestResult {
 }
 
 interface SyncResult {
+  isolated?: number
   imported: number
   rejected: number
   skipped: number
@@ -178,11 +179,15 @@ export function SubWorkersPanel({
       onChanged()
     })
 
-  const sync = (row: SubWorkerRow) =>
+  const sync = (row: SubWorkerRow, retry = false) =>
     runRowAction(row, 'sync', async () => {
-      const res = await http.post<SyncResult>('/setting/subWorkerSync', { id: row.id })
-      toast.success(fmt(tt('subSyncDone'), { imported: res.imported, rejected: res.rejected }))
-      await load()
+      try {
+        const res = await http.post<SyncResult>('/setting/subWorkerSync', { id: row.id, retry })
+        if (res.isolated) toast.warning(lang === 'zh' ? `有 ${res.isolated} 封隔离邮件待重试` : `${res.isolated} quarantined messages`)
+        else toast.success(fmt(tt('subSyncDone'), { imported: res.imported, rejected: res.rejected }))
+      } finally {
+        await load()
+      }
     })
 
   const refreshDomains = (row: SubWorkerRow) =>
@@ -406,11 +411,11 @@ export function SubWorkersPanel({
                   )}
                 </div>
 
-                {on && row.lastError && row.lastSyncAt > row.lastOkAt && (
+                {on && row.lastError && (
                   <div className="mt-2 ml-11 flex items-start gap-1.5 rounded-lg bg-red-500/10 px-2.5 py-1.5 text-[12px] text-red-600 dark:text-red-400">
                     <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
                     <span className="min-w-0 break-words">
-                      {tt('subLastError')}：{row.lastError}
+                      {tt('subLastError')}：{lang === 'zh' ? row.lastError.replace(/^Isolated: (\d+)/, '已隔离 $1 封') : row.lastError}
                     </span>
                   </div>
                 )}
@@ -421,6 +426,11 @@ export function SubWorkersPanel({
                       <RefreshCw className={cn('h-3.5 w-3.5', action === 'sync' && 'animate-spin')} />
                       {tt('subSync')}
                     </Button>
+                    {row.lastError?.startsWith('Isolated:') && (
+                      <Button variant="soft" size="sm" className="h-7" disabled={!on || Boolean(action)} onClick={() => void sync(row, true)}>
+                        {lang === 'zh' ? '重试隔离邮件（最多 10 封）' : 'Retry quarantined (up to 10)'}
+                      </Button>
+                    )}
                     <Button variant="ghost" size="sm" className="h-7" disabled={Boolean(action)} onClick={() => void refreshDomains(row)}>
                       {action === 'domains' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
                       {tt('subRefreshDomains')}

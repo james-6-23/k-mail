@@ -41,6 +41,8 @@ import { translateAnyEmail } from '@/lib/translate'
 import { getMailInsight } from '@/lib/mail-insight'
 import { linkSourceOf } from '@/lib/link-guard'
 import { LinkChip } from '@/components/MailTable'
+import { WindowedRows } from '../workspace/WindowedRows'
+import { shareRealtime } from '@/lib/tab-sync'
 
 const DICT = {
   zh: {
@@ -302,7 +304,7 @@ function writeFiltersToHash(f: HashFilters) {
   history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
 }
 
-export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) {
+export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageProps) {
   const tt = useMemo(() => pick(lang, DICT), [lang]) as AllEmailT
   const { confirm, confirmElement } = useConfirm(lang)
   const canDelete = hasPerm('all-email:delete')
@@ -353,6 +355,11 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
   const [detailLoading, setDetailLoading] = useState(false)
   const fullCache = useRef(new Map<number, AdminEmail>())
   const detailReq = useRef(0)
+  const detailController = useRef<AbortController | null>(null)
+  const listController = useRef<AbortController | null>(null)
+  const pulling = useRef(false)
+  const pullPending = useRef(false)
+  const scheduleRef = useRef<() => void>(() => {})
 
   const itemsRef = useRef(items)
   itemsRef.current = items
@@ -380,6 +387,9 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
     const cursor = reset ? 0 : itemsRef.current[itemsRef.current.length - 1]?.emailId ?? 0
 
     if (reset) {
+      listController.current?.abort()
+      listController.current = new AbortController()
+      fullCache.current.clear()
       setLoading(true)
       loadingRef.current = true
     } else {
@@ -391,15 +401,15 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
       const data = await http.get<AllEmailListResp>('/allEmail/list', {
         emailId: cursor,
         size: PAGE_SIZE,
-        // 需要正文才能识别验证 / 登录链接，与用户收件箱一致
-        full: 1,
+        summary: 1,
+        skipMeta: reset ? undefined : 1,
         timeSort: timeSortRef.current,
         type: s.status || 'all',
         text: s.text,
         searchType: s.type,
         startDate: s.startDate,
         endDate: s.endDate,
-      })
+      }, listController.current?.signal)
       if (seq !== seqRef.current) return
       const list = data?.list || []
       if (reset) {
@@ -413,16 +423,20 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
       }
       setHasMore(list.length >= PAGE_SIZE)
       hasMoreRef.current = list.length >= PAGE_SIZE
-      setTotal(Number(data?.total) || 0)
-      if (data?.latestEmail) latestIdRef.current = Number(data.latestEmail.emailId) || 0
+      if (reset) {
+        setTotal(Number(data?.total) || 0)
+        latestIdRef.current = !timeSortRef.current && !s.text && !s.startDate && !s.endDate && ['all', 'receive'].includes(s.status)
+          ? list[0]?.emailId ?? 0 : data.latestEmail?.emailId ?? 0
+      }
       firstLoadRef.current = false
     } catch (err) {
-      if (seq === seqRef.current) toast.error((err as Error).message)
+      if (seq === seqRef.current && !listController.current?.signal.aborted) toast.error((err as Error).message)
     } finally {
       if (reset) {
         if (seq === seqRef.current) {
           setLoading(false)
           loadingRef.current = false
+          if (pullPending.current) scheduleRef.current()
         }
       } else {
         loadingMoreRef.current = false
@@ -433,7 +447,12 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
 
   useEffect(() => {
     void load(true)
+    return () => {
+      seqRef.current++
+      listController.current?.abort()
+    }
   }, [search, timeSort, load])
+  useEffect(() => () => detailController.current?.abort(), [])
 
   // 滚动到底部自动加载更多
   useEffect(() => {
@@ -460,18 +479,29 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
 
   const pullLatest = useCallback(async () => {
     const latestId = latestIdRef.current
-    if (latestId === null || firstLoadRef.current || loadingRef.current) return
+    if (pulling.current || firstLoadRef.current || loadingRef.current) {
+      pullPending.current = true
+      return
+    }
+    pullPending.current = false
+    if (latestId === null) return
     const s = searchRef.current
     if (s.text || s.startDate || s.endDate || (s.status && s.status !== 'all' && s.status !== 'receive')) return
 
     const curSort = timeSortRef.current
     const curSeq = seqRef.current
+    pulling.current = true
     try {
-      const list = await http.get<AdminEmail[]>('/allEmail/latest', { emailId: latestId })
+      const list = await http.get<AdminEmail[]>('/allEmail/latest', {
+        emailId: latestId, forward: 1, summary: 1,
+      }, listController.current?.signal)
       if (!list?.length) return
       if (timeSortRef.current !== curSort || seqRef.current !== curSeq) return
 
-      for (const e of list) fullCache.current.set(e.emailId, e)
+      const cursor = Math.max(...list.map(e => e.emailId))
+      if (cursor <= latestId) return
+      latestIdRef.current = cursor
+      if (list.length === 50) pullPending.current = true
 
       const existing = new Set(itemsRef.current.map((e) => e.emailId))
       const incoming = list.filter((e) => !existing.has(e.emailId))
@@ -495,7 +525,6 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
         return next
       })
       setTotal((n) => n + incoming.length)
-      latestIdRef.current = Math.max(latestId, ...incoming.map((e) => e.emailId))
 
       const ids = incoming.map((e) => e.emailId)
       setFreshIds((prev) => new Set([...prev, ...ids]))
@@ -507,10 +536,14 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
         })
       }, 2500)
     } catch (err) {
+      if (seqRef.current !== curSeq) return
       if (err instanceof ApiError && (err.code === 401 || err.code === 403)) {
         realtimeRef.current?.stop()
       }
       console.error(err)
+    } finally {
+      pulling.current = false
+      if (pullPending.current) scheduleRef.current()
     }
   }, [])
 
@@ -524,21 +557,28 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
     let pullTimer: number | null = null
     // 短时间内多条推送合并成一次补拉
     const schedulePull = () => {
-      if (pullTimer) window.clearTimeout(pullTimer)
+      if (pullTimer) return
       pullTimer = window.setTimeout(() => {
         pullTimer = null
         void pullLatest()
       }, 150)
     }
+    scheduleRef.current = schedulePull
     const client = createAllEmailRealtime()
-    realtimeRef.current = client
-    client.start({ onMessage: schedulePull, onReconnect: schedulePull, onStatusChange: setWsConnected })
+    const stop = shareRealtime(`admin:${user.userId}`, {
+      enabled: true, onMail: schedulePull, onResume: schedulePull, onStatusChange: setWsConnected,
+    }, options => {
+      realtimeRef.current = client
+      client.start({ onMessage: () => options.onMail({}), onReconnect: () => options.onResume?.(), onStatusChange: options.onStatusChange })
+      return client.stop
+    })
     return () => {
+      scheduleRef.current = () => {}
       if (pullTimer) window.clearTimeout(pullTimer)
-      client.stop()
+      stop()
       realtimeRef.current = null
     }
-  }, [autoRefresh, pullLatest])
+  }, [autoRefresh, pullLatest, user.userId])
 
   /* ---------------------------- 筛选 ---------------------------- */
 
@@ -675,6 +715,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
 
   const openEmail = async (row: AdminEmail) => {
     const id = row.emailId
+    detailController.current?.abort()
     const req = ++detailReq.current
     setOpenRow(row)
     const cached = fullCache.current.get(id)
@@ -686,18 +727,20 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
     setDetail(null)
     setDetailLoading(true)
     try {
-      // 用游标 emailId+1、倒序、size=1 精确取回这一封的完整内容（含正文与附件）
+      detailController.current = new AbortController()
       const data = await http.get<AllEmailListResp>('/allEmail/list', {
-        emailId: id + 1,
+        detailId: id,
+        skipMeta: 1,
         size: 1,
         full: 1,
         timeSort: 0,
         type: 'all',
-      })
+      }, detailController.current.signal)
       if (req !== detailReq.current) return
       const full = data?.list?.[0]
       if (full && full.emailId === id) {
-        const merged = { ...row, ...full, attList: full.attList || [] }
+        const merged = { ...row, ...full, summaryOnly: false, attList: full.attList || [] }
+        if (fullCache.current.size >= 12) fullCache.current.delete(fullCache.current.keys().next().value!)
         fullCache.current.set(id, merged)
         setDetail(merged)
       } else {
@@ -712,6 +755,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
 
   const closeDetail = () => {
     detailReq.current++
+    detailController.current?.abort()
     setOpenRow(null)
     setDetail(null)
     setDetailLoading(false)
@@ -930,8 +974,8 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
         </THead>
         <TBody>
           <TableState colSpan={colCount} loading={loading} empty={!loading && items.length === 0} emptyText={tt('empty')} />
-          {!loading &&
-            items.map((row) => {
+        </TBody>
+        {!loading && <WindowedRows items={items} columns={colCount} estimate={69}>{(row) => {
               const isSelected = selected.has(row.emailId)
               const accountEmail = Number(row.type) === 0 ? row.toEmail : row.sendEmail
               const { link } = getMailInsight(row)
@@ -1071,8 +1115,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
                   </TD>
                 </tr>
               )
-            })}
-        </TBody>
+            }}</WindowedRows>}
       </Table>
 
       {/* 小屏幕用卡片列表代替表格 */}
@@ -1082,7 +1125,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
         ) : items.length === 0 ? (
           <div className="rc-group py-10 text-center text-[13px] text-fg-3">{tt('empty')}</div>
         ) : (
-          items.map((row) => {
+          <WindowedRows items={items} estimate={147} gap="space-y-2.5">{(row) => {
             const isSelected = selected.has(row.emailId)
             const accountEmail = Number(row.type) === 0 ? row.toEmail : row.sendEmail
             const { link } = getMailInsight(row)
@@ -1147,7 +1190,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
                 </div>
               </div>
             )
-          })
+          }}</WindowedRows>
         )}
       </div>
 

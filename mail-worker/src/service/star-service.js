@@ -7,6 +7,7 @@ import email from '../entity/email';
 import { emailListColumns, emailBriefColumns } from '../lib/email-list-columns';
 import { isDel } from '../const/entity-const';
 import { summaryColumns, summarize } from './mail-summary';
+import { mailSearch } from './mail-search';
 import { t } from '../i18n/i18n'
 const starService = {
 
@@ -48,6 +49,15 @@ const starService = {
 		full = Number(full) === 1;
 		const summary = Number(params.summary) === 1;
 		const columns = summary ? summaryColumns : full ? emailListColumns : emailBriefColumns;
+		const filters = [
+			eq(star.userId, userId),
+			eq(email.userId, userId),
+			eq(email.isDel, isDel.NORMAL),
+			...mailSearch(params.searchType === 'advanced' ? params.text : '', params.quick)
+		];
+		if (summary && params.searchType !== 'advanced' && params.text?.trim()) {
+			filters.push(sql`${email.subject} COLLATE NOCASE LIKE ${'%' + params.text.trim() + '%'}`);
+		}
 
 		const list = await orm(c).select({
 			isStar: sql`1`.as('isStar'),
@@ -55,12 +65,7 @@ const starService = {
 			...columns
 		}).from(star)
 			.leftJoin(email, eq(email.emailId, star.emailId))
-			.where(
-				and(
-					eq(star.userId, userId),
-					eq(email.isDel, isDel.NORMAL),
-					summary && params.text?.trim() ? sql`${email.subject} COLLATE NOCASE LIKE ${'%' + params.text.trim() + '%'}` : undefined,
-					emailId ? lt(star.emailId, emailId) : undefined))
+			.where(and(...filters, emailId ? lt(star.emailId, emailId) : undefined))
 			.orderBy(desc(star.emailId))
 			.limit(size)
 			.all();
@@ -77,6 +82,12 @@ const starService = {
 			});
 		}
 
+		if (summary && !emailId) {
+			if (list.length < size) return { list, total: list.length };
+			const { total } = await orm(c).select({ total: sql`count(*)` }).from(star)
+				.innerJoin(email, eq(email.emailId, star.emailId)).where(and(...filters)).get();
+			return { list, total };
+		}
 		return { list };
 	},
 	async removeByEmailIds(c, emailIds) {

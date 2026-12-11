@@ -7,6 +7,8 @@ import accountService from '../src/service/account-service';
 import starService from '../src/service/star-service';
 import attService from '../src/service/att-service';
 import subWorkerStore from '../src/utils/sub-worker-store';
+import subWorkerService from '../src/service/sub-worker-service';
+import subWorker from '../../mail-sub-worker/src/index';
 
 function createFakeD1(db) {
 	const prepare = (sql, args = []) => {
@@ -30,7 +32,7 @@ function createFakeD1(db) {
 		batch: async statements => {
 			db.exec('BEGIN');
 			try {
-				const rows = statements.map(s => ({ results: s._exec(), success: true }));
+				const rows = statements.map(s => ({ results: s._exec(), meta: { changes: db.prepare('SELECT changes() AS n').get().n }, success: true }));
 				db.exec('COMMIT');
 				return rows;
 			} catch (e) {
@@ -146,10 +148,97 @@ beforeEach(async () => {
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 	db.close();
 });
 
 describe('mailbox paging, summary and delivery', () => {
+	it('searches beyond the first page, combining dates, flags, address, subject and literal wildcards', async () => {
+		db.exec(`UPDATE email SET code = '702133', subject = 'Welcome 50%_!', create_time = '2026-01-02 13:00:00'
+			WHERE email_id IN (1, 3, 11, 15, 16);
+			INSERT INTO attachments (user_id,email_id,account_id,key,type) VALUES
+				(1,1,1,'a',0),(1,3,1,'b',1),(1,11,2,'c',0),(1,15,1,'d',0),(1,16,3,'e',0);
+			INSERT INTO star (user_id,email_id) VALUES (1,1),(1,3)`);
+		const params = { accountId: 1, size: 1, summary: 1, allReceive: 1, searchType: 'advanced',
+			text: 'from:ext.com to:a@test.com subject:"Welcome 50%_!" after:2026-01-02 before:2026-01-03 has:code is:unread' };
+		const page = await emailService.list(c, { ...params, quick: 'attachment' }, 1);
+		expect(page).toMatchObject({ total: 2, unreadTotal: 2, list: [{ emailId: 11 }] });
+		const next = await emailService.list(c, { ...params, quick: 'attachment', emailId: 11, skipMeta: 1 }, 1);
+		expect(next.list.map(m => m.emailId)).toEqual([1]);
+		const star = await starService.list(c, { ...params, quick: 'attachment' }, 1);
+		expect(star).toMatchObject({ total: 1, list: [{ emailId: 1 }] });
+		const codes = await emailService.list(c, { ...params, text: '', quick: 'code' }, 1);
+		expect(codes.total).toBe(3);
+		expect((await emailService.list(c, { ...params, text: 'before:2026-01-02' }, 1)).total).toBe(0);
+		await expect(emailService.list(c, { ...params, text: 'after:2026-02-30' }, 1)).rejects.toThrow();
+	});
+
+	it('paginates fuzzy matching addresses and leaves the active mailbox accessible outside the filter', async () => {
+		db.exec(`INSERT INTO account(email, user_id, expire_time) VALUES
+			('foo_1@example.org',1,'2099-01-01'),('foo_2@example.org',1,'2099-01-01'),
+			('foo_3@example.org',2,'2099-01-01'),('foo_4@example.org',1,null)`);
+		const params = { paged: 1, q: 'fo_ exrg', kind: 'temp', size: 1, focus: 1 };
+		const first = await accountService.list(c, params, 1);
+		expect(first).toMatchObject({ list: [{ accountId: 4 }], more: true, selected: { accountId: 1 }, counts: { all: 5, temp: 2 } });
+		expect(await accountService.list(c, { ...params, accountId: 4, lastSort: 0 }, 1))
+			.toMatchObject({ list: [{ accountId: 5 }], more: false });
+		expect((await accountService.list(c, { paged: 1, focus: 6, lookup: '1' }, 1)).list).toEqual([]);
+	});
+
+	it('returns admin summaries without content and walks all forward pages even with a deleted recipient', async () => {
+		db.exec(`CREATE TABLE user(user_id INTEGER PRIMARY KEY,email TEXT);
+			INSERT INTO user VALUES (1,'admin@example.test')`);
+		for (let i = 0; i < 63; i++) db.exec("INSERT INTO email(user_id,account_id,content) VALUES (1,3,'full')");
+		const page = await emailService.allList(c, { type: 'all', summary: 1, size: 10 });
+		expect(page.total).toBe(80);
+		expect(page.list[0]).not.toHaveProperty('content');
+		const detail = await emailService.allList(c, { type: 'all', detailId: 19, full: 1, skipMeta: 1 });
+		expect(detail).toMatchObject({ list: [{ emailId: 19, content: 'full' }], total: null, latestEmail: null });
+		const first = await emailService.allEmailLatest(c, { emailId: 17, forward: 1, summary: 1 });
+		const next = await emailService.allEmailLatest(c, { emailId: first.at(-1).emailId, forward: 1, summary: 1 });
+		expect([...first, ...next].map(m => m.emailId)).toEqual(Array.from({ length: 63 }, (_, i) => i + 18));
+		expect(first[0].userEmail).toBe('admin@example.test');
+	});
+
+	it('pulls 20 messages with three reads; isolates a failure before ACK, retains its parts and requeues exactly once', async () => {
+		const child = new DatabaseSync(':memory:');
+		try {
+			const env = { db: createFakeD1(child), domain: 'example.test', api_token: 'k'.repeat(32) };
+			const request = (path, body) => subWorker.fetch(new Request('https://child.test/api/' + path, {
+				headers: { authorization: `Bearer ${env.api_token}` },
+				method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined
+			}), env);
+			for (let i = 1; i <= 20; i++) {
+				await subWorker.email({ raw: `Subject: #${i}\r\n\r\nMail ${i}`, to: 'box@example.test' }, env, {});
+			}
+			const prepare = vi.spyOn(env.db, 'prepare');
+			const page = await (await request('pull')).json();
+			expect(page.items).toHaveLength(20);
+			expect(prepare).toHaveBeenCalledTimes(3);
+			const original = page.items[0].raw;
+			await subWorkerStore.ensure(c);
+			db.prepare(`INSERT INTO sub_worker(id,url,domains,api_token,created_at) VALUES(1,'https://child.test','["example.test"]',?,1)`).run(env.api_token);
+			c.get = () => ({ receive: 0 });
+			vi.stubGlobal('fetch', (url, init) => subWorker.fetch(new Request(url, init), env));
+			vi.spyOn(subWorkerService, 'importItem').mockImplementation(async (_c, _row, _domains, item) => {
+				if (item.id === 1) throw new Error('bad mail');
+				return 'rejected';
+			});
+			const stats = await subWorkerService.syncWorker(c, 1);
+			expect(stats).toMatchObject({ isolated: 1, skipped: 1, rejected: 19 });
+			expect((await subWorkerStore.get(c, 1)).cursor).toBe(20);
+			child.exec('UPDATE sub_mail SET created_at=0');
+			await subWorker.scheduled({}, env);
+			expect((await (await request('pull')).json()).isolated).toBe(1);
+			await request('retry', {});
+			await request('retry', {});
+			const recovered = await (await request('pull?after=20')).json();
+			expect(recovered).toMatchObject({ isolated: 0, items: [{ id: 21, raw: original }] });
+			expect(recovered.items).toHaveLength(1);
+		} finally {
+			child.close();
+		}
+	});
 	it('keeps the legacy array and restores a mailbox outside the first page only for its owner', async () => {
 		db.exec("INSERT INTO account (account_id, email, user_id) VALUES (4, 'private@example.com', 2)");
 		expect((await accountService.list(c, { size: 30 }, 1)).map(a => a.accountId)).toEqual([1, 2]);

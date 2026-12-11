@@ -278,14 +278,15 @@ export const api = {
 
   getUserInfo: () => request<UserInfo>('/my/loginUserInfo', { timeout: 15000 }),
 
-  getAccounts: (cursor: AccountItem | null, focus: number, signal: AbortSignal) =>
+  getAccounts: (cursor: AccountItem | null, focus: number, signal: AbortSignal,
+    options: { kind?: string; q?: string; suggest?: number; lookup?: number } = {}) =>
     request<{
       list: AccountItem[]
       more: boolean
       counts?: { all: number; temp: number }
       selected?: AccountItem
     }>('/account/list', {
-      params: { paged: 1, accountId: cursor?.accountId ?? 0, size: cursor ? 200 : 30, lastSort: cursor?.sort, focus },
+      params: { paged: 1, accountId: cursor?.accountId ?? 0, size: cursor ? 100 : 30, lastSort: cursor?.sort, focus, ...options },
       signal, timeout: 20000,
     }),
 
@@ -354,6 +355,7 @@ export const api = {
     }),
 
   getEmails: (params: {
+    quick?: string
     signal?: AbortSignal
     accountId: number
     allReceive?: number
@@ -384,6 +386,7 @@ export const api = {
         size: params.size ?? 30,
         type: params.type ?? 0,
         summary: 1,
+        quick: params.quick,
         searchType: params.searchType,
         text: params.text,
         unread: params.unread,
@@ -411,7 +414,8 @@ export const api = {
     request('/email/read', {
       method: 'PUT',
       body: { emailIds },
-      silent: true,
+      timeout: 12000,
+      keepalive: true,
     }),
 
   deleteEmails: (emailIds: number[], opts?: { keepalive?: boolean }) =>
@@ -447,9 +451,9 @@ export const api = {
   translateEmail: (emailId: number, lang: string, format: TranslateFormat) =>
     request<TranslateResult>('/email/translate', { method: 'POST', body: { emailId, lang, format } }),
 
-  getStarredEmails: (emailId = 0, size = 30, signal?: AbortSignal, text?: string) =>
+  getStarredEmails: (emailId = 0, size = 30, signal?: AbortSignal, text?: string, quick?: string) =>
     request<{ list: EmailItem[]; total: number }>('/star/list', {
-      params: { emailId, size, summary: 1, text },
+      params: { emailId, size, summary: 1, text, searchType: 'advanced', quick },
       signal, timeout: 30000,
     }),
 
@@ -474,7 +478,7 @@ type Params = Record<string, string | number | boolean | undefined | null>
 
 /** 通用请求封装，供管理后台等页面直接调用后端接口 */
 export const http = {
-  get: <T = unknown>(path: string, params?: Params) => request<T>(path, { params }),
+  get: <T = unknown>(path: string, params?: Params, signal?: AbortSignal) => request<T>(path, { params, signal }),
   post: <T = unknown>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body: body ?? {} }),
   put: <T = unknown>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body: body ?? {} }),
   delete: <T = unknown>(path: string, params?: Params) => request<T>(path, { method: 'DELETE', params }),

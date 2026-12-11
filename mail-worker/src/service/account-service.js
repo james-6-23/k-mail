@@ -142,10 +142,31 @@ const accountService = {
 			lastSort = 9999999999;
 		}
 
+		const own = and(eq(account.userId, userId), eq(account.isDel, isDel.NORMAL));
+		const focus = Number(params.focus);
+		if (paged && params.lookup === '1') {
+			const selected = await orm(c).select().from(account).where(and(own, eq(account.accountId, focus))).get();
+			return { list: selected ? [selected] : [], more: false };
+		}
+		const filters = [];
+		if (paged && params.kind === 'temp') filters.push(isNotNull(account.expireTime));
+		if (paged && params.kind === 'perm') filters.push(sql`${account.expireTime} IS NULL`);
+		const query = paged ? String(params.q || '').trim().slice(0, 254) : '';
+		if (query) {
+			const escape = value => value.replace(/[!_%]/g, '!$&');
+			if (params.suggest === '1') {
+				const pattern = `%${escape(query)}%`;
+				filters.push(or(sql`${account.email} LIKE ${pattern} ESCAPE '!'`, sql`${account.name} LIKE ${pattern} ESCAPE '!'`));
+			} else {
+				for (const word of query.split(/\s+/).slice(0, 16)) {
+					const pattern = '%' + Array.from(word, escape).join('%') + '%';
+					filters.push(sql`${account.email} LIKE ${pattern} ESCAPE '!'`);
+				}
+			}
+		}
 		const rows = await orm(c).select().from(account).where(
 			and(
-				eq(account.userId, userId),
-				eq(account.isDel, isDel.NORMAL),
+				own, ...filters,
 					or(
 						lt(account.sort, lastSort),
 						and(
@@ -161,9 +182,7 @@ const accountService = {
 
 		const list = rows.slice(0, size);
 		const page = { list, more: rows.length > size };
-		if (!accountId && page.more) {
-			const own = and(eq(account.userId, userId), eq(account.isDel, isDel.NORMAL));
-			const focus = Number(params.focus);
+		if (!accountId && (page.more || filters.length) && params.suggest !== '1') {
 			const [counts, selected] = await Promise.all([
 				orm(c).select({ all: count(), temp: count(account.expireTime) }).from(account).where(own).get(),
 				focus && !list.some(item => item.accountId === focus)

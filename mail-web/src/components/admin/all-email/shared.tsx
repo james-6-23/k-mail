@@ -15,7 +15,7 @@ export type AdminEmail = EmailItem & {
 
 export interface AllEmailListResp {
   list: AdminEmail[]
-  total: number
+  total: number | null
   latestEmail?: { emailId: number; accountId: number; userId: number } | null
 }
 

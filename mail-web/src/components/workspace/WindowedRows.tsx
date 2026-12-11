@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 // 卡片高度受语言、容器宽度和附件影响。按块测量，离开视口时保留实际高度。
-function Block({ estimate, children }: { estimate: number; children: () => ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null)
+function Block({ estimate, columns, children }: { estimate: number; columns?: number; children: () => ReactNode }) {
+  const ref = useRef<HTMLElement | null>(null)
   const height = useRef(estimate)
   const [visible, setVisible] = useState(false)
   useLayoutEffect(() => {
@@ -22,24 +22,33 @@ function Block({ estimate, children }: { estimate: number; children: () => React
     observer.observe(ref.current!)
     return () => observer.disconnect()
   }, [visible])
-  return <div ref={ref} style={visible ? undefined : { height: height.current }}>
+  if (columns) return <tbody ref={el => { ref.current = el }} className="divide-y divide-line">
+    {visible ? children() : <tr aria-hidden><td colSpan={columns} style={{ height: height.current }} /></tr>}
+  </tbody>
+  return <div ref={el => { ref.current = el }} style={visible ? undefined : { height: height.current }}>
     {visible ? children() : null}
   </div>
 }
 
-export function WindowedRows<T>({ items, estimate, gap, children }: {
+export function WindowedRows<T>({ items, estimate, gap, columns, children }: {
   items: T[]
   estimate: number
   gap?: string
+  columns?: number
   children: (item: T, index: number) => ReactNode
 }) {
-  if (items.length <= 60) return <>{items.map(children)}</>
+  if (items.length <= 60) return columns
+    ? <tbody className="divide-y divide-line">{items.map(children)}</tbody>
+    : <>{items.map(children)}</>
   const blocks = []
   for (let start = 0; start < items.length; start += 20) {
     const rows = items.slice(start, start + 20)
     blocks.push(
-      <Block key={start} estimate={estimate * rows.length}>
-        {() => <div className={gap}>{rows.map((row, i) => children(row, start + i))}</div>}
+      <Block key={start} estimate={estimate * rows.length} columns={columns}>
+        {() => {
+          const nodes = rows.map((row, i) => children(row, start + i))
+          return columns ? nodes : <div className={gap}>{nodes}</div>
+        }}
       </Block>
     )
   }

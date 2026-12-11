@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react'
 import { api, type EmailItem } from '@/lib/api'
 import { createRealtimeClient } from '@/lib/ws'
+import { shareRealtime } from '@/lib/tab-sync'
 
 interface Scope {
+  userId: number
   key: string
   accountId: number
   unified: boolean
@@ -97,7 +99,7 @@ export function useRealtimeMail(enabled: boolean, scope: Scope, setConnected: (c
       }
     }
 
-    client.start({
+    const stop = shareRealtime(`user:${scope.userId}`, {
       enabled,
       onStatusChange: setConnected,
       onResume: schedule,
@@ -107,14 +109,17 @@ export function useRealtimeMail(enabled: boolean, scope: Scope, setConnected: (c
         hintedId = Math.max(hintedId, Number(event.emailId) || 0)
         schedule()
       },
+    }, options => {
+      client.start(options)
+      return client.stop
     })
     return () => {
       stopped = true
       delayed.current = null
       window.clearTimeout(timer)
       controller.abort()
-      client.stop()
+      stop()
     }
-  }, [enabled, setConnected])
+  }, [enabled, setConnected, scope.userId])
   return current
 }

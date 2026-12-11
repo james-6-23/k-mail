@@ -2,11 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api, type AccountItem } from '@/lib/api'
 
-export function useMailboxes(primary: AccountItem, activeId: number, enabled: boolean, needDirectory: boolean) {
+export function useMailboxes(primary: AccountItem, activeId: number, enabled: boolean, kind: string, search: string) {
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), search.trim() ? 240 : 0)
+    return () => window.clearTimeout(timer)
+  }, [search])
   const [accounts, setAccounts] = useState([primary])
   const [accountsLoaded, setAccountsLoaded] = useState(false)
   const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [selectAll, setSelectAll] = useState(false)
   const [failed, setFailed] = useState(false)
   const [remaining, setRemaining] = useState({ all: 0, temp: 0 })
   const pendingAccountDeletesRef = useRef(new Map<number, { acc: AccountItem; index: number }>())
@@ -28,7 +34,7 @@ export function useMailboxes(primary: AccountItem, activeId: number, enabled: bo
     setBusy(true)
     setFailed(false)
     try {
-      const page = await api.getAccounts(append ? cursor.current : null, focus.current, controller.signal)
+      const page = await api.getAccounts(append ? cursor.current : null, focus.current, controller.signal, { kind, q: query })
       if (controller.signal.aborted) return
       const { list, selected, counts } = page
       cursor.current = page.more ? list.at(-1)! : null
@@ -37,11 +43,13 @@ export function useMailboxes(primary: AccountItem, activeId: number, enabled: bo
       const temp = added.filter(a => a.expireTime).length
       setRemaining(prev => {
         const total = counts ?? prev
-        return page.more ? { all: Math.max(0, total.all - added.length), temp: Math.max(0, total.temp - temp) } : { all: 0, temp: 0 }
+        return page.more || query || kind !== 'all'
+          ? { all: Math.max(0, total.all - added.length), temp: Math.max(0, total.temp - temp) }
+          : { all: 0, temp: 0 }
       })
       const visible = added.filter(a => !pendingAccountDeletesRef.current.has(a.accountId))
       setAccounts(prev => {
-        if (!append) return visible.length ? visible : [primary]
+        if (!append) return visible.length || counts ? visible : [primary]
         const known = new Set(prev.map(a => a.accountId))
         return [...prev, ...visible.filter(a => !known.has(a.accountId))]
       })
@@ -58,18 +66,36 @@ export function useMailboxes(primary: AccountItem, activeId: number, enabled: bo
         setBusy(false)
       }
     }
-  }, [enabled, primary])
+  }, [enabled, primary, kind, query])
 
   useEffect(() => {
+    setSelectAll(false)
     void loadAccounts()
     return () => request.current?.abort()
   }, [loadAccounts])
 
-  // 默认只拉第一页。跨页模糊检索、批量操作、撰写邮件才需要完整目录。
+  // “全选”是唯一需要主动翻完匹配页的操作，可在加载过程中取消。
   useEffect(() => {
-    if (needDirectory && more && !busy && !failed) void loadAccounts(true)
-  }, [needDirectory, more, busy, failed, loadAccounts])
+    if (selectAll && more && !busy && !failed && query === search.trim()) void loadAccounts(true)
+  }, [selectAll, more, busy, failed, query, search, loadAccounts])
 
-  return { accounts, setAccounts, accountsLoaded, loadAccounts, pendingAccountDeletesRef,
-    remaining, more, busy, failed, retry: () => loadAccounts(Boolean(cursor.current)) }
+  // 从草稿、回复、地址栏或远程发件人选择器定位未加载的邮箱。
+  const [resolved, setResolved] = useState<number | null>(null)
+  const missing = enabled && accountsLoaded && activeId !== primary.accountId && !accounts.some(a => a.accountId === activeId)
+  useEffect(() => {
+    if (!missing || busy || activeId === resolved) return
+    const controller = new AbortController()
+    void api.getAccounts(null, activeId, controller.signal, { lookup: 1 }).then(page => {
+      if (controller.signal.aborted) return
+      if (page.list[0]) {
+        const item = page.list[0]
+        setAccounts(prev => prev.some(a => a.accountId === activeId) ? prev : [...prev, item])
+        setRemaining(prev => ({ all: Math.max(0, prev.all - 1), temp: Math.max(0, prev.temp - Number(Boolean(item.expireTime))) }))
+      } else setResolved(activeId)
+    }).catch(() => { if (!controller.signal.aborted) setResolved(activeId) })
+    return () => controller.abort()
+  }, [activeId, resolved, missing, busy])
+
+  return { accounts, setAccounts, accountsLoaded, loadAccounts, pendingAccountDeletesRef, selectAll, setSelectAll,
+    restoring: missing && activeId !== resolved, remaining, more, busy, failed, retry: () => loadAccounts(Boolean(cursor.current)) }
 }

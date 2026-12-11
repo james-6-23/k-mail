@@ -84,8 +84,8 @@ app.post('/setting/subWorkerRefresh', async (c) => {
 });
 
 app.post('/setting/subWorkerSync', async (c) => {
-	const { id } = await c.req.json().catch(() => ({}));
-	return c.json(result.ok(await subWorkerService.syncNow(c, id)));
+	const { id, retry } = await c.req.json().catch(() => ({}));
+	return c.json(result.ok(await subWorkerService.syncNow(c, id, retry === true)));
 });
 
 app.delete('/setting/subWorkerDelete', async (c) => {

@@ -7,7 +7,7 @@ import subWorkerService from '../service/sub-worker-service';
 
 app.get('/email/list', async (c) => {
 	// 打开收件箱（第一页）时顺手从收信子服务器拉一次新邮件，拉到后通过 WebSocket 推给页面
-	if (!Number(c.req.query('emailId')) && !Number(c.req.query('type')) && !c.req.query('text')
+	if (!Number(c.req.query('emailId')) && !Number(c.req.query('type')) && !c.req.query('text') && !c.req.query('quick')
 		&& !c.req.query('senderDomain') && !c.req.query('senderName')) await subWorkerService.syncInBackground(c);
 	const data = await emailService.list(c, c.req.query(), userContext.getUserId(c));
 	return c.json(result.ok(data));

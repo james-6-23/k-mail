@@ -88,6 +88,20 @@ function AppShell() {
   useEffect(() => {
     setUnauthorizedHandler(() => setUser(null))
     void bootstrap()
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea !== localStorage || (event.key !== 'token' && event.key !== null)) return
+      setUser(null)
+      void bootstrap()
+    }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void bootstrap()
+    }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('pageshow', onPageShow)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('pageshow', onPageShow)
+    }
   }, [bootstrap])
 
   const noticePendingRef = useRef(false)

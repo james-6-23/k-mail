@@ -2,6 +2,7 @@ import orm from '../entity/orm';
 import email from '../entity/email';
 import { emailListColumns, emailBriefColumns } from '../lib/email-list-columns';
 import { summaryColumns, summarize, listText } from './mail-summary';
+import { mailSearch } from './mail-search';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
 import { and, desc, eq, gt, inArray, notInArray, lt, count, asc, sql, ne, or, like, lte, gte } from 'drizzle-orm';
 import { star } from '../entity/star';
@@ -97,6 +98,7 @@ const emailService = {
 			allReceive = accountRow.allReceive;
 		}
 
+		const extra = mailSearch(searchType === 'advanced' ? text : '', params.quick);
 		const filters = this.emailListFilters({
 			userId,
 			accountId,
@@ -113,9 +115,10 @@ const emailService = {
 			senderDomain,
 		});
 		const summary = Number(params.summary) === 1;
+		filters.push(...extra);
 		const columns = summary ? summaryColumns : full ? emailListColumns : emailBriefColumns;
 		const latestFromList = summary && !timeSort && !emailId && !text && !startDate && !endDate
-			&& !senderName && !senderDomain && unreadFilter === null;
+			&& !senderName && !senderDomain && unreadFilter === null && !extra.length;
 
 		const query = orm(c)
 			.select({
@@ -142,7 +145,11 @@ const emailService = {
 			query.orderBy(desc(email.emailId));
 		}
 
+		// 新版首页一次已取完时，直接从结果统计，避免再读同一批数据两次。
+		const canCountPage = summary && !skipMeta && !emailId && unreadFilter === null;
 		const listQuery = query.limit(size).all();
+		const firstPage = canCountPage ? await listQuery : null;
+		const complete = firstPage && firstPage.length < size;
 
 		let totalQuery = null;
 		let unreadQuery = null;
@@ -163,7 +170,16 @@ const emailService = {
 				senderDomain,
 			});
 
-			totalQuery = orm(c).select({ total: count() }).from(email)
+			countFilters.push(...extra);
+			// 复杂搜索合并统计，避免重复扫描正文。普通列表保留覆盖索引与未读部分索引。
+			const combined = extra.length > 0 && type === emailConst.type.RECEIVE;
+			totalQuery = complete ? {
+				total: firstPage.length,
+				unreadTotal: type === emailConst.type.RECEIVE ? firstPage.filter(row => row.unread === 0).length : 0
+			} : orm(c).select({
+				total: count(),
+				...(combined ? { unreadTotal: sql`count(*) FILTER (WHERE ${email.unread} = 0)`.as('unread_total') } : {})
+			}).from(email)
 				.innerJoin(
 					account,
 					eq(account.accountId, email.accountId)
@@ -171,7 +187,7 @@ const emailService = {
 				.where(and(...countFilters))
 				.get();
 
-			if (type === emailConst.type.RECEIVE) {
+			if (!complete && !combined && type === emailConst.type.RECEIVE) {
 				unreadQuery = orm(c).select({ total: count() }).from(email)
 					.innerJoin(
 						account,
@@ -225,7 +241,7 @@ const emailService = {
 			}
 		}
 
-		return { list, total: totalRow.total, unreadTotal: unreadRow ? unreadRow.total : 0, latestEmail };
+		return { list, total: totalRow.total, unreadTotal: unreadRow?.total ?? totalRow.unreadTotal ?? 0, latestEmail };
 	},
 
 	toListText: listText,
@@ -1425,9 +1441,12 @@ const emailService = {
 		full = full === 1;
 
 		const filters = this.allEmailListFilters({ emailId, name, subject, accountEmail, userEmail, type, timeSort, text, searchType, startDate, endDate });
+		if (params.detailId) filters.push(eq(email.emailId, Number(params.detailId)));
 		const countFilters = this.allEmailListFilters({ emailId, name, subject, accountEmail, userEmail, type, timeSort, text, searchType, startDate, endDate, withCursor: false });
 		const searchUser = Boolean(text?.trim() && searchType === 'user');
-		const columns = full ? emailListColumns : emailBriefColumns;
+		const summary = Number(params.summary) === 1;
+		const skipMeta = Number(params.skipMeta) === 1;
+		const columns = summary ? summaryColumns : full ? emailListColumns : emailBriefColumns;
 
 		const listWhere = and(...filters);
 		const countWhere = and(...countFilters);
@@ -1452,8 +1471,9 @@ const emailService = {
 		}
 
 		const listQuery = query.limit(size).all();
-		const totalQuery = queryCount.get();
-		const latestEmailQuery = orm(c).select({
+		const totalQuery = skipMeta ? null : queryCount.get();
+		// 后台新版列表的增量游标由当前第一页首行确定；筛选页无需补拉。
+		const latestEmailQuery = skipMeta || (summary && !timeSort) ? null : orm(c).select({
 			emailId: email.emailId,
 			accountId: email.accountId,
 			userId: email.userId,
@@ -1463,7 +1483,9 @@ const emailService = {
 
 		let [list, totalRow, latestEmail] = await Promise.all([listQuery, totalQuery, latestEmailQuery]);
 
-		if (full) {
+		if (summary) {
+			summarize(list);
+		} else if (full) {
 			await this.emailAddAtt(c, list);
 			for (const item of list) {
 				item.listText = this.toListText(item);
@@ -1472,6 +1494,11 @@ const emailService = {
 			this.applyListText(list);
 		}
 
+		if (skipMeta) return { list, total: null, latestEmail: null };
+		if (summary && !timeSort && list.length) {
+			const { emailId, accountId, userId } = list[0];
+			latestEmail = { emailId, accountId, userId };
+		}
 		if (!latestEmail) {
 			latestEmail = {
 				emailId: 0,
@@ -1487,7 +1514,8 @@ const emailService = {
 
 		const { emailId } = params;
 
-		let list = await orm(c).select({ ...emailListColumns, userEmail: user.email }).from(email)
+		const summary = Number(params.summary) === 1;
+		let list = await orm(c).select({ ...(summary ? summaryColumns : emailListColumns), userEmail: user.email }).from(email)
 			.leftJoin(user, eq(email.userId, user.userId))
 			.where(
 				and(
@@ -1495,9 +1523,10 @@ const emailService = {
 					eq(email.type, emailConst.type.RECEIVE),
 					ne(email.status, emailConst.status.SAVING)
 				))
-			.orderBy(desc(email.emailId))
+			.orderBy(Number(params.forward) === 1 ? asc(email.emailId) : desc(email.emailId))
 			.limit(50);
 
+		if (summary) return summarize(list);
 		await this.emailAddAtt(c, list);
 		for (const item of list) {
 			item.listText = this.toListText(item);
@@ -1632,7 +1661,9 @@ const emailService = {
 
 	async read(c, params, userId) {
 		const { emailIds } = params;
-		await orm(c).update(email).set({ unread: emailConst.unread.READ }).where(and(eq(email.userId, userId), inArray(email.emailId, emailIds)));
+		await orm(c).update(email).set({ unread: emailConst.unread.READ }).where(and(
+			eq(email.userId, userId), eq(email.unread, emailConst.unread.UNREAD), inArray(email.emailId, emailIds)
+		));
 	}
 };
 
