@@ -80,8 +80,8 @@ export const SEARCH_ENTRIES: SearchEntry[] = [
   oauth('github', 'GitHub'),
   oauth('linuxdo', 'LinuxDo'),
 
-  { id: 'version', section: 'about', group: 'versionUpdate', label: 'currentVersion', keywords: 'version 版本' },
-  { id: 'checkUpdate', section: 'about', group: 'versionUpdate', label: 'checkUpdate', keywords: 'update release changelog 更新 发布' },
+  { id: 'version', section: 'about', group: 'versionUpdate', label: 'currentVersion', keywords: 'version deploy commit build 版本 部署 提交 构建' },
+  { id: 'checkUpdate', section: 'about', group: 'versionUpdate', label: 'checkUpdate', keywords: 'update upstream commit github changelog 更新 上游 提交' },
   { id: 'runtime-d1', section: 'about', group: 'runtimeEnv', label: 'runtimeD1', hint: 'runtimeD1Hint', keywords: 'database d1 binding 绑定' },
   { id: 'runtime-kv', section: 'about', group: 'runtimeEnv', label: 'runtimeKv', hint: 'runtimeKvHint', keywords: 'kv binding 绑定' },
   { id: 'runtime-r2', section: 'about', group: 'runtimeEnv', label: 'runtimeR2', hint: 'runtimeR2Hint', keywords: 'r2 bucket binding 绑定' },

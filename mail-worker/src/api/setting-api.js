@@ -4,6 +4,7 @@ import settingService from '../service/setting-service';
 import userContext from "../security/user-context";
 import mailDomainService from '../service/mail-domain-service';
 import subWorkerService from '../service/sub-worker-service';
+import upstreamService from '../service/upstream-service';
 
 app.put('/setting/set', async (c) => {
 	await settingService.set(c, await c.req.json());
@@ -90,4 +91,9 @@ app.post('/setting/subWorkerSync', async (c) => {
 app.delete('/setting/subWorkerDelete', async (c) => {
 	await subWorkerService.remove(c, c.req.query('id'));
 	return c.json(result.ok());
+});
+
+// 检查更新：Worker 代查上游仓库最近的提交并缓存，后台拿它和当前部署的提交比较
+app.get('/setting/upstreamCommits', async (c) => {
+	return c.json(result.ok(await upstreamService.commits(c, c.req.query('force') === '1')));
 });

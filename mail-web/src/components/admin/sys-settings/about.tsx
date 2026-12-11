@@ -9,70 +9,83 @@ import { Badge } from '../kit'
 import { fmt, type Tt } from './dict'
 import { SysRow, type SettingData } from './shared'
 
-export const CURRENT_VERSION = 'v3.6.1'
 export const GITHUB_REPO = 'james-6-23/k-mail'
 export const GITHUB_URL = `https://github.com/${GITHUB_REPO}`
 
 /* ------------------------------------------------------------------ */
-/* 版本检查                                                            */
+/* 检查更新：当前部署的提交 vs 上游仓库 main 分支的最新提交               */
 /* ------------------------------------------------------------------ */
 
-export interface ReleaseInfo {
-  tag: string
-  name: string
+/** 构建时注入的部署信息（见 vite.config.ts） */
+export const DEPLOY = __BUILD_INFO__
+export const DEPLOY_SHORT = DEPLOY.sha ? DEPLOY.sha.slice(0, 7) : 'dev'
+
+export interface UpstreamCommit {
+  sha: string
+  title: string
+  message: string
+  time: string
   url: string
-  body: string
-  publishedAt: string
 }
 
-export type ReleaseState =
+export type UpdateState =
   | { status: 'checking' }
-  | { status: 'latest' | 'update'; release: ReleaseInfo; checkedAt: number }
-  | { status: 'none'; checkedAt: number }
-  | { status: 'error'; reason: 'rateLimit' | 'network'; resetAt?: number }
+  | { status: 'error' }
+  | {
+      status: 'ok'
+      commits: UpstreamCommit[]
+      checkedAt: number
+      /** latest：已是最新；behind：落后；diverged：部署的提交不在上游；unknown：不知道部署的是哪个提交 */
+      relation: 'latest' | 'behind' | 'diverged' | 'unknown'
+      /** 落后的提交数；null 表示超出了能查到的范围 */
+      behind: number | null
+    }
 
-const RELEASE_CACHE_KEY = 'kmail:sys-latest-release'
-const RELEASE_CACHE_TTL = 30 * 60 * 1000
+// 浏览器端再缓存 10 分钟：服务端已缓存 30 分钟，这里只是减少打开设置页时的请求
+const UPSTREAM_CACHE_KEY = 'kmail:sys-upstream-commits:v1'
+const UPSTREAM_CACHE_TTL = 10 * 60 * 1000
 
-function parseVersion(v: string) {
-  const m = v.trim().replace(/^v/i, '').match(/^\d+(?:\.\d+)*/)
-  return m ? m[0].split('.').map(Number) : null
-}
+type CachedUpstream = { at: number; commits: UpstreamCommit[] }
 
-/** a > b 返回正数；无法解析时退化为字符串比较（不同即视为有更新） */
-export function compareVersion(a: string, b: string) {
-  const pa = parseVersion(a)
-  const pb = parseVersion(b)
-  if (!pa || !pb) return a === b ? 0 : 1
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0)
-    if (d !== 0) return d
-  }
-  return 0
-}
-
-type CachedRelease = { at: number; release: ReleaseInfo | null }
-
-function readCache(): CachedRelease | null {
+function readCache(): CachedUpstream | null {
   try {
-    const raw = sessionStorage.getItem(RELEASE_CACHE_KEY)
+    const raw = localStorage.getItem(UPSTREAM_CACHE_KEY)
     if (!raw) return null
-    const data = JSON.parse(raw) as CachedRelease
-    return Date.now() - data.at < RELEASE_CACHE_TTL ? data : null
+    const data = JSON.parse(raw) as CachedUpstream
+    return Date.now() - data.at < UPSTREAM_CACHE_TTL ? data : null
   } catch {
     return null
   }
 }
 
-function toState(cached: CachedRelease): ReleaseState {
-  if (!cached.release) return { status: 'none', checkedAt: cached.at }
-  const newer = compareVersion(cached.release.tag, CURRENT_VERSION) > 0
-  return { status: newer ? 'update' : 'latest', release: cached.release, checkedAt: cached.at }
+function writeCache(cached: CachedUpstream) {
+  try {
+    localStorage.setItem(UPSTREAM_CACHE_KEY, JSON.stringify(cached))
+  } catch {
+    /* 隐私模式等无法写入时忽略 */
+  }
 }
 
-/** 读取 GitHub 最新 Release；结果在会话内缓存 30 分钟，避免触发匿名接口限流 */
-export function useLatestRelease() {
-  const [state, setState] = useState<ReleaseState>(() => {
+const sameCommit = (a: string, b: string) => Boolean(a && b) && (a.startsWith(b) || b.startsWith(a))
+
+function toState({ at, commits }: CachedUpstream): UpdateState {
+  const base = { status: 'ok' as const, commits, checkedAt: at }
+  if (!DEPLOY.sha) return { ...base, relation: 'unknown', behind: null }
+  const idx = commits.findIndex((c) => sameCommit(c.sha, DEPLOY.sha))
+  if (idx === 0) return { ...base, relation: 'latest', behind: 0 }
+  if (idx > 0) return { ...base, relation: 'behind', behind: idx }
+  // 不在最近的提交里：比上游最早那条还旧就是落后很多，否则是 Fork 自己的提交
+  const oldest = commits[commits.length - 1]
+  const deployedAt = Date.parse(DEPLOY.commitTime)
+  if (oldest && deployedAt && deployedAt < Date.parse(oldest.time)) {
+    return { ...base, relation: 'behind', behind: null }
+  }
+  return { ...base, relation: 'diverged', behind: null }
+}
+
+/** 读取上游仓库最近的提交：由 Worker 代查并缓存，浏览器不直连 GitHub */
+export function useUpstreamUpdate(enabled = true) {
+  const [state, setState] = useState<UpdateState>(() => {
     const cached = readCache()
     return cached ? toState(cached) : { status: 'checking' }
   })
@@ -89,42 +102,26 @@ export function useLatestRelease() {
     const id = ++reqId.current
     setState({ status: 'checking' })
     try {
-      const resp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
-      })
+      const res = await http.get<{ ok: boolean; commits: UpstreamCommit[]; checkedAt: number }>(
+        '/setting/upstreamCommits',
+        force ? { force: 1 } : undefined
+      )
       if (id !== reqId.current) return
-      if (resp.status === 404) {
-        const cached = { at: Date.now(), release: null }
-        sessionStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify(cached))
-        setState(toState(cached))
+      if (!res.ok || !res.commits?.length) {
+        setState({ status: 'error' })
         return
       }
-      if (resp.status === 403 || resp.status === 429) {
-        const reset = Number(resp.headers.get('x-ratelimit-reset'))
-        setState({ status: 'error', reason: 'rateLimit', resetAt: reset ? reset * 1000 : undefined })
-        return
-      }
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-      const data = await resp.json()
-      if (id !== reqId.current) return
-      const release: ReleaseInfo = {
-        tag: String(data.tag_name || data.name || ''),
-        name: String(data.name || data.tag_name || ''),
-        url: String(data.html_url || `${GITHUB_URL}/releases`),
-        body: String(data.body || ''),
-        publishedAt: String(data.published_at || ''),
-      }
-      const cached = { at: Date.now(), release }
-      sessionStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify(cached))
+      const cached = { at: res.checkedAt || Date.now(), commits: res.commits }
+      writeCache(cached)
       setState(toState(cached))
     } catch {
-      if (id === reqId.current) setState({ status: 'error', reason: 'network' })
+      if (id === reqId.current) setState({ status: 'error' })
     }
   }, [])
 
   useEffect(() => {
-    void check()
-  }, [check])
+    if (enabled) void check()
+  }, [check, enabled])
 
   return { state, check }
 }
@@ -136,55 +133,37 @@ function fmtTime(ts: number, lang: Lang) {
   })
 }
 
-function fmtDate(iso: string, lang: Lang) {
+function fmtDateTime(iso: string, lang: Lang) {
   const d = new Date(iso)
   if (isNaN(d.getTime())) return ''
-  return d.toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en-US', {
+  return d.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
   })
 }
 
-/** 极简 Markdown 渲染：标题加粗、列表转圆点、去掉链接 / 强调语法 */
-function ReleaseNotes({ body, tt }: { body: string; tt: Tt }) {
-  const lines = body.replace(/\r\n/g, '\n').split('\n')
-  if (!body.trim()) return <div className="text-xs text-fg-3">{tt('emptyNotes')}</div>
-  const clean = (s: string) =>
-    s
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/(\*\*|__)(.+?)\1/g, '$2')
-      .replace(/`([^`]+)`/g, '$1')
+function CommitList({ commits, lang }: { commits: UpstreamCommit[]; lang: Lang }) {
   return (
-    <div className="space-y-1 text-[12.5px] leading-relaxed text-fg-2">
-      {lines.map((raw, i) => {
-        const line = raw.trimEnd()
-        if (!line.trim()) return <div key={i} className="h-1.5" />
-        const heading = line.match(/^#{1,6}\s+(.*)$/)
-        if (heading) {
-          return (
-            <div key={i} className="pt-1 text-[13px] font-semibold text-fg">
-              {clean(heading[1])}
-            </div>
-          )
-        }
-        const bullet = line.match(/^(\s*)[-*+]\s+(.*)$/)
-        if (bullet) {
-          return (
-            <div key={i} className="flex gap-2" style={{ paddingLeft: Math.min(bullet[1].length, 8) * 6 }}>
-              <span className="mt-[0.6em] h-1 w-1 shrink-0 rounded-full bg-fg-3" />
-              <span className="min-w-0 break-words">{clean(bullet[2])}</span>
-            </div>
-          )
-        }
-        return (
-          <div key={i} className="break-words">
-            {clean(line)}
-          </div>
-        )
-      })}
-    </div>
+    <ul className="divide-y divide-line">
+      {commits.map((c) => (
+        <li key={c.sha}>
+          <a
+            href={c.url}
+            target="_blank"
+            rel="noreferrer"
+            title={c.message || c.title}
+            className="flex items-baseline gap-2.5 px-3.5 py-2 text-[12.5px] transition-colors hover:bg-surface-2"
+          >
+            <span className="shrink-0 font-mono text-[11.5px] text-accent-ink">{c.sha.slice(0, 7)}</span>
+            <span className="min-w-0 flex-1 truncate text-fg-2">{c.title}</span>
+            <span className="hidden shrink-0 text-[11.5px] text-fg-3 sm:inline">{fmtDateTime(c.time, lang)}</span>
+          </a>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -194,72 +173,78 @@ export function UpdateRows({
   tt,
   lang,
 }: {
-  state: ReleaseState
+  state: UpdateState
   onCheck: () => void
   tt: Tt
   lang: Lang
 }) {
-  const [notesOpen, setNotesOpen] = useState(false)
-  const hasUpdate = state.status === 'update'
-  const release = state.status === 'latest' || state.status === 'update' ? state.release : null
+  const [listOpen, setListOpen] = useState(false)
+  const ok = state.status === 'ok' ? state : null
+  const latest = ok?.commits[0]
+  const hasUpdate = ok?.relation === 'behind'
 
   let statusNode: ReactNode
-  switch (state.status) {
-    case 'checking':
-      statusNode = tt('checking')
-      break
-    case 'latest':
+  if (state.status === 'checking') {
+    statusNode = fmt(tt('checking'), { repo: GITHUB_REPO })
+  } else if (state.status === 'error') {
+    statusNode = <span className="text-amber-600 dark:text-amber-400">{tt('checkFailed')}</span>
+  } else {
+    const latestAt = latest ? fmt(tt('upstreamLatest'), { time: fmtDateTime(latest.time, lang) }) : ''
+    const checked = fmt(tt('checkedAt'), { time: fmtTime(state.checkedAt, lang) })
+    if (state.relation === 'latest') {
       statusNode = (
         <span className="text-emerald-600 dark:text-emerald-400">
           {tt('upToDate')}
-          <span className="text-fg-3"> · {fmt(tt('checkedAt'), { time: fmtTime(state.checkedAt, lang) })}</span>
+          <span className="text-fg-3"> · {checked}</span>
         </span>
       )
-      break
-    case 'update':
+    } else if (state.relation === 'behind') {
       statusNode = (
         <span className="font-medium text-accent-ink">
-          {fmt(tt('newVersion'), { v: state.release.tag })}
-          {state.release.publishedAt && (
-            <span className="font-normal text-fg-3">
-              {' · '}
-              {fmt(tt('publishedAt'), { date: fmtDate(state.release.publishedAt, lang) })}
-            </span>
-          )}
+          {state.behind !== null
+            ? fmt(tt('behindBy'), { n: state.behind })
+            : fmt(tt('behindMany'), { n: state.commits.length })}
+          <span className="font-normal text-fg-3"> · {latestAt}</span>
         </span>
       )
-      break
-    case 'none':
+    } else {
       statusNode = (
         <>
-          {tt('noRelease')}
-          <span> · {fmt(tt('checkedAt'), { time: fmtTime(state.checkedAt, lang) })}</span>
+          {state.relation === 'diverged' && <span className="text-amber-600 dark:text-amber-400">{tt('diverged')} · </span>}
+          {latestAt}
+          <span> · {checked}</span>
         </>
       )
-      break
-    case 'error':
-      statusNode = (
-        <span className="text-amber-600 dark:text-amber-400">
-          {state.reason === 'rateLimit'
-            ? state.resetAt
-              ? fmt(tt('rateLimitedUntil'), { time: fmtTime(state.resetAt, lang) })
-              : tt('rateLimited')
-            : tt('checkFailed')}
-        </span>
-      )
-      break
+    }
   }
+
+  // 落后时列出新提交；其他情况列出最近几条，方便看上游在改什么
+  const listed = ok
+    ? ok.relation === 'behind'
+      ? ok.commits.slice(0, ok.behind ?? ok.commits.length)
+      : ok.relation === 'latest'
+        ? []
+        : ok.commits.slice(0, 5)
+    : []
+
+  const deployHint = DEPLOY.sha
+    ? fmt(tt(DEPLOY.commitTime ? 'deployHint' : 'deployHintNoCommit'), {
+        sha: DEPLOY_SHORT,
+        commit: fmtDateTime(DEPLOY.commitTime, lang),
+        build: fmtDateTime(DEPLOY.buildTime, lang),
+      })
+    : tt('deployUnknown')
 
   return (
     <>
-      <SysRow id="version" label={tt('currentVersion')} hint={fmt(tt('currentVersionHint'), { repo: GITHUB_REPO })}>
+      <SysRow id="version" label={tt('currentVersion')} hint={deployHint}>
         <a
-          href={`${GITHUB_URL}/releases`}
+          href={DEPLOY.sha ? `${GITHUB_URL}/commit/${DEPLOY.sha}` : `${GITHUB_URL}/commits/main`}
           target="_blank"
           rel="noreferrer"
           className="inline-flex items-center gap-2 font-mono text-[13px] font-medium text-fg-2 hover:text-accent"
         >
-          {CURRENT_VERSION}
+          {DEPLOY_SHORT}
           {hasUpdate && <Badge tone="red">{tt('hasUpdate')}</Badge>}
           <ExternalLink className="h-3.5 w-3.5" />
         </a>
@@ -269,22 +254,20 @@ export function UpdateRows({
         label={tt('checkUpdate')}
         hint={<span aria-live="polite">{statusNode}</span>}
         extra={
-          release && (
+          listed.length > 0 && (
             <div>
               <button
                 type="button"
-                onClick={() => setNotesOpen((v) => !v)}
-                aria-expanded={notesOpen}
+                onClick={() => setListOpen((v) => !v)}
+                aria-expanded={listOpen}
                 className="inline-flex items-center gap-1 text-xs font-medium text-fg-2 transition-colors hover:text-fg cursor-pointer"
               >
-                <ChevronDown
-                  className={cn('h-3.5 w-3.5 transition-transform duration-200', notesOpen && 'rotate-180')}
-                />
-                {notesOpen ? tt('hideNotes') : tt('showNotes')}
-                <span className="font-mono text-fg-3">· {release.name || release.tag}</span>
+                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform duration-200', listOpen && 'rotate-180')} />
+                {listOpen ? tt('hideCommits') : hasUpdate ? tt('showCommits') : tt('showRecentCommits')}
+                <span className="font-mono text-fg-3">· {listed.length}</span>
               </button>
               <AnimatePresence initial={false}>
-                {notesOpen && (
+                {listOpen && (
                   <motion.div
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: 'auto', opacity: 1 }}
@@ -292,8 +275,8 @@ export function UpdateRows({
                     transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                     className="overflow-hidden"
                   >
-                    <div className="mt-2.5 max-h-80 overflow-y-auto rounded-xl border border-line bg-surface-2/60 px-4 py-3">
-                      <ReleaseNotes body={release.body} tt={tt} />
+                    <div className="mt-2.5 max-h-80 overflow-y-auto rounded-xl border border-line bg-surface-2/60">
+                      <CommitList commits={listed} lang={lang} />
                     </div>
                   </motion.div>
                 )}
@@ -302,11 +285,19 @@ export function UpdateRows({
           )
         }
       >
-        {hasUpdate && release && (
-          <a href={release.url} target="_blank" rel="noreferrer">
+        {ok && ok.relation !== 'latest' && (
+          <a
+            href={
+              hasUpdate && DEPLOY.sha
+                ? `${GITHUB_URL}/compare/${DEPLOY.sha}...main`
+                : `${GITHUB_URL}/commits/main`
+            }
+            target="_blank"
+            rel="noreferrer"
+          >
             <Button variant="soft" size="sm" tabIndex={-1}>
               <ExternalLink className="h-3.5 w-3.5" />
-              {tt('viewRelease')}
+              {hasUpdate ? tt('viewChanges') : tt('viewCommits')}
             </Button>
           </a>
         )}

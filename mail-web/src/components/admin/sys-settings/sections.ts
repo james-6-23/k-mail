@@ -123,7 +123,7 @@ export const SYS_SETTING_SECTIONS: readonly SysSettingSectionMeta[] = [
     squircleClass: 'bg-gradient-to-b from-[#94A3B8] to-[#475569]',
     label: { zh: '关于系统', en: 'About' },
     shortLabel: { zh: '关于系统', en: 'About' },
-    desc: { zh: '查看系统当前版本、检查更新以及访问开源社区与项目文档', en: 'Check current version, release updates, community channels, and docs' },
+    desc: { zh: '查看当前部署的提交、检查上游仓库的更新，以及访问开源社区与项目文档', en: 'See the deployed commit, check upstream updates, and visit the community and docs' },
   },
 ]
 
@@ -148,7 +148,7 @@ export const SYS_SUBGROUP_LABELS = {
     aiTranslate: '邮件翻译',
     translateCache: '翻译缓存',
     oauthProviders: '第三方单点登录提供商',
-    versionUpdate: '版本与更新',
+    versionUpdate: '部署与更新',
     runtimeEnv: '运行环境',
     aboutInfo: '开源社区与支持',
   },
@@ -171,7 +171,7 @@ export const SYS_SUBGROUP_LABELS = {
     aiTranslate: 'Email Translation',
     translateCache: 'Translation Cache',
     oauthProviders: 'OAuth2 Identity Providers',
-    versionUpdate: 'Version & Updates',
+    versionUpdate: 'Deployment & Updates',
     runtimeEnv: 'Runtime Environment',
     aboutInfo: 'Community & Support',
   },

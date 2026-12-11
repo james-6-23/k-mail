@@ -58,12 +58,12 @@ import { SubWorkersPanel } from './sys-settings/sub-workers'
 import { PageOutline } from './sys-settings/PageOutline'
 import type { SearchEntry } from './sys-settings/search'
 import {
-  CURRENT_VERSION,
+  DEPLOY_SHORT,
   GITHUB_URL,
   RuntimeRows,
   UpdateRows,
-  useLatestRelease,
   useRuntimeInfo,
+  useUpstreamUpdate,
 } from './sys-settings/about'
 import {
   AutoCleanForm,
@@ -217,8 +217,8 @@ export default function SystemSettingsPage({
   const opacityTimer = useRef<number | undefined>(undefined)
   const [bgBroken, setBgBroken] = useState(false)
 
-  const { state: releaseState, check: checkRelease } = useLatestRelease()
-  const hasUpdate = releaseState.status === 'update'
+  const { state: updateState, check: checkUpdate } = useUpstreamUpdate(activeSection === 'about')
+  const hasUpdate = updateState.status === 'ok' && updateState.relation === 'behind'
   const runtime = useRuntimeInfo(activeSection === 'about' && Boolean(setting), setting)
 
   // 行内保存状态：saving → saved（1.5s 后淡出）
@@ -843,7 +843,7 @@ export default function SystemSettingsPage({
                 )}
                 {activeSection === 'about' && (
                   <Badge tone={hasUpdate ? 'red' : 'green'} className="px-2.5 py-1 font-mono text-xs">
-                    {CURRENT_VERSION}
+                    {DEPLOY_SHORT}
                   </Badge>
                 )}
                 <SettingsSearch
@@ -1332,8 +1332,8 @@ export default function SystemSettingsPage({
             <>
               <SettingGroup id="versionUpdate" title={sg.versionUpdate}>
                 <UpdateRows
-                  state={releaseState}
-                  onCheck={() => void checkRelease(true)}
+                  state={updateState}
+                  onCheck={() => void checkUpdate(true)}
                   tt={tt}
                   lang={lang}
                 />
