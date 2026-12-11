@@ -237,23 +237,69 @@ const PAGE_SIZE = 50
 const MAX_SELECT = 95
 const DEFAULT_SEARCH: SearchParams = { text: '', type: 'subject', status: 'all', startDate: '', endDate: '' }
 
+const SEARCH_TYPES: readonly SearchType[] = ['subject', 'sender', 'senderAddress', 'user', 'account']
+const MAIL_STATUSES: readonly MailStatus[] = ['all', 'receive', 'send', 'delete', 'noone']
+const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+interface HashFilters {
+  text: string
+  type: SearchType
+  status: MailStatus
+  /** 本地日期 YYYY-MM-DD */
+  from: string
+  to: string
+  timeSort: 0 | 1
+}
+
 /**
- * 读取其他页面跳转带来的初始筛选，如 #/all-email?sender=GitHub&date=2026-12-09&status=receive。
- * 文本筛选依次支持 sender（发件人）、senderAddress（发件地址）、account（邮箱地址）。
+ * 筛选条件保存在地址里，刷新后保留：#/all-email?q=GitHub&field=sender&status=receive&from=2026-12-01&to=2026-12-09&sort=1。
+ * 也兼容其他页面跳转用的旧写法：sender / senderAddress / account=关键字，date=某一天。
  */
-function readInitialFilters(): { text: string; type: SearchType; date: string; status: MailStatus } | null {
-  const query = window.location.hash.split('?')[1]
-  if (!query) return null
-  const params = new URLSearchParams(query)
-  const textTypes = ['sender', 'senderAddress', 'account'] as const
-  const type: SearchType = textTypes.find((key) => (params.get(key) || '').trim()) ?? 'subject'
-  const text = type === 'subject' ? '' : (params.get(type) || '').trim()
-  const rawDate = params.get('date') || ''
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : ''
-  const rawStatus = params.get('status')
-  const status: MailStatus = rawStatus === 'receive' || rawStatus === 'send' ? rawStatus : 'all'
-  if (!text && !date && status === 'all') return null
-  return { text, type, date, status }
+function readFiltersFromHash(): HashFilters {
+  const params = new URLSearchParams(window.location.hash.split('?')[1] || '')
+  const date = (key: string) => {
+    const value = params.get(key) || ''
+    return LOCAL_DATE_RE.test(value) ? value : ''
+  }
+  const rawField = params.get('field') as SearchType | null
+  let type: SearchType = rawField && SEARCH_TYPES.includes(rawField) ? rawField : 'subject'
+  let text = (params.get('q') || '').trim()
+  if (!text) {
+    const legacy = (['sender', 'senderAddress', 'account'] as const).find((key) => (params.get(key) || '').trim())
+    if (legacy) {
+      type = legacy
+      text = (params.get(legacy) || '').trim()
+    }
+  }
+  const rawStatus = params.get('status') as MailStatus | null
+  let from = date('from')
+  let to = date('to')
+  if (!from && !to) from = to = date('date')
+  if (from && to && to < from) to = ''
+  return {
+    text,
+    type,
+    status: rawStatus && MAIL_STATUSES.includes(rawStatus) ? rawStatus : 'all',
+    from,
+    to,
+    timeSort: params.get('sort') === '1' ? 1 : 0,
+  }
+}
+
+function writeFiltersToHash(f: HashFilters) {
+  const params = new URLSearchParams()
+  if (f.text) {
+    params.set('q', f.text)
+    if (f.type !== 'subject') params.set('field', f.type)
+  }
+  if (f.status !== 'all') params.set('status', f.status)
+  if (f.from) params.set('from', f.from)
+  if (f.to) params.set('to', f.to)
+  if (f.timeSort === 1) params.set('sort', '1')
+  const query = params.toString()
+  const hash = `#/all-email${query ? `?${query}` : ''}`
+  if (window.location.hash === hash) return
+  history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
 }
 
 export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) {
@@ -261,33 +307,34 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
   const { confirm, confirmElement } = useConfirm(lang)
   const canDelete = hasPerm('all-email:delete')
 
-  const [initial] = useState(readInitialFilters)
+  const [initial] = useState(readFiltersFromHash)
 
   // 已生效的筛选条件
-  const [search, setSearch] = useState<SearchParams>(() =>
-    initial
-      ? {
-          ...DEFAULT_SEARCH,
-          text: initial.text,
-          type: initial.type,
-          status: initial.status,
-          startDate: localDateToUtc(initial.date),
-          endDate: localDateToUtc(initial.date, true),
-        }
-      : DEFAULT_SEARCH
-  )
-  const [timeSort, setTimeSort] = useState<0 | 1>(0)
+  const [search, setSearch] = useState<SearchParams>(() => ({
+    text: initial.text,
+    type: initial.text ? initial.type : 'subject',
+    status: initial.status,
+    startDate: localDateToUtc(initial.from),
+    endDate: localDateToUtc(initial.to, true),
+  }))
+  const [timeSort, setTimeSort] = useState<0 | 1>(initial.timeSort)
   // 输入中的草稿
-  const [textDraft, setTextDraft] = useState(initial?.text ?? '')
-  const [typeDraft, setTypeDraft] = useState<SearchType>(initial?.type ?? 'subject')
-  const [startLocal, setStartLocal] = useState(initial?.date ?? '')
-  const [endLocal, setEndLocal] = useState(initial?.date ?? '')
+  const [textDraft, setTextDraft] = useState(initial.text)
+  const [typeDraft, setTypeDraft] = useState<SearchType>(initial.type)
+  const [startLocal, setStartLocal] = useState(initial.from)
+  const [endLocal, setEndLocal] = useState(initial.to)
 
-  // 读取后去掉 hash 中的参数，避免刷新时重复套用
+  // 已生效的筛选写回地址，刷新后保留
   useEffect(() => {
-    if (!initial) return
-    history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/all-email`)
-  }, [initial])
+    writeFiltersToHash({
+      text: search.text,
+      type: search.type,
+      status: search.status,
+      from: search.startDate ? startLocal : '',
+      to: search.endDate ? endLocal : '',
+      timeSort,
+    })
+  }, [search, startLocal, endLocal, timeSort])
 
   const [items, setItems] = useState<AdminEmail[]>([])
   const [total, setTotal] = useState(0)

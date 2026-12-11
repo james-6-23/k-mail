@@ -174,6 +174,42 @@ function readViewFromHash(): WorkspaceView {
   return isAdminView(raw) ? raw : 'mail'
 }
 
+const NAV_TABS: readonly NavTab[] = ['inbox', 'all', 'starred', 'sent', 'drafts']
+
+interface MailLocation {
+  box: number | null
+  tab: NavTab
+  mail: number | null
+}
+
+/** 邮箱工作台的位置写在地址里：#/?box=邮箱ID&tab=标签&mail=邮件ID，默认值省略 */
+function readMailLocationFromHash(): MailLocation {
+  if (readViewFromHash() !== 'mail') return { box: null, tab: 'inbox', mail: null }
+  const params = new URLSearchParams(window.location.hash.split('?')[1] || '')
+  const id = (key: string) => {
+    const n = Number(params.get(key))
+    return Number.isSafeInteger(n) && n > 0 ? n : null
+  }
+  const rawTab = params.get('tab') as NavTab | null
+  return {
+    box: id('box'),
+    tab: rawTab && NAV_TABS.includes(rawTab) ? rawTab : 'inbox',
+    mail: id('mail'),
+  }
+}
+
+/** 改写地址但不新增历史记录，刷新后回到同一个邮箱、标签和邮件 */
+function writeMailLocationToHash({ box, tab, mail }: MailLocation) {
+  const params = new URLSearchParams()
+  if (box) params.set('box', String(box))
+  if (tab !== 'inbox') params.set('tab', tab)
+  if (mail) params.set('mail', String(mail))
+  const query = params.toString()
+  const hash = query ? `#/?${query}` : ''
+  if (window.location.hash === hash) return
+  history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
+}
+
 export interface WorkspaceProps {
   config: WebsiteConfig
   user: UserInfo
@@ -250,7 +286,13 @@ export function Workspace({
   const canDeleteEmail = hasPerm('email:delete')
   const canSendEmail = hasPerm('email:send') && config.send === 0
 
-  const [tab, setTab] = useState<NavTab>('inbox')
+  // 刷新前所在的邮箱、标签和邮件；没有发信权限时不恢复到已发送 / 草稿箱
+  const [initialLocation] = useState<MailLocation>(() => {
+    const loc = readMailLocationFromHash()
+    if ((loc.tab === 'sent' || loc.tab === 'drafts') && !canSendEmail) return { ...loc, tab: 'inbox', mail: null }
+    return loc.tab === 'drafts' ? { ...loc, mail: null } : loc
+  })
+  const [tab, setTab] = useState<NavTab>(initialLocation.tab)
   const [quickFilter, setQuickFilter] = useState<MailQuickFilter>('all')
   // 发件人筛选只对选中它时的范围生效，切换邮箱 / 标签页后自动失效
   const [senderFilterState, setSenderFilterState] = useState<{
@@ -258,15 +300,21 @@ export function Workspace({
     value: SenderFilterValue
   } | null>(null)
   const [accounts, setAccounts] = useState<AccountItem[]>([user.account])
-  const [activeAccountId, setActiveAccountId] = useState<number>(user.account.accountId)
+  const [accountsLoaded, setAccountsLoaded] = useState(false)
+  const [activeAccountId, setActiveAccountId] = useState<number>(
+    initialLocation.box ?? user.account.accountId
+  )
   const [emails, setEmails] = useState<EmailItem[]>([])
   const emailsRef = useRef(emails)
   emailsRef.current = emails
-  const [selectedEmailId, setSelectedEmailId] = useState<number | null>(null)
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [selectedEmailId, setSelectedEmailId] = useState<number | null>(initialLocation.mail)
+  // 全部收件用抽屉显示详情，恢复到某封邮件时直接打开抽屉
+  const [drawerOpen, setDrawerOpen] = useState(
+    initialLocation.tab === 'all' && initialLocation.mail !== null
+  )
   const [loadingEmails, setLoadingEmails] = useState(false)
   // emails 里的数据属于哪个标签页；切换范围后，新数据到达前仍是上一个范围的
-  const [listTab, setListTab] = useState<NavTab>('inbox')
+  const [listTab, setListTab] = useState<NavTab>(initialLocation.tab)
   const [listPending, setListPending] = useState(true)
   const [listReady, setListReady] = useState(false)
   const [listSlow, setListSlow] = useState(false)
@@ -386,6 +434,9 @@ export function Workspace({
       user.account,
     [accounts, activeAccountId, user.account]
   )
+  // 刷新后要回到的邮箱还在加载：先别按默认邮箱加载列表、改写地址
+  const restoringAccount =
+    !accountsLoaded && !accounts.some((a) => a.accountId === activeAccountId)
 
   const filteredEmails = useMemo(() => {
     if (quickFilter === 'all') return emails
@@ -458,8 +509,9 @@ export function Workspace({
 
   useEffect(() => {
     const currentHashBase = window.location.hash.split('?')[0]
-    const target = view === 'mail' ? '' : `#/${view}`
-    if (currentHashBase !== target) {
+    const target = `#/${view}`
+    // 邮箱工作台的地址由下面的 writeMailLocationToHash 维护
+    if (view !== 'mail' && currentHashBase !== target) {
       const suffix = view === 'sys-settings' ? `?sec=${sysSection}` : ''
       history.replaceState(
         null,
@@ -489,9 +541,30 @@ export function Workspace({
   }, [view])
 
   useEffect(() => {
+    if (view !== 'mail' || restoringAccount) return
+    writeMailLocationToHash({
+      box: activeAccount.accountId === user.account.accountId ? null : activeAccount.accountId,
+      tab,
+      mail:
+        tab === 'drafts' ? null : tab === 'all' ? (drawerOpen ? selectedEmailId : null) : selectedEmailId,
+    })
+  }, [view, restoringAccount, activeAccount.accountId, user.account.accountId, tab, selectedEmailId, drawerOpen])
+
+  // 浏览器后退、手动改地址时，按地址切换邮箱、标签和邮件
+  const applyMailLocationRef = useRef((_loc: MailLocation) => {})
+  applyMailLocationRef.current = (loc) => {
+    const nextTab = (loc.tab === 'sent' || loc.tab === 'drafts') && !canSendEmail ? 'inbox' : loc.tab
+    setActiveAccountId(loc.box ?? user.account.accountId)
+    setTab(nextTab)
+    setSelectedEmailId(nextTab === 'drafts' ? null : loc.mail)
+    setDrawerOpen(nextTab === 'all' && loc.mail !== null)
+  }
+
+  useEffect(() => {
     const onHashChange = () => {
       const nextView = readViewFromHash()
       setView(nextView)
+      if (nextView === 'mail') applyMailLocationRef.current(readMailLocationFromHash())
       if (nextView === 'sys-settings') {
         setSysSection(readSysSectionFromHash())
         setSysMenuOpen(true)
@@ -519,7 +592,10 @@ export function Workspace({
   }, [])
 
   const loadAccounts = useCallback(async () => {
-    if (!hasPerm('account:query')) return
+    if (!hasPerm('account:query')) {
+      setAccountsLoaded(true)
+      return
+    }
     try {
       const all: AccountItem[] = []
       let cursorId = 0
@@ -538,6 +614,8 @@ export function Workspace({
       if (visible.length > 0) setAccounts(visible)
     } catch {
       /* keep default account */
+    } finally {
+      setAccountsLoaded(true)
     }
   }, [hasPerm])
 
@@ -797,6 +875,7 @@ export function Workspace({
       setListPending(false)
       return
     }
+    if (restoringAccount) return
     const scopeChanged = lastScopeIdRef.current !== listScopeId
     lastScopeIdRef.current = listScopeId
 
@@ -819,7 +898,24 @@ export function Workspace({
     latestEmailIdRef.current = 0
     if (scopeChanged) setListPending(true)
     void loadEmails()
-  }, [loadEmails, listScopeId, listCacheKey, tab])
+  }, [loadEmails, listScopeId, listCacheKey, tab, restoringAccount])
+
+  // 「全部收件」只在有多个邮箱时出现；恢复到它但邮箱已不够时回到收件箱
+  useEffect(() => {
+    if (accountsLoaded && tab === 'all' && accounts.length <= 1) setTab('inbox')
+  }, [accountsLoaded, tab, accounts.length])
+
+  // 刷新前打开的邮件不在第一页（或已被删除）时，取消选中，避免地址里留着打不开的邮件
+  const restoredMailRef = useRef(initialLocation.mail)
+  useEffect(() => {
+    const restored = restoredMailRef.current
+    if (restored === null || restoringAccount || listPending || !listReady) return
+    restoredMailRef.current = null
+    if (selectedEmailId === restored && !emails.some((m) => m.emailId === restored)) {
+      setSelectedEmailId(null)
+      setDrawerOpen(false)
+    }
+  }, [restoringAccount, listPending, listReady, emails, selectedEmailId])
 
   // 把当前列表的第一页同步进缓存（含之后的已读、删除、实时新邮件等变化）
   useEffect(() => {
