@@ -30,8 +30,16 @@ function resolveDark(mode: ThemeMode): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
 }
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
+export function ThemeProvider({
+  children,
+  forced,
+}: {
+  children: React.ReactNode
+  /** 强制使用某个明暗模式且不写入本地存储（用于登录页预览） */
+  forced?: 'light' | 'dark'
+}) {
   const [mode, setModeState] = useState<ThemeMode>(() => {
+    if (forced) return forced
     try {
       const saved = localStorage.getItem('kmail_theme')
       if (saved === 'dark' || saved === 'light' || saved === 'system') return saved
@@ -52,10 +60,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
 
     apply(mode)
-    try {
-      localStorage.setItem('kmail_theme', mode)
-    } catch {
-      /* ignore */
+    if (!forced) {
+      try {
+        localStorage.setItem('kmail_theme', mode)
+      } catch {
+        /* ignore */
+      }
     }
 
     if (mode !== 'system' || !window.matchMedia) return
@@ -63,9 +73,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const listener = () => apply('system')
     mq.addEventListener?.('change', listener)
     return () => mq.removeEventListener?.('change', listener)
-  }, [mode])
+  }, [mode, forced])
 
   useEffect(() => {
+    if (forced) setModeState(forced)
+  }, [forced])
+
+  useEffect(() => {
+    if (forced) return
     const onStorage = (e: StorageEvent) => {
       if (e.key !== 'kmail_theme') return
       const next = e.newValue
@@ -75,7 +90,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
-  }, [])
+  }, [forced])
 
   const setMode = useCallback((next: ThemeMode) => setModeState(next), [])
 

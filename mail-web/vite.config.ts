@@ -20,6 +20,13 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       outDir: env.VITE_OUT_DIR || '../mail-worker/dist',
       emptyOutDir: true,
+      rollupOptions: {
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          // 后台「效果预览」内嵌的登录页
+          loginPreview: path.resolve(__dirname, 'login-preview.html'),
+        },
+      },
     },
   }
 })

@@ -53,6 +53,8 @@ export interface LoginScreenProps {
   lang: Lang
   onToggleLang: () => void
   onAuthenticated: (token: string) => void
+  /** 后台预览：不处理第三方登录回调 */
+  preview?: boolean
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1]
@@ -496,6 +498,7 @@ export function LoginScreen({
   lang,
   onToggleLang,
   onAuthenticated,
+  preview = false,
 }: LoginScreenProps) {
   const { isDark } = useTheme()
   const prefersReducedMotion = Boolean(useReducedMotion())
@@ -583,6 +586,7 @@ export function LoginScreen({
   }, [mode, clearGate])
 
   useEffect(() => {
+    if (preview) return
     const cb = consumeOAuthCallback()
     if (!cb) return
     setOAuthLoading(true)

@@ -50,7 +50,7 @@ import {
 } from './sys-settings/shared'
 import { SettingsSearch } from './sys-settings/SettingsSearch'
 import { TranslateCacheRows } from './sys-settings/translate-cache'
-import { LoginCardPreview } from './sys-settings/login-card-preview'
+import { LoginPagePreview } from './sys-settings/login-page-preview'
 import { LOGIN_OPACITY_DEFAULT, LOGIN_OPACITY_MIN, normalizeLoginOpacity } from '@/lib/login-card'
 import { TranslateProvidersPanel } from './sys-settings/translate-providers'
 import { PageOutline } from './sys-settings/PageOutline'
@@ -1016,7 +1016,6 @@ export default function SystemSettingsPage({
                   id="loginOpacity"
                   label={tt('loginBoxOpacity')}
                   hint={tt('loginBoxOpacityHint')}
-                  extra={<LoginCardPreview bgUrl={bgBroken ? '' : bgUrl} opacity={opacity} tt={tt} />}
                 >
                   {!s.background && <Badge tone="amber">{tt('loginBoxOpacityNeedBg')}</Badge>}
                   <input
@@ -1040,6 +1039,12 @@ export default function SystemSettingsPage({
                     className="h-9 w-24"
                   />
                 </SysRow>
+                <SysRow
+                  id="loginPreview"
+                  label={tt('loginPreview')}
+                  hint={tt('loginPreviewHint')}
+                  extra={<LoginPagePreview opacity={opacity} background={s.background} lang={lang} tt={tt} />}
+                />
               </SettingGroup>
             </>
           )}

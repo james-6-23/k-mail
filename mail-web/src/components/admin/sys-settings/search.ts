@@ -39,6 +39,7 @@ export const SEARCH_ENTRIES: SearchEntry[] = [
 
   { id: 'title', section: 'custom', group: 'brand', label: 'websiteTitle', hint: 'websiteTitleHint', keywords: 'title 标题' },
   { id: 'loginOpacity', section: 'custom', group: 'loginCard', label: 'loginBoxOpacity', hint: 'loginBoxOpacityHint' },
+  { id: 'loginPreview', section: 'custom', group: 'loginCard', label: 'loginPreview', hint: 'loginPreviewHint', keywords: 'preview 预览 登录页 login' },
   { id: 'background', section: 'custom', group: 'loginCard', label: 'loginBackground', hint: 'loginBackgroundHint', keywords: 'wallpaper 壁纸 图片' },
 
   { id: 'receive', section: 'email', group: 'mailCore', label: 'receiveEmail', hint: 'receiveEmailHint', keywords: 'receive' },
