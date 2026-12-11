@@ -52,6 +52,7 @@ import { BrandLogo } from '@/components/BrandLogo'
 import { Button } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
 import { shareTranslator } from '@/lib/translate'
+import { linkSourceOf } from '@/lib/link-guard'
 import { CodeChip, LinkChip, MailListFooter, MailListSkeleton } from '@/components/MailTable'
 
 const TOKEN_RE = /^[a-f0-9]{64}$/
@@ -824,7 +825,7 @@ function MailRow({
               {item.code && (
                 <CodeChip code={item.code} copied={copied} title={t('copyCode')} onCopy={onCopyCode} />
               )}
-              {link && <LinkChip link={link} lang={lang} />}
+              {link && <LinkChip link={link} lang={lang} source={linkSourceOf(item)} />}
             </div>
           )}
         </div>

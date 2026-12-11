@@ -8,7 +8,25 @@ import { useSyncExternalStore, type MouseEvent } from 'react'
 const TRUST_KEY = 'kmail_trusted_link_hosts'
 const MAX_TRUSTED = 50
 
-let pending: string | null = null
+/** 链接来自哪封邮件：用于在确认窗里标出是哪个邮箱收到的 */
+export interface LinkSource {
+  mailbox?: string
+  senderName?: string
+  senderEmail?: string
+}
+
+export function linkSourceOf(email: { toEmail?: string; name?: string; sendEmail?: string; type?: number }): LinkSource {
+  // 已发送的邮件：自己的邮箱是发件人
+  if (email.type === 1) return { mailbox: email.sendEmail }
+  return { mailbox: email.toEmail, senderName: email.name, senderEmail: email.sendEmail }
+}
+
+export interface LinkRequest {
+  url: string
+  source?: LinkSource
+}
+
+let pending: LinkRequest | null = null
 const listeners = new Set<() => void>()
 const notify = () => listeners.forEach((fn) => fn())
 
@@ -36,7 +54,7 @@ export function openExternalLink(url: string) {
 }
 
 /** 只处理 http(s) 链接；本站链接和已信任的域名直接打开，其余弹窗确认 */
-export function requestOpenLink(url: string): boolean {
+export function requestOpenLink(url: string, source?: LinkSource): boolean {
   let parsed: URL
   try {
     parsed = new URL(url, window.location.href)
@@ -48,7 +66,7 @@ export function requestOpenLink(url: string): boolean {
     openExternalLink(parsed.href)
     return true
   }
-  pending = parsed.href
+  pending = { url: parsed.href, source }
   notify()
   return true
 }
@@ -69,7 +87,7 @@ export function useLinkConfirmRequest() {
 }
 
 /** 给 <a> 用的 onClick：拦下默认跳转，改为先确认 */
-export function guardLinkClick(e: MouseEvent<HTMLElement>, url: string) {
+export function guardLinkClick(e: MouseEvent<HTMLElement>, url: string, source?: LinkSource) {
   e.stopPropagation()
-  if (requestOpenLink(url)) e.preventDefault()
+  if (requestOpenLink(url, source)) e.preventDefault()
 }

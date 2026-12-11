@@ -84,6 +84,7 @@ import {
 } from '@/components/ui'
 import { EmailDetail } from '@/components/EmailDetail'
 import { translateOwnEmail } from '@/lib/translate'
+import { linkSourceOf } from '@/lib/link-guard'
 import { showMailToast } from '@/components/MailToast'
 import {
   CodeChip,
@@ -2416,7 +2417,7 @@ export function Workspace({
                               onCopy={(e) => handleCopyCodeDirect(e, item)}
                             />
                           )}
-                          {link && <LinkChip link={link} lang={lang} />}
+                          {link && <LinkChip link={link} lang={lang} source={linkSourceOf(item)} />}
                         </div>
 
                         {attCount > 0 && (

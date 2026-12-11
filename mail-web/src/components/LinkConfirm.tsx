@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Copy, ExternalLink, Lock, TriangleAlert } from 'lucide-react'
+import { Copy, ExternalLink, Inbox, Lock, TriangleAlert, UserRound } from 'lucide-react'
 import { Button, Modal } from '@/components/ui'
 import { getText, type Lang } from '@/lib/i18n'
 import { closeLinkConfirm, openExternalLink, trustHost, useLinkConfirmRequest } from '@/lib/link-guard'
@@ -9,7 +9,9 @@ import { copyToClipboard } from '@/lib/utils'
 /** 打开外部链接前的确认小窗，全局只挂一个 */
 export function LinkConfirmHost({ lang }: { lang: Lang }) {
   const t = (k: Parameters<typeof getText>[1]) => getText(lang, k)
-  const url = useLinkConfirmRequest()
+  const request = useLinkConfirmRequest()
+  const url = request?.url ?? null
+  const source = request?.source
   const [remember, setRemember] = useState(false)
 
   useEffect(() => {
@@ -49,6 +51,30 @@ export function LinkConfirmHost({ lang }: { lang: Lang }) {
     >
       {parsed && (
         <>
+          {(source?.mailbox || source?.senderEmail) && (
+            <div className="mb-2.5 space-y-1.5 rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5 text-[12.5px]">
+              {source.mailbox && (
+                <div className="flex min-w-0 items-center gap-2">
+                  <Inbox className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+                  <span className="shrink-0 text-fg-3">{t('linkConfirmMailbox')}</span>
+                  <span className="min-w-0 truncate rounded-md bg-accent-soft px-1.5 py-0.5 font-mono text-[12px] font-medium text-accent-ink">
+                    {source.mailbox}
+                  </span>
+                </div>
+              )}
+              {source.senderEmail && (
+                <div className="flex min-w-0 items-center gap-2">
+                  <UserRound className="h-3.5 w-3.5 shrink-0 text-fg-3" />
+                  <span className="shrink-0 text-fg-3">{t('linkConfirmSender')}</span>
+                  <span className="min-w-0 truncate text-fg-2">
+                    {source.senderName && <span className="font-medium text-fg">{source.senderName} </span>}
+                    <span className="font-mono text-[12px]">{source.senderEmail}</span>
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="rounded-xl border border-line bg-surface-2/50 px-3.5 py-3">
             <div className="flex items-center gap-1.5">
               {secure ? (

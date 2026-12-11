@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { toastCopied } from '@/lib/toast'
-import { guardLinkClick } from '@/lib/link-guard'
+import { guardLinkClick, linkSourceOf } from '@/lib/link-guard'
 import { getAssetUrl, type EmailItem, type TranslateFormat, type TranslateResult } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
@@ -355,6 +355,7 @@ export function EmailDetail({
         </div>
         <ShadowHtml
           html={email.content}
+          linkSource={linkSourceOf(email)}
           forcePaper={effectivePaper}
           translations={segmentMap}
           translateMode={uiPrefs.translateMode}
@@ -375,7 +376,7 @@ export function EmailDetail({
         </pre>
       </div>
     ) : email.content && viewMode === 'html' ? (
-      <ShadowHtml html={email.content} forcePaper={effectivePaper} />
+      <ShadowHtml html={email.content} forcePaper={effectivePaper} linkSource={linkSourceOf(email)} />
     ) : (
       <pre className="whitespace-pre-wrap break-words font-sans text-[13.5px] leading-relaxed text-fg">
         {plainText || '(Empty)'}
@@ -628,7 +629,7 @@ export function EmailDetail({
                       href={actionLink.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={(e) => guardLinkClick(e, actionLink.url)}
+                      onClick={(e) => guardLinkClick(e, actionLink.url, linkSourceOf(email))}
                     >
                       <Button variant="primary" size="sm" className="h-7 px-3 text-xs">
                         <span>{t('openVerifyLink')}</span>

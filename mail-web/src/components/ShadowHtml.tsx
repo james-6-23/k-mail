@@ -3,7 +3,7 @@ import DOMPurify from 'dompurify'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { applyTranslations, BILINGUAL_CLASS, type TranslateMode } from '@/lib/html-segments'
-import { requestOpenLink } from '@/lib/link-guard'
+import { requestOpenLink, type LinkSource } from '@/lib/link-guard'
 
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:'])
 
@@ -18,6 +18,7 @@ export function ShadowHtml({
   translations,
   translateMode = 'replace',
   onTranslationApplied,
+  linkSource,
 }: {
   html: string
   /** 'light' 强制白底信纸；'dark' 强制深色阅读；'auto' 智能判断 */
@@ -27,7 +28,11 @@ export function ShadowHtml({
   translateMode?: TranslateMode
   /** 译文应用完成后回调：applied 为替换成功的段落数 */
   onTranslationApplied?: (result: { applied: number; total: number }) => void
+  /** 正文链接来自哪个邮箱，显示在打开确认窗里 */
+  linkSource?: LinkSource
 }) {
+  const linkSourceRef = useRef(linkSource)
+  linkSourceRef.current = linkSource
   const hostRef = useRef<HTMLDivElement>(null)
   const appliedRef = useRef(onTranslationApplied)
   appliedRef.current = onTranslationApplied
@@ -185,7 +190,7 @@ export function ShadowHtml({
       const anchor = (e.target as Element | null)?.closest?.('a[href]')
       const href = anchor?.getAttribute('href')?.trim()
       if (!href || href.startsWith('#')) return
-      if (requestOpenLink(href)) e.preventDefault()
+      if (requestOpenLink(href, linkSourceRef.current)) e.preventDefault()
     }
     shadow.addEventListener('click', onClick)
     return () => shadow.removeEventListener('click', onClick)
