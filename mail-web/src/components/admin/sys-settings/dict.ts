@@ -127,6 +127,8 @@ const zh = {
   tgBotDesc: '可以将接收的邮件转发到 Telegram 机器人',
   tgBotToken: '机器人 Token',
   tgBotTokenKeep: '留空则保持当前 Token 不变',
+  tgPersonalHint:
+    '个人推送：角色里勾选了「Telegram 推送」的用户，可以在个人设置里一键绑定自己的 Telegram，只接收发给自己的邮件。下面的开关和 Chat ID 只管全站推送。首次有人绑定时，这个机器人的 Webhook 会自动指向本站；如果它在别处设置过 Webhook，会被替换。',
   chatId: 'Chat ID',
   toBotTokenDesc: '用户 chat_id，多个用 , 分开',
   customDomain: 'Worker 自定义域',
@@ -459,6 +461,8 @@ const en: Record<DictKey, string> = {
   tgBotDesc: 'Forward received emails to a Telegram bot',
   tgBotToken: 'Bot token',
   tgBotTokenKeep: 'Leave empty to keep the current token',
+  tgPersonalHint:
+    'Personal notifications: users whose role includes "Telegram 推送" can link their own Telegram in Settings and receive only their own mail. The switch and Chat IDs below only control site-wide pushes. When someone links for the first time, this bot\'s webhook is pointed at this site, replacing any webhook set elsewhere.',
   chatId: 'Chat ID',
   toBotTokenDesc: 'Multiple user chat_ids, separated by commas',
   customDomain: 'Worker custom domain',

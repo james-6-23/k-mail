@@ -23,6 +23,7 @@ import domainUtils from '../utils/domain-uitls';
 import account from "../entity/account";
 import { att } from '../entity/att';
 import telegramService from './telegram-service';
+import userTelegramService from './user-telegram-service';
 import webhookService from './webhook-service';
 import forwardMime from '../utils/forward-mime';
 import verifyUtils from '../utils/verify-utils';
@@ -1201,6 +1202,11 @@ const emailService = {
 
 	//站内邮件不经过 email 事件，在这里按转发规则推送
 	async forwardOnSiteEmail(c, emailRowList, { sendParams }) {
+
+		// 收件人自己绑定的 Telegram：与管理员的转发规则无关
+		for (const emailRow of emailRowList) {
+			await userTelegramService.notify(c, emailRow).catch(e => console.error('个人 Telegram 推送失败：', e));
+		}
 
 		const { tgBotStatus, tgChatId, forwardStatus, forwardEmail, webhookStatus, webhookUrl, webhookRetry, webhookSecret, ruleEmail, ruleType } = await settingService.query(c);
 

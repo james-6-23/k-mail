@@ -45,10 +45,15 @@ const telegramService = {
 	},
 
 	async sendEmailToBot(c, email) {
+		const { tgChatId } = await settingService.query(c);
+		await this.sendEmailToChats(c, email, tgChatId.split(','));
+	},
 
-		const { tgBotToken, tgChatId, customDomain, tgMsgTo, tgMsgFrom, tgMsgText } = await settingService.query(c);
+	/** 把一封邮件推送到指定的若干 Chat；返回 Telegram 拒绝投递（如用户屏蔽了机器人）的 Chat ID */
+	async sendEmailToChats(c, email, tgChatIds) {
 
-		const tgChatIds = tgChatId.split(',');
+		const { tgBotToken, customDomain, tgMsgTo, tgMsgFrom, tgMsgText } = await settingService.query(c);
+		const forbidden = [];
 
 		const jwtToken = await jwtUtils.generateToken(c, { emailId: email.emailId })
 
@@ -88,6 +93,7 @@ const telegramService = {
 					})
 				});
 				if (!res.ok) {
+					if (res.status === 403) forbidden.push(chatId);
 					console.error(`转发 Telegram 失败 status: ${res.status} response: ${await res.text()}`);
 				}
 			} catch (e) {
@@ -95,6 +101,7 @@ const telegramService = {
 			}
 		}));
 
+		return forbidden;
 	}
 
 }

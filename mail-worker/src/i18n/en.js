@@ -35,6 +35,9 @@ const en = {
 	resendSeparateAttachments: 'Resend separate sending does not support attachments',
 	pwdLengthLimit: 'Password length exceeds the limit',
 	tooManyAttempts: 'Too many attempts. Please try again in {{msg}} minute(s)',
+	tgBotNotConfigured: 'The site admin has not set up a Telegram bot yet',
+	tgBotUnavailable: 'Could not reach the Telegram bot. Please try again later',
+	tgModeInvalid: 'Invalid push mode',
 	shareUnavailable: 'This share link is no longer available',
 	shareHoursInvalid: 'Validity must be a whole number of hours between 1 and 168',
 	shareLimit: 'You can keep at most {{msg}} active links. Revoke an existing link first',
@@ -125,7 +128,8 @@ const en = {
 		"设置修改": "Change Settings",
 		"发件重置": "Reset Send Count",
 		"邮箱分享": "Mailbox Sharing",
-		"分享收件箱": "Share inbox"
+		"分享收件箱": "Share inbox",
+		"Telegram 推送": "Telegram notifications"
 	}
 };
 

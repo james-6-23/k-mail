@@ -38,6 +38,7 @@ import {
 } from '@/lib/preferences'
 import { cn, getAvatarTone, getInitials } from '@/lib/utils'
 import { Button, Input, Modal } from '@/components/ui'
+import { TelegramPush } from './account-settings/TelegramPush'
 import { MaterialArtwork } from '@/components/AppearancePopover'
 import { Badge, Field, Switch, pick, useConfirm, type AdminPageProps } from './kit'
 
@@ -424,7 +425,7 @@ export default function AccountSettingsPage({
       icon: UserCog,
       squircleClass: 'bg-gradient-to-b from-[#34D399] to-[#059669]',
       keywords:
-        'account profile username email password role announcement delete 账户 个人资料 用户名 密码 角色 公告 注销',
+        'account profile username email password role announcement delete telegram tg bot notification 账户 个人资料 用户名 密码 角色 公告 注销 推送 机器人 通知',
     },
   ]
 
@@ -1003,6 +1004,8 @@ export default function AccountSettingsPage({
                     </div>
                   </div>
                 </div>
+
+                {hasPerm('my:telegram') && <TelegramPush lang={lang} confirm={confirm} />}
 
                 {noticeHtml && (
                   <div>

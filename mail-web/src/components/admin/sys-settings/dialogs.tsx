@@ -375,6 +375,9 @@ export function TelegramForm({ setting, saving, onSave, tt, canSet }: BaseProps)
   return (
     <>
       <FormStack>
+        <p className="rounded-lg border border-line bg-surface-2/60 px-3 py-2 text-[12px] leading-relaxed text-fg-3">
+          {tt('tgPersonalHint')}
+        </p>
         <Field label={tt('tgBotToken')} hint={setting.tgBotToken ? tt('tgBotTokenKeep') : undefined}>
           <Input value={token} placeholder={setting.tgBotToken || tt('tgBotToken')} onChange={(e) => setToken(e.target.value)} />
         </Field>

@@ -10,6 +10,7 @@ import emailUtils from '../utils/email-utils';
 import roleService from '../service/role-service';
 import userService from '../service/user-service';
 import telegramService from '../service/telegram-service';
+import userTelegramService from '../service/user-telegram-service';
 import { extractVerificationCode } from '../utils/code-extractor';
 import webhookService from '../service/webhook-service';
 import { notifyMailWs } from '../websocket/notify';
@@ -164,6 +165,15 @@ export async function email(message, env, ctx) {
 
 		// 有账号才推个人收件箱；无人收件（无 account / userId=0）只推全部邮件。
 		notifyMailWs(env, ctx, emailRow);
+
+		// 收件人自己绑定的 Telegram：与管理员的转发规则无关
+		if (account) {
+			const personal = userTelegramService.notify({ env }, emailRow).catch(e => {
+				console.error('个人 Telegram 推送失败：', e);
+			});
+			if (ctx?.waitUntil) ctx.waitUntil(personal);
+			else await personal;
+		}
 
 		if (ruleType === settingConst.ruleType.RULE) {
 			if (!emailService.matchForwardRule({

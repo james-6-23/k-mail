@@ -6,6 +6,7 @@ import { isSecureSecret } from '../utils/secret-policy';
 import mailShareService from '../service/mail-share-service';
 import codeBackfillService from '../service/code-backfill-service';
 import translateCacheService from '../service/translate-cache-service';
+import userTelegramService from '../service/user-telegram-service';
 import { hostOf, parseProviders } from '../utils/translate-utils';
 
 const dbInit = {
@@ -43,6 +44,7 @@ const dbInit = {
 		await this.v4_0DB(c);
 		await this.v4_1DB(c);
 		await this.v4_2DB(c);
+		await this.v4_3DB(c);
 		await securityRateLimit.ensure(c);
 		// 历史收件补算验证码：部署时先跑一部分，剩下的交给定时任务
 		try {
@@ -53,6 +55,19 @@ const dbInit = {
 		await userService.initAdmin(c);
 		await settingService.refresh(c);
 		return c.text('success');
+	},
+
+	// 个人 Telegram 推送：建表，并在权限树「个人设置」下加「Telegram 推送」；不自动分配给任何角色
+	async v4_3DB(c) {
+		await userTelegramService.ensure(c);
+		try {
+			await c.env.db.prepare(`INSERT INTO perm (name, perm_key, pid, type, sort)
+				SELECT 'Telegram 推送', 'my:telegram',
+					COALESCE((SELECT perm_id FROM perm WHERE name = '个人设置' AND pid = 0 ORDER BY perm_id LIMIT 1), 4), 2, 1
+				WHERE NOT EXISTS (SELECT 1 FROM perm WHERE perm_key = 'my:telegram')`).run();
+		} catch (e) {
+			console.warn(`telegram perm skip:${e.message}`);
+		}
 	},
 
 	// 翻译服务改为可配置多个：新增 translate_providers（JSON 列表），并把原来的单个接口配置迁移进去
