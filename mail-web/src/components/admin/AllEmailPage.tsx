@@ -38,6 +38,9 @@ import { Highlight, StatusBadges, localDateToUtc, type AdminEmail, type AllEmail
 import { ClearEmailModal } from './all-email/ClearEmailModal'
 import { EmailDrawer } from './all-email/EmailDrawer'
 import { translateAnyEmail } from '@/lib/translate'
+import { getMailInsight } from '@/lib/mail-insight'
+import { linkSourceOf } from '@/lib/link-guard'
+import { LinkChip } from '@/components/MailTable'
 
 const DICT = {
   zh: {
@@ -341,7 +344,8 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
       const data = await http.get<AllEmailListResp>('/allEmail/list', {
         emailId: cursor,
         size: PAGE_SIZE,
-        full: 0,
+        // 需要正文才能识别验证 / 登录链接，与用户收件箱一致
+        full: 1,
         timeSort: timeSortRef.current,
         type: s.status || 'all',
         text: s.text,
@@ -883,6 +887,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
             items.map((row) => {
               const isSelected = selected.has(row.emailId)
               const accountEmail = Number(row.type) === 0 ? row.toEmail : row.sendEmail
+              const { link } = getMailInsight(row)
               return (
                 <tr
                   key={row.emailId}
@@ -930,6 +935,11 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
                         >
                           {tt('codeTag')} {row.code}
                         </button>
+                      )}
+                      {link && (
+                        <span className="flex min-w-0 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <LinkChip link={link} lang={lang} source={linkSourceOf(row)} />
+                        </span>
                       )}
                       <span className={cn('truncate font-medium', row.subject ? 'text-fg' : 'text-fg-3')}>
                         {row.subject ? <Highlight text={row.subject} keyword={kw} /> : tt('noSubject')}
@@ -1028,6 +1038,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
           items.map((row) => {
             const isSelected = selected.has(row.emailId)
             const accountEmail = Number(row.type) === 0 ? row.toEmail : row.sendEmail
+            const { link } = getMailInsight(row)
             return (
               <div
                 key={row.emailId}
@@ -1063,6 +1074,11 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
                         >
                           {row.code}
                         </button>
+                      )}
+                      {link && (
+                        <span className="flex min-w-0 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <LinkChip link={link} lang={lang} source={linkSourceOf(row)} />
+                        </span>
                       )}
                       <span className={cn('truncate text-[13px]', row.subject ? 'text-fg' : 'text-fg-3')}>
                         {row.subject ? <Highlight text={row.subject} keyword={kw} /> : tt('noSubject')}

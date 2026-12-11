@@ -1444,6 +1444,9 @@ const emailService = {
 
 		if (full) {
 			await this.emailAddAtt(c, list);
+			for (const item of list) {
+				item.listText = this.toListText(item);
+			}
 		} else {
 			this.applyListText(list);
 		}
