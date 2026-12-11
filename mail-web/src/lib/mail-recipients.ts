@@ -51,3 +51,27 @@ export const SEND_STATUS: Record<number, { key: 'sendStatusSent' | 'sendStatusDe
   5: { key: 'sendStatusDelayed', tone: 'warning' },
   8: { key: 'sendStatusFailed', tone: 'danger' },
 }
+
+/** 常见退信原因的说明；未知原因原样显示 */
+const FAILURE_REASONS: Array<{ pattern: RegExp; key: 'bounceNoDomainPerm' | 'bounceBlocked' | 'bounceNotFound' }> = [
+  { pattern: /not authorized to use this domain/i, key: 'bounceNoDomainPerm' },
+  { pattern: /disabled from receiving emails/i, key: 'bounceBlocked' },
+  { pattern: /recipient not found/i, key: 'bounceNotFound' },
+]
+
+/**
+ * 发件失败 / 退信原因：服务端可能存成 {"message": "..."}，先取出文字；
+ * 认得的原因给出说明（summaryKey），原文作为 detail 一并展示
+ */
+export function describeSendFailure(raw?: string | null) {
+  let detail = String(raw ?? '').trim()
+  if (!detail) return null
+  try {
+    const parsed = JSON.parse(detail)
+    if (parsed && typeof parsed.message === 'string') detail = parsed.message.trim()
+  } catch {
+    /* 本身就是文字 */
+  }
+  const known = FAILURE_REASONS.find((item) => item.pattern.test(detail))
+  return { summaryKey: known?.key ?? null, detail }
+}

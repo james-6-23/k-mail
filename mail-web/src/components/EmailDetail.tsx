@@ -48,7 +48,14 @@ import {
 import { Button, Modal } from '@/components/ui'
 import { ShadowHtml } from '@/components/ShadowHtml'
 import { SenderAvatar } from '@/components/SenderAvatar'
-import { isSentEmail, SEND_STATUS, sentRecipients, type MailAddress, type SendStatusTone } from '@/lib/mail-recipients'
+import {
+  describeSendFailure,
+  isSentEmail,
+  SEND_STATUS,
+  sentRecipients,
+  type MailAddress,
+  type SendStatusTone,
+} from '@/lib/mail-recipients'
 
 const RECIPIENT_PREVIEW = 3
 
@@ -279,6 +286,7 @@ export function EmailDetail({
   const recipients = useMemo(() => (email && isSentEmail(email) ? sentRecipients(email) : null), [email])
   const primaryRecipient = recipients?.to[0] ?? recipients?.cc[0] ?? recipients?.bcc[0]
   const sendStatus = sent && email ? SEND_STATUS[Number(email.status)] : undefined
+  const sendFailure = sent && email ? describeSendFailure(email.message) : null
   // 没有 text/plain 部分的邮件，由 HTML 正文转出纯文本
   const plainText = useMemo(
     () => (email ? decodeHtmlEntities(email.text).trim() || htmlToPlainText(email.content) : ''),
@@ -571,7 +579,7 @@ export function EmailDetail({
                     </span>
                     {sendStatus && (
                       <span
-                        title={email.message || undefined}
+                        title={sendFailure?.detail || undefined}
                         className={cn(
                           'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
                           SEND_STATUS_TONE[sendStatus.tone]
@@ -662,9 +670,12 @@ export function EmailDetail({
             </div>
 
             {/* 退信、发送失败时直接给出原因 */}
-            {sendStatus?.tone === 'danger' && email.message && (
+            {sendStatus?.tone === 'danger' && sendFailure && (
               <div className="mt-3 rounded-lg border border-red-500/15 bg-red-500/[0.06] px-3 py-2 text-[12px] leading-relaxed text-red-600 dark:text-red-400">
-                {email.message}
+                {sendFailure.summaryKey && <div className="font-medium">{t(sendFailure.summaryKey)}</div>}
+                <div className={cn('break-words', sendFailure.summaryKey && 'mt-0.5 font-mono text-[11px] opacity-75')}>
+                  {sendFailure.detail}
+                </div>
               </div>
             )}
           </div>

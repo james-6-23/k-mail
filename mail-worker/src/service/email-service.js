@@ -1112,12 +1112,14 @@ const emailService = {
 				emailValues.type = emailConst.type.RECEIVE;
 				emailValues.status = emailConst.status.RECEIVE;
 
-				const roleRow = roleList.find(roleRow => roleRow.userId === accountRow.userId);
-
-				let { banEmail, availDomain } = roleRow;
+				const roleRow = roleList.find(roleRow => roleRow.userId === accountRow.userId) || {};
+				const banEmail = roleRow.banEmail || '';
+				const availDomain = roleRow.availDomain || '';
+				// 与外部来信（email.js）一致：邮箱属于站点管理员时不受角色的域名和拦截限制
+				const ownerIsAdmin = roleRow.userEmail === c.env.admin;
 
 				//如果收件人没有这个域名的使用权限和有邮件拦截，就把邮件改为拒收状态
-				if (email !== c.env.admin) {
+				if (email !== c.env.admin && !ownerIsAdmin) {
 
 					if (!roleService.hasAvailDomainPerm(availDomain, email)) {
 						emailValues.status = emailConst.status.BOUNCED;

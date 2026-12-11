@@ -100,7 +100,7 @@ import { buildReplyPreset, type ComposePreset } from '@/lib/reply'
 import { SenderFilter, senderKey, type SenderFilterValue } from '@/components/SenderFilter'
 import { DiceIcon } from '@/components/DiceIcon'
 import { SenderAvatar } from '@/components/SenderAvatar'
-import { isSentEmail, parseAddressList, SEND_STATUS } from '@/lib/mail-recipients'
+import { describeSendFailure, isSentEmail, parseAddressList, SEND_STATUS } from '@/lib/mail-recipients'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
 import { Checkbox, LoadingBlock } from '@/components/admin/kit'
@@ -2579,7 +2579,7 @@ export function Workspace({
                         )}
                         {sentStatus && sentStatus.tone !== 'neutral' && sentStatus.tone !== 'success' && (
                           <span
-                            title={item.message || undefined}
+                            title={describeSendFailure(item.message)?.detail || undefined}
                             className={cn(
                               'shrink-0 rounded px-1 py-px text-[10px] font-semibold',
                               sentStatus.tone === 'danger'
