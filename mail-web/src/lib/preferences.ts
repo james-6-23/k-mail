@@ -704,7 +704,7 @@ export interface UiPreferences {
 export const DEFAULT_UI_PREFERENCES: UiPreferences = {
   visualStyle: 'liquidGlass',
   darkColorTheme: 'midnight',
-  lightColorTheme: 'skyLight',
+  lightColorTheme: 'raycastLight',
   accentColor: 'indigo',
   glassIntensity: 'balanced',
   ambientGlow: true,

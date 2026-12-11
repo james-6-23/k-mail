@@ -2,7 +2,7 @@
 // 放在独立文件里而不是内联在 index.html：页面 CSP 的 script-src 不允许内联脚本。
 (function () {
   try {
-    var mode = localStorage.getItem('kmail_theme') || 'dark';
+    var mode = localStorage.getItem('kmail_theme') || 'light';
     var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     var isDark = mode === 'dark' || (mode === 'system' && sysDark);
     var root = document.documentElement;
@@ -18,11 +18,11 @@
       if (p.uiDensity) root.dataset.density = p.uiDensity;
       if (p.fontScale) root.dataset.fontScale = p.fontScale;
       if (p.navLayout) root.dataset.navLayout = p.navLayout;
-      var ct = isDark ? (p.darkColorTheme || 'midnight') : (p.lightColorTheme || 'skyLight');
+      var ct = isDark ? (p.darkColorTheme || 'midnight') : (p.lightColorTheme || 'raycastLight');
       root.dataset.colorTheme = ct;
     } else {
       root.dataset.style = 'liquidGlass';
-      root.dataset.colorTheme = isDark ? 'midnight' : 'skyLight';
+      root.dataset.colorTheme = isDark ? 'midnight' : 'raycastLight';
       root.dataset.accent = 'indigo';
       root.dataset.glassIntensity = 'balanced';
       root.dataset.ambient = 'true';

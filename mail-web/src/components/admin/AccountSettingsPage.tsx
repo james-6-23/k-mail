@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { http } from '@/lib/api'
-import { useTheme, type ThemeMode } from '@/lib/theme'
+import { DEFAULT_THEME_MODE, useTheme, type ThemeMode } from '@/lib/theme'
 import {
   ACCENT_SWATCHES,
   GRADIENT_THEMES,
@@ -410,7 +410,7 @@ export default function AccountSettingsPage({
     const prevPrefs = { ...uiPrefs }
     const prevMode = mode
     resetUiPreferences()
-    setMode('dark')
+    setMode(DEFAULT_THEME_MODE)
     toast.success(tt('resetToast'), {
       action: {
         label: tt('undo'),

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Lang } from '@/lib/i18n'
-import { useTheme, type ThemeMode } from '@/lib/theme'
+import { DEFAULT_THEME_MODE, useTheme, type ThemeMode } from '@/lib/theme'
 import {
   ACCENT_SWATCHES,
   GRADIENT_THEMES,
@@ -257,7 +257,7 @@ export function AppearancePopover({
                 type="button"
                 onClick={() => {
                   resetUiPreferences()
-                  setMode('dark')
+                  setMode(DEFAULT_THEME_MODE)
                   toast.success(tt.resetDone)
                 }}
                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-medium text-fg-3 transition-colors hover:bg-surface-3/70 hover:text-fg cursor-pointer"

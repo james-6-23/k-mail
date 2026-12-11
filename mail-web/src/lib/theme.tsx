@@ -7,6 +7,9 @@ import {
 
 export type ThemeMode = 'dark' | 'light' | 'system'
 
+/** 首次访问（本地没有保存过偏好）时的明暗模式；配合默认浅色主题「纯净日光」 */
+export const DEFAULT_THEME_MODE: ThemeMode = 'light'
+
 interface ThemeContextValue {
   mode: ThemeMode
   isDark: boolean
@@ -16,8 +19,8 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  mode: 'dark',
-  isDark: true,
+  mode: DEFAULT_THEME_MODE,
+  isDark: false,
   setMode: () => {},
   toggleQuick: () => {},
   applyColorTheme: () => {},
@@ -46,7 +49,7 @@ export function ThemeProvider({
     } catch {
       /* ignore */
     }
-    return 'dark'
+    return DEFAULT_THEME_MODE
   })
 
   const [isDark, setIsDark] = useState<boolean>(() => resolveDark(mode))
