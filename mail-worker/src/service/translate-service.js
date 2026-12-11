@@ -29,10 +29,50 @@ const MAX_RETRY_DEPTH = 2;
 const DAY = 86400;
 const TEST_SAMPLE = 'Hello! Your order #1024 has shipped and should arrive within 3 business days. Track it at https://example.com/track.';
 
+// 翻译用不到推理：关闭 Qwen3 / DeepSeek 等模型的“思考”，实测快 30%～45%。
+// 两个参数分别对应 vLLM / SGLang / llama.cpp 的模板开关和 OpenAI 风格的推理强度；不认识它们的接口返回 400 时去掉重试。
+const NO_THINKING = { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' };
+// 偶发错误（断连、5xx、429）先原地重试一次，再换下一个服务
+const RETRY_DELAY = 400;
+// 出过错的服务在这段时间内排到最后，避免后续每次翻译都先等它出错或超时
+const DOWN_MS = 2 * 60_000;
+
+// 同一个 Worker 实例内共享的服务状态
+const downUntil = new Map();
+const noThinkingUnsupported = new Set();
+const providerKey = provider => `${provider.type}|${provider.baseUrl || ''}|${provider.model}`;
+
 const isId = value => Number.isSafeInteger(Number(value)) && Number(value) > 0;
 
 // 错误详情里可能有引号等字符，不做 HTML 转义
-const failed = msg => new BizError(t('translateFailed', { msg, interpolation: { escapeValue: false } }));
+const failed = (msg, transient = false) => {
+	const error = new BizError(t('translateFailed', { msg, interpolation: { escapeValue: false } }));
+	error.transient = transient;
+	return error;
+};
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** 最近出过错的服务排到后面；全部都出过错时保持原顺序 */
+function orderByHealth(providers) {
+	const now = Date.now();
+	const healthy = providers.filter(p => !(downUntil.get(providerKey(p)) > now));
+	const down = providers.filter(p => downUntil.get(providerKey(p)) > now);
+	return healthy.length ? [...healthy, ...down] : providers;
+}
+
+/** 本次翻译主要由哪个服务完成（调用次数最多的） */
+function mainProvider(used) {
+	let best = '';
+	let count = 0;
+	for (const [name, n] of used) {
+		if (n > count) {
+			best = name;
+			count = n;
+		}
+	}
+	return best;
+}
 
 function normalizeLang(lang) {
 	const key = String(lang ?? '').toLowerCase().split('-')[0];
@@ -81,8 +121,8 @@ const translateService = {
 		}
 		const providers = resolveProviders(c.env, setting);
 		if (!providers.length) throw new BizError(t('translateNotConfigured'));
-		// 同一次翻译里，出过错的服务后续请求直接跳过
-		const chain = { providers, skip: new Set() };
+		// 同一次翻译里，出过错的服务后续请求直接跳过；used 记录各服务完成的调用次数
+		const chain = { providers: orderByHealth(providers), skip: new Set(), used: new Map(), calls: 0 };
 
 		const html = format === 'html' && !!email.content;
 		// html 请求的缓存里可能是退回的纯文本译文，所以按请求的格式存取
@@ -92,10 +132,21 @@ const translateService = {
 
 		if (quota) await this.consumeQuota(c, setting, quota);
 
+		const start = Date.now();
 		const result = (html && await this.translateHtml(c, chain, lang, email))
 			|| { format: 'text', ...await this.translateContent(c, chain, lang, email) };
+		const ms = Date.now() - start;
+		const provider = mainProvider(chain.used);
+		console.log(`translate email=${email.emailId} lang=${lang} format=${result.format} provider=${provider} calls=${chain.calls} ms=${ms}`
+			+ (chain.skip.size ? ` failed=${[...chain.skip].map(p => p.name).join(',')}` : ''));
 		await translateCacheService.put(c, email.emailId, lang, cacheFormat, result);
-		return { ...result, lang, cached: false };
+		return { ...result, lang, cached: false, provider, ms };
+	},
+
+	/** 清空实例内记住的服务状态（测试用） */
+	resetProviderState() {
+		downUntil.clear();
+		noThinkingUnsupported.clear();
 	},
 
 	async cacheStats(c) {
@@ -193,13 +244,15 @@ const translateService = {
 		let lastError;
 		for (const [index, provider] of candidates.entries()) {
 			try {
-				const content = provider.type === 'workers-ai'
-					? await this.callWorkersAi(c, provider, messages, verbose)
-					: await this.callApi(provider, messages, verbose);
+				const content = await this.callWithRetry(c, provider, messages, verbose);
 				if (!String(content ?? '').trim()) throw failed('empty response');
+				downUntil.delete(providerKey(provider));
+				chain.calls = (chain.calls || 0) + 1;
+				chain.used?.set(provider.name, (chain.used.get(provider.name) || 0) + 1);
 				return content;
 			} catch (e) {
 				lastError = e;
+				downUntil.set(providerKey(provider), Date.now() + DOWN_MS);
 				if (index < candidates.length - 1) {
 					chain.skip.add(provider);
 					console.warn(`translate provider ${provider.name} failed, trying next: ${e.message}`);
@@ -207,6 +260,21 @@ const translateService = {
 			}
 		}
 		throw lastError;
+	},
+
+	/** 偶发错误原地重试一次；超时不重试，已经等得够久了 */
+	async callWithRetry(c, provider, messages, verbose) {
+		const once = () => (provider.type === 'workers-ai'
+			? this.callWorkersAi(c, provider, messages, verbose)
+			: this.callApi(provider, messages, verbose));
+		try {
+			return await once();
+		} catch (e) {
+			if (!e?.transient) throw e;
+			console.warn(`translate provider ${provider.name} transient error, retrying: ${e.message}`);
+			await sleep(RETRY_DELAY);
+			return once();
+		}
 	},
 
 	async complete(c, chain, system, input, { verbose = false } = {}) {
@@ -226,7 +294,7 @@ const translateService = {
 		}
 	},
 
-	async callApi(provider, messages, verbose) {
+	async callApi(provider, messages, verbose, noThinking = !noThinkingUnsupported.has(providerKey(provider))) {
 		const headers = { 'Content-Type': 'application/json' };
 		if (provider.apiKey) headers.Authorization = `Bearer ${provider.apiKey}`;
 
@@ -235,19 +303,27 @@ const translateService = {
 			res = await fetch(`${provider.baseUrl}/chat/completions`, {
 				method: 'POST',
 				headers,
-				body: JSON.stringify({ model: provider.model, messages, temperature: 0.2, stream: false }),
+				body: JSON.stringify({ model: provider.model, messages, temperature: 0.2, stream: false, ...(noThinking ? NO_THINKING : {}) }),
 				signal: AbortSignal.timeout(REQUEST_TIMEOUT)
 			});
 		} catch (e) {
 			console.error('Translate API request failed: ', e);
-			const msg = e?.name === 'TimeoutError' ? 'timeout' : (verbose ? e.message : 'network error');
-			throw failed(msg);
+			const timeout = e?.name === 'TimeoutError';
+			throw failed(timeout ? 'timeout' : (verbose ? e.message : 'network error'), !timeout);
 		}
 
 		if (!res.ok) {
 			const detail = (await res.text().catch(() => '')).slice(0, 300);
+			// 接口不认识关闭思考的参数：去掉参数再试，成功了就记住以后不再发送
+			if (noThinking && res.status === 400) {
+				const content = await this.callApi(provider, messages, verbose, false);
+				noThinkingUnsupported.add(providerKey(provider));
+				console.warn(`translate provider ${provider.name} rejected no-thinking params, sending without them`);
+				return content;
+			}
 			console.error(`Translate API HTTP ${res.status}: ${detail}`);
-			throw failed(verbose && detail ? `HTTP ${res.status} ${detail}` : `HTTP ${res.status}`);
+			const transient = res.status === 429 || (res.status >= 500 && res.status !== 501);
+			throw failed(verbose && detail ? `HTTP ${res.status} ${detail}` : `HTTP ${res.status}`, transient);
 		}
 
 		const json = await res.json().catch(() => null);

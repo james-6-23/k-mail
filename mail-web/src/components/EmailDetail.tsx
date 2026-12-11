@@ -318,6 +318,18 @@ export function EmailDetail({
     void requestTranslation('text', 'html')
   }
 
+  // 由哪个服务翻译、用了多久；命中服务端缓存时只标注来自缓存
+  const translationMeta = (() => {
+    if (!translation) return ''
+    if (translation.cached) return t('translateFromCache')
+    const parts: string[] = []
+    if (translation.provider) parts.push(t('translateByProvider').replace('{provider}', translation.provider))
+    if (typeof translation.ms === 'number') {
+      parts.push(t('translateSeconds').replace('{s}', (translation.ms / 1000).toFixed(1)))
+    }
+    return parts.join(' · ')
+  })()
+
   const translatedPlain =
     translation?.format === 'html'
       ? (translation.segments || [])
@@ -348,6 +360,7 @@ export function EmailDetail({
         <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-3">
           <Languages className="h-3.5 w-3.5 shrink-0 text-accent" />
           <span>{t('translateNote')}</span>
+          {translationMeta && <span className="tabular-nums text-fg-3/80">· {translationMeta}</span>}
           {translation.truncated && (
             <span className="text-amber-600 dark:text-amber-400">{t('translateTruncatedHtml')}</span>
           )}
@@ -366,6 +379,7 @@ export function EmailDetail({
         <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-fg-3">
           <Languages className="h-3.5 w-3.5 shrink-0 text-accent" />
           <span>{t('translateNote')}</span>
+          {translationMeta && <span className="tabular-nums text-fg-3/80">· {translationMeta}</span>}
           {translation.truncated && (
             <span className="text-amber-600 dark:text-amber-400">{t('translateTruncated')}</span>
           )}

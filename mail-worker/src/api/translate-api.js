@@ -9,21 +9,30 @@ const body = c => c.req.json().catch(() => ({}));
 const formatOf = params => (params.format === 'html' ? 'html' : 'text');
 
 // 站点管理员不计每日次数
-const userQuota = (c, user) => user.email === c.env.admin ? null : { scope: 'translate-user', subject: user.userId };
+const isAdmin = (c, user) => user.email === c.env.admin;
+const userQuota = (c, user) => isAdmin(c, user) ? null : { scope: 'translate-user', subject: user.userId };
+
+// 翻译服务名可能是接口域名，只给站点管理员看
+const forViewer = (data, showProvider) => {
+	if (showProvider) return data;
+	const { provider, ...rest } = data;
+	return rest;
+};
 
 app.post('/email/translate', async (c) => {
 	const params = await body(c);
 	const user = userContext.getUser(c);
 	const email = await translateService.userEmail(c, params.emailId, user.userId);
 	const data = await translateService.translate(c, email, params.lang, userQuota(c, user), formatOf(params));
-	return c.json(result.ok(data));
+	return c.json(result.ok(forViewer(data, isAdmin(c, user))));
 });
 
 app.post('/allEmail/translate', async (c) => {
 	const params = await body(c);
+	const user = userContext.getUser(c);
 	const email = await translateService.anyEmail(c, params.emailId);
-	const data = await translateService.translate(c, email, params.lang, userQuota(c, userContext.getUser(c)), formatOf(params));
-	return c.json(result.ok(data));
+	const data = await translateService.translate(c, email, params.lang, userQuota(c, user), formatOf(params));
+	return c.json(result.ok(forViewer(data, isAdmin(c, user))));
 });
 
 // 免登录，凭分享 token 访问，按 IP 计每日次数
@@ -32,7 +41,7 @@ app.post('/mail-share/translate', async (c) => {
 	const email = await mailShareService.translateSource(c, params);
 	const quota = { scope: 'translate-share-ip', subject: c.req.header('CF-Connecting-IP') || 'unknown' };
 	const data = await translateService.translate(c, email, params.lang, quota, formatOf(params));
-	return c.json(result.ok(data));
+	return c.json(result.ok(forViewer(data, false)));
 });
 
 app.get('/setting/translateCacheStats', async (c) => {

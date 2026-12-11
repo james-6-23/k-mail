@@ -125,6 +125,7 @@ describe('translateService', () => {
 			return new Response(JSON.stringify({ choices: [{ message: { content: `[T] ${messages[1].content}` } }] }));
 		});
 		vi.stubGlobal('fetch', fetchMock);
+		translateService.resetProviderState();
 	});
 
 	afterEach(() => {
@@ -151,6 +152,10 @@ describe('translateService', () => {
 		expect(url).toBe('https://llm.example.com/v1/chat/completions');
 		expect(init.headers.Authorization).toBe('Bearer sk-test');
 		expect(JSON.parse(init.body).messages[0].content).toContain('Simplified Chinese');
+		// 翻译不需要推理，请求里关闭思考
+		expect(JSON.parse(init.body)).toMatchObject({ chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'none' });
+		expect(data.provider).toBe('Primary');
+		expect(data.ms).toBeTypeOf('number');
 
 		const again = await translateService.translate(c, email, 'zh', null);
 		expect(again).toMatchObject({ subject: '[T] Hi', cached: true });
@@ -346,7 +351,7 @@ describe('translateService', () => {
 	describe('故障转移', () => {
 		const second = provider({ id: 'b', name: 'Backup', baseUrl: 'https://backup.example.com/v1', apiKey: 'sk-b' });
 
-		it('前一个服务出错时换下一个，同一次翻译里不再重试出错的服务', async () => {
+		it('前一个服务出错时先重试一次再换下一个，同一次翻译里不再用出错的服务', async () => {
 			setting = apiSetting({ translateProviders: [provider(), second] });
 			fetchMock.mockImplementation(async (url, init) => {
 				if (url.startsWith('https://llm.example.com')) return new Response('down', { status: 503 });
@@ -356,9 +361,11 @@ describe('translateService', () => {
 			const text = Array.from({ length: 300 }, (_, i) => `Paragraph ${i} `.repeat(5)).join('\n');
 			const data = await translateService.translate(c, { emailId: 30, subject: 'Hi', text, content: '' }, 'zh', null);
 			expect(data.subject).toBe('[B] Hi');
+			expect(data.provider).toBe('Backup');
 			const primaryCalls = fetchMock.mock.calls.filter(([url]) => url.startsWith('https://llm.example.com')).length;
-			// 并发发出的请求各自先试主服务一次，再换备用
-			expect(primaryCalls * 2).toBe(fetchMock.mock.calls.length);
+			const backupCalls = fetchMock.mock.calls.length - primaryCalls;
+			// 并发发出的请求各自在主服务上试两次（503 属于偶发错误，重试一次），再换备用
+			expect(primaryCalls).toBe(backupCalls * 2);
 			expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('https://backup')).every(([, init]) => init.headers.Authorization === 'Bearer sk-b')).toBe(true);
 		});
 
@@ -370,7 +377,55 @@ describe('translateService', () => {
 			const chain = { providers: [{ type: 'api', name: 'A', baseUrl: 'https://llm.example.com/v1', model: 'm' }, { type: 'api', name: 'B', baseUrl: 'https://backup.example.com/v1', model: 'm' }], skip: new Set() };
 			await translateService.call(c, chain, 'sys', 'one');
 			await translateService.call(c, chain, 'sys', 'two');
-			expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname)).toEqual(['llm.example.com', 'backup.example.com', 'backup.example.com']);
+			expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname)).toEqual(['llm.example.com', 'llm.example.com', 'backup.example.com', 'backup.example.com']);
+		});
+
+		it('偶发错误重试一次就成功时不换服务', async () => {
+			let calls = 0;
+			fetchMock.mockImplementation(async () => (++calls === 1
+				? new Response('busy', { status: 502 })
+				: new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))));
+			const chain = { providers: [{ type: 'api', name: 'A', baseUrl: 'https://llm.example.com/v1', model: 'm' }, { type: 'api', name: 'B', baseUrl: 'https://backup.example.com/v1', model: 'm' }], skip: new Set() };
+			expect(await translateService.call(c, chain, 'sys', 'one')).toBe('ok');
+			expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname)).toEqual(['llm.example.com', 'llm.example.com']);
+		});
+
+		it('鉴权等非偶发错误不重试，直接换下一个', async () => {
+			fetchMock.mockImplementation(async (url) => (url.startsWith('https://llm.example.com')
+				? new Response('bad key', { status: 401 })
+				: new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))));
+			const chain = { providers: [{ type: 'api', name: 'A', baseUrl: 'https://llm.example.com/v1', model: 'm' }, { type: 'api', name: 'B', baseUrl: 'https://backup.example.com/v1', model: 'm' }], skip: new Set() };
+			await translateService.call(c, chain, 'sys', 'one');
+			expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname)).toEqual(['llm.example.com', 'backup.example.com']);
+		});
+
+		it('刚出过错的服务在之后的翻译里排到后面', async () => {
+			setting = apiSetting({ translateProviders: [provider(), second] });
+			let primaryDown = true;
+			fetchMock.mockImplementation(async (url, init) => {
+				if (url.startsWith('https://llm.example.com') && primaryDown) return new Response('bad key', { status: 401 });
+				const { messages } = JSON.parse(init.body);
+				return new Response(JSON.stringify({ choices: [{ message: { content: `[${new URL(url).hostname}] ${messages[1].content}` } }] }));
+			});
+			await translateService.translate(c, await translateService.userEmail(c, 1, 1), 'zh', null);
+			primaryDown = false;
+			fetchMock.mockClear();
+			const data = await translateService.translate(c, await translateService.userEmail(c, 2, 1), 'zh', null);
+			expect(data.provider).toBe('Backup');
+			expect(fetchMock.mock.calls.every(([url]) => url.startsWith('https://backup.example.com'))).toBe(true);
+		});
+
+		it('接口不认识关闭思考的参数时去掉参数重试，并记住不再发送', async () => {
+			fetchMock.mockImplementation(async (url, init) => {
+				const body = JSON.parse(init.body);
+				if ('chat_template_kwargs' in body) return new Response('{"error":"Unrecognized request argument: chat_template_kwargs"}', { status: 400 });
+				return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+			});
+			const chain = { providers: [{ type: 'api', name: 'A', baseUrl: 'https://llm.example.com/v1', model: 'm' }], skip: new Set() };
+			expect(await translateService.call(c, chain, 'sys', 'one')).toBe('ok');
+			expect(await translateService.call(c, chain, 'sys', 'two')).toBe('ok');
+			const sent = fetchMock.mock.calls.map(([, init]) => 'reasoning_effort' in JSON.parse(init.body));
+			expect(sent).toEqual([true, false, false]);
 		});
 
 		it('返回空内容也会换下一个；全部失败时最后用 Workers AI', async () => {

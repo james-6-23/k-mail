@@ -145,6 +145,10 @@ export interface TranslateResult {
   truncated: boolean
   lang: string
   cached?: boolean
+  /** 主要由哪个翻译服务完成（仅站点管理员可见） */
+  provider?: string
+  /** 本次翻译耗时，毫秒；命中缓存时没有 */
+  ms?: number
 }
 
 export class ApiError extends Error {
