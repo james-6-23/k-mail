@@ -36,7 +36,7 @@ const accountService = {
 			throw new BizError(t('notEmail'));
 		}
 
-		if (!c.env.domain.includes(emailUtils.getDomain(email))) {
+		if (!(await settingService.hasDomain(c, email))) {
 			throw new BizError(t('notExistDomain'));
 		}
 
@@ -338,7 +338,7 @@ const accountService = {
 
 	async addRandom(c, params = {}, userId) {
 		const { minEmailPrefix, emailPrefixFilter } = await settingService.query(c);
-		const envDomains = tempMailUtils.parseEnvDomains(c.env.domain);
+		const envDomains = await settingService.domains(c);
 		if (envDomains.length === 0) {
 			throw new BizError(t('noDomainVariable'));
 		}

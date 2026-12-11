@@ -53,6 +53,7 @@ import { TranslateCacheRows } from './sys-settings/translate-cache'
 import { LoginPagePreview } from './sys-settings/login-page-preview'
 import { LOGIN_OPACITY_DEFAULT, LOGIN_OPACITY_MIN, normalizeLoginOpacity } from '@/lib/login-card'
 import { TranslateProvidersPanel } from './sys-settings/translate-providers'
+import { MailDomainsPanel } from './sys-settings/mail-domains'
 import { PageOutline } from './sys-settings/PageOutline'
 import type { SearchEntry } from './sys-settings/search'
 import {
@@ -89,6 +90,7 @@ type DialogState =
       type:
         | 'title'
         | 'emailPrefix'
+        | 'domains'
         | 'background'
         | 'resendList'
         | 'blacklist'
@@ -589,6 +591,24 @@ export default function SystemSettingsPage({
     switch (dialog.type) {
       case 'title':
         return { title: tt('changeTitle'), body: <TitleForm {...base} /> }
+      case 'domains':
+        return {
+          title: tt('mailDomains'),
+          desc: tt('mailDomainsHint'),
+          width: 'max-w-xl',
+          body: (
+            <MailDomainsPanel
+              lang={lang}
+              tt={tt}
+              canSet={canSet}
+              onChanged={() => {
+                void load(true)
+                refreshConfig()
+                markRow('mailDomains', 'saved')
+              }}
+            />
+          ),
+        }
       case 'emailPrefix':
         return {
           title: tt('emailPrefix'),
@@ -910,6 +930,12 @@ export default function SystemSettingsPage({
                   hint={tt('syncDeleteDesc')}
                 >
                   {sw('syncDelete')}
+                </SysRow>
+                <SysRow id="mailDomains" label={tt('mailDomains')} hint={tt('mailDomainsHint')}>
+                  <span className="text-xs text-fg-3">
+                    {fmt(tt('domainsSummary'), { n: s.domainList?.length ?? 0 })}
+                  </span>
+                  {configBtn(() => openDialog({ type: 'domains' }))}
                 </SysRow>
                 <SysRow id="emailPrefix" label={tt('emailPrefix')} hint={tt('emailPrefixHint')}>
                   <span className="text-xs text-fg-3">

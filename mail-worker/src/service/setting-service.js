@@ -12,8 +12,32 @@ import userContext from '../security/user-context';
 import domainUtils from '../utils/domain-uitls';
 import { parseProviders, translateAvailable } from '../utils/translate-utils';
 import translateCacheService, { normalizeCacheDays } from './translate-cache-service';
+import mailDomainStore from '../utils/mail-domain-store';
+
+const normalizeDomain = domain => String(domain || '').trim().replace(/^@/, '').toLowerCase();
+
+/** 部署变量 domain：JSON 字符串或数组；格式不对时抛错，提示检查部署配置 */
+function parseEnvDomains(raw) {
+	if (!raw) return [];
+	let list = raw;
+	if (typeof raw === 'string') {
+		try {
+			list = JSON.parse(raw);
+		} catch {
+			throw new BizError(t('notJsonDomain'));
+		}
+	}
+	return Array.isArray(list) ? list.map(normalizeDomain).filter(Boolean) : [];
+}
 
 const maskKey = key => (key ? `${key.slice(0, 6)}******` : '');
+
+/** 邮箱域名 = 部署变量 domain + 后台添加的域名 */
+function mergeDomains(c, setting) {
+	const envDomains = parseEnvDomains(c.env.domain);
+	const extraDomains = (setting.extraDomains || []).map(normalizeDomain).filter(Boolean);
+	return { envDomains, domains: [...new Set([...envDomains, ...extraDomains])] };
+}
 
 const settingService = {
 
@@ -22,6 +46,8 @@ const settingService = {
 		settingRow.resendTokens = JSON.parse(settingRow.resendTokens);
 		settingRow.translateProviders = parseProviders(settingRow.translateProviders);
 		settingRow.r2Domain = '';
+		// 后台添加的邮箱域名一起放进设置缓存，读设置时不用再查表
+		settingRow.extraDomains = (await mailDomainStore.list(c)).map(row => row.domain);
 		c.set('setting', settingRow);
 		await c.env.kv.put(KvConst.SETTING, JSON.stringify(settingRow));
 	},
@@ -38,22 +64,12 @@ const settingService = {
 			throw new BizError('数据库未初始化 Database not initialized.');
 		}
 
-		let domainList = c.env.domain;
-
-		if (typeof domainList === 'string') {
-			try {
-				domainList = JSON.parse(domainList)
-			} catch (error) {
-				throw new BizError(t('notJsonDomain'));
-			}
-		}
-
-		if (!c.env.domain) {
+		const { envDomains, domains } = mergeDomains(c, setting);
+		if (domains.length === 0) {
 			throw new BizError(t('noDomainVariable'));
 		}
-
-		domainList = domainList.map(item => '@' + item);
-		setting.domainList = domainList;
+		setting.envDomains = envDomains;
+		setting.domainList = domains.map(item => '@' + item);
 
 		let projectLink = c.env.project_link;
 		if (typeof projectLink === 'string' && projectLink === 'false') {
@@ -74,6 +90,20 @@ const settingService = {
 
 		c.set?.('setting', setting);
 		return setting;
+	},
+
+	/** 当前可用的全部邮箱域名（不带 @） */
+	async domains(c) {
+		const setting = await this.query(c);
+		// refresh 之后同一个请求里缓存的是数据库原始行，还没有 domainList
+		if (!setting.domainList) return mergeDomains(c, setting).domains;
+		return setting.domainList.map(item => item.slice(1));
+	},
+
+	/** 邮箱地址的域名是否是本站的邮箱域名 */
+	async hasDomain(c, email) {
+		const domain = normalizeDomain(String(email || '').split('@').pop());
+		return Boolean(domain) && (await this.domains(c)).includes(domain);
 	},
 
 	async get(c) {

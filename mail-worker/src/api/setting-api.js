@@ -2,6 +2,7 @@ import app from '../hono/hono';
 import result from '../model/result';
 import settingService from '../service/setting-service';
 import userContext from "../security/user-context";
+import mailDomainService from '../service/mail-domain-service';
 
 app.put('/setting/set', async (c) => {
 	await settingService.set(c, await c.req.json());
@@ -38,3 +39,22 @@ app.put('/setting/setBlacklist', async (c) => {
 	return c.json(result.ok(setting));
 })
 
+
+// 邮箱域名：部署变量里的只读，后台可以添加 / 删除；添加时顺便检查 MX 是否接入了 Cloudflare 邮件路由
+app.get('/setting/domainList', async (c) => {
+	return c.json(result.ok(await mailDomainService.list(c)));
+});
+
+app.get('/setting/domainCheck', async (c) => {
+	return c.json(result.ok(await mailDomainService.checkMx(c.req.query('domain'))));
+});
+
+app.post('/setting/domainAdd', async (c) => {
+	const { domain } = await c.req.json().catch(() => ({}));
+	return c.json(result.ok(await mailDomainService.add(c, domain)));
+});
+
+app.delete('/setting/domainDelete', async (c) => {
+	await mailDomainService.remove(c, c.req.query('domain'));
+	return c.json(result.ok());
+});

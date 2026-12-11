@@ -13,6 +13,7 @@ import dayjs from 'dayjs';
 import { isDel, roleConst } from '../const/entity-const';
 import email from '../entity/email';
 import userService from './user-service';
+import settingService from './setting-service';
 import KvConst from '../const/kv-const';
 import securityRateLimit from './security-rate-limit-service';
 
@@ -106,7 +107,7 @@ const publicService = {
 				throw new BizError(t('notEmail'));
 			}
 
-			if (!c.env.domain.includes(emailUtils.getDomain(emailRow.email))) {
+			if (!(await settingService.hasDomain(c, emailRow.email))) {
 				throw new BizError(t('notEmailDomain'));
 			}
 
