@@ -3,6 +3,7 @@ import email from '../entity/email';
 import { emailListColumns, emailBriefColumns } from '../lib/email-list-columns';
 import { summaryColumns, summarize, listText } from './mail-summary';
 import { mailSearch } from './mail-search';
+import { activitySegments } from './analysis-period';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
 import { and, desc, eq, gt, inArray, notInArray, lt, count, asc, sql, ne, or, like, lte, gte } from 'drizzle-orm';
 import { star } from '../entity/star';
@@ -404,7 +405,7 @@ const emailService = {
 			.all();
 	},
 
-	allEmailListFilters({ emailId, name, subject, accountEmail, userEmail, type, timeSort, withCursor = true, text, searchType, startDate, endDate }) {
+	allEmailListFilters({ emailId, name, subject, accountEmail, userEmail, type, timeSort, withCursor = true, text, searchType, startDate, endDate, metric, match }) {
 		const conditions = [
 			ne(email.status, emailConst.status.SAVING)
 		];
@@ -423,6 +424,34 @@ const emailService = {
 
 		if (type === 'noone') {
 			conditions.push(eq(email.status, emailConst.status.NOONE));
+		}
+
+		// 看板跳转使用精确分组键，不能把排行名称当作模糊查询（尤其是域名和 +tag 别名）。
+		if (metric) {
+			const { SENT, DELIVERED, BOUNCED, DELAYED, COMPLAINED, FAILED, NOONE } = emailConst.status;
+			const states = { submitted: SENT, delivered: DELIVERED, bounced: BOUNCED, delayed: DELAYED, complaints: COMPLAINED, failed: FAILED };
+			if (Object.hasOwn(states, metric)) conditions.push(eq(email.status, states[metric]));
+			else if (metric === 'other') conditions.push(notInArray(email.status, Object.values(states)));
+			else if (metric === 'sent') conditions.push(inArray(email.status, [SENT, DELIVERED]));
+			else if (metric === 'unassigned') conditions.push(or(eq(email.status, NOONE), lte(email.accountId, 0)));
+			else if (metric === 'codes') conditions.push(ne(email.code, ''));
+			else if (metric === 'sender') conditions.push(sql`TRIM(${email.name}) = ${match || ''}`);
+			else if (metric === 'hour') {
+				const parts = /^([0-6]:(?:[01]\d|2[0-3]))@(.+)$/.exec(match || '');
+				if (!parts) throw new BizError('Invalid activity hour', 400);
+				const segments = activitySegments(startDate, endDate, parts[2]);
+				if (type === 'send') conditions.push(inArray(email.status, [SENT, DELIVERED]));
+				conditions.push(or(...segments.map(([from, until, offset]) =>
+					sql`(${email.createTime} >= ${from} AND ${email.createTime} < ${until}
+						AND strftime('%w:%H', ${email.createTime}, ${offset}) = ${parts[1]})`
+				)));
+			}
+			else if (metric === 'origin' || metric === 'domain') {
+				const address = metric === 'origin' ? email.sendEmail : email.toEmail;
+				conditions.push(sql`LOWER(SUBSTR(${address}, INSTR(${address}, '@') + 1)) = ${String(match || '').toLowerCase()}`);
+			} else if (metric === 'mailbox' && Number.isSafeInteger(Number(match)) && Number(match) > 0) {
+				conditions.push(eq(email.accountId, Number(match)), ne(email.status, NOONE));
+			} else throw new BizError('Invalid analytics filter', 400);
 		}
 
 		if (userEmail) {
@@ -1440,9 +1469,11 @@ const emailService = {
 
 		full = full === 1;
 
-		const filters = this.allEmailListFilters({ emailId, name, subject, accountEmail, userEmail, type, timeSort, text, searchType, startDate, endDate });
+		const filterParams = { emailId, name, subject, accountEmail, userEmail, type, timeSort, text, searchType, startDate, endDate,
+			metric: params.metric, match: params.match };
+		const filters = this.allEmailListFilters(filterParams);
 		if (params.detailId) filters.push(eq(email.emailId, Number(params.detailId)));
-		const countFilters = this.allEmailListFilters({ emailId, name, subject, accountEmail, userEmail, type, timeSort, text, searchType, startDate, endDate, withCursor: false });
+		const countFilters = this.allEmailListFilters({ ...filterParams, withCursor: false });
 		const searchUser = Boolean(text?.trim() && searchType === 'user');
 		const summary = Number(params.summary) === 1;
 		const skipMeta = Number(params.skipMeta) === 1;

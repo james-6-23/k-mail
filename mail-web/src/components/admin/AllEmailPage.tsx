@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import dayjs from 'dayjs'
 import {
   ArrowDownWideNarrow,
   AtSign,
@@ -43,6 +44,7 @@ import { linkSourceOf } from '@/lib/link-guard'
 import { LinkChip } from '@/components/MailTable'
 import { WindowedRows } from '../workspace/WindowedRows'
 import { shareRealtime } from '@/lib/tab-sync'
+import { metricLabels, type Metric } from './analysis/report'
 
 const DICT = {
   zh: {
@@ -226,7 +228,15 @@ export type AllEmailT = (key: keyof typeof DICT.zh) => string
 type SearchType = 'subject' | 'sender' | 'senderAddress' | 'user' | 'account'
 type MailStatus = 'all' | 'receive' | 'send' | 'delete' | 'noone'
 
-interface SearchParams {
+interface ReportFilters {
+  metric?: Metric
+  match?: string
+  label?: string
+  since?: number
+  through?: number
+}
+
+interface SearchParams extends ReportFilters {
   text: string
   type: SearchType
   status: MailStatus
@@ -243,7 +253,7 @@ const SEARCH_TYPES: readonly SearchType[] = ['subject', 'sender', 'senderAddress
 const MAIL_STATUSES: readonly MailStatus[] = ['all', 'receive', 'send', 'delete', 'noone']
 const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
-interface HashFilters {
+interface HashFilters extends ReportFilters {
   text: string
   type: SearchType
   status: MailStatus
@@ -278,12 +288,20 @@ function readFiltersFromHash(): HashFilters {
   let to = date('to')
   if (!from && !to) from = to = date('date')
   if (from && to && to < from) to = ''
+  const metric = params.get('metric') || ''
+  const since = Number(params.get('since'))
+  const through = Number(params.get('through'))
+  const precise = since > 0 && through >= since && Number.isFinite(new Date(through).valueOf())
   return {
     text,
     type,
     status: rawStatus && MAIL_STATUSES.includes(rawStatus) ? rawStatus : 'all',
     from,
     to,
+    ...(Object.hasOwn(metricLabels.zh, metric) && {
+      metric: metric as Metric, match: params.get('match') || undefined, label: params.get('label') || undefined,
+    }),
+    ...(precise && { since, through }),
     timeSort: params.get('sort') === '1' ? 1 : 0,
   }
 }
@@ -297,6 +315,13 @@ function writeFiltersToHash(f: HashFilters) {
   if (f.status !== 'all') params.set('status', f.status)
   if (f.from) params.set('from', f.from)
   if (f.to) params.set('to', f.to)
+  if (f.metric) params.set('metric', f.metric)
+  if (f.match) params.set('match', f.match)
+  if (f.label) params.set('label', f.label)
+  if (f.since && f.through) {
+    params.set('since', String(f.since))
+    params.set('through', String(f.through))
+  }
   if (f.timeSort === 1) params.set('sort', '1')
   const query = params.toString()
   const hash = `#/all-email${query ? `?${query}` : ''}`
@@ -316,8 +341,10 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
     text: initial.text,
     type: initial.text ? initial.type : 'subject',
     status: initial.status,
-    startDate: localDateToUtc(initial.from),
-    endDate: localDateToUtc(initial.to, true),
+    startDate: initial.since ? new Date(initial.since).toISOString().slice(0, 19).replace('T', ' ') : localDateToUtc(initial.from),
+    endDate: initial.through ? new Date(initial.through).toISOString().slice(0, 19).replace('T', ' ') : localDateToUtc(initial.to, true),
+    since: initial.since, through: initial.through,
+    metric: initial.metric, match: initial.match, label: initial.label,
   }))
   const [timeSort, setTimeSort] = useState<0 | 1>(initial.timeSort)
   // 输入中的草稿
@@ -329,9 +356,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
   // 已生效的筛选写回地址，刷新后保留
   useEffect(() => {
     writeFiltersToHash({
-      text: search.text,
-      type: search.type,
-      status: search.status,
+      ...search,
       from: search.startDate ? startLocal : '',
       to: search.endDate ? endLocal : '',
       timeSort,
@@ -409,6 +434,8 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
         searchType: s.type,
         startDate: s.startDate,
         endDate: s.endDate,
+        metric: s.metric,
+        match: s.match,
       }, listController.current?.signal)
       if (seq !== seqRef.current) return
       const list = data?.list || []
@@ -486,7 +513,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
     pullPending.current = false
     if (latestId === null) return
     const s = searchRef.current
-    if (s.text || s.startDate || s.endDate || (s.status && s.status !== 'all' && s.status !== 'receive')) return
+    if (s.text || s.metric || s.startDate || s.endDate || (s.status && s.status !== 'all' && s.status !== 'receive')) return
 
     const curSort = timeSortRef.current
     const curSeq = seqRef.current
@@ -602,6 +629,13 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
     if (text || search.text) setSearch((s) => ({ ...s, type, text }))
   }
 
+  const changeDates = (start: string, end: string) => {
+    setSearch(s => ({
+      ...s, since: undefined, through: undefined,
+      ...(s.metric === 'hour' && { metric: undefined, match: undefined, label: undefined }),
+      startDate: localDateToUtc(start), endDate: localDateToUtc(end, true),
+    }))
+  }
   const changeStart = (value: string) => {
     setStartLocal(value)
     let end = endLocal
@@ -609,15 +643,16 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
       end = ''
       setEndLocal('')
     }
-    setSearch((s) => ({ ...s, startDate: localDateToUtc(value), endDate: localDateToUtc(end, true) }))
+    changeDates(value, end)
   }
 
   const changeEnd = (value: string) => {
     setEndLocal(value)
-    setSearch((s) => ({ ...s, endDate: localDateToUtc(value, true) }))
+    changeDates(startLocal, value)
   }
 
   const isFiltered =
+    Boolean(search.metric) ||
     Boolean(search.text) ||
     Boolean(textDraft) ||
     search.status !== 'all' ||
@@ -641,7 +676,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
     setTypeDraft(typeMap[kind])
     setStartLocal('')
     setEndLocal('')
-    setSearch((s) => ({ ...s, text, type: typeMap[kind], startDate: '', endDate: '' }))
+    setSearch((s) => ({ ...DEFAULT_SEARCH, status: s.status, text, type: typeMap[kind] }))
   }
 
   const refresh = () => {
@@ -853,7 +888,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
       </div>
       <Select<MailStatus>
         value={search.status}
-        onChange={(status) => setSearch((s) => ({ ...s, status }))}
+        onChange={(status) => setSearch((s) => ({ ...s, status, metric: undefined, match: undefined, label: undefined }))}
         options={statusOptions}
         className="w-[calc(50%-4px)] shrink-0 sm:w-32"
       />
@@ -886,6 +921,18 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
           className="h-full min-w-0 flex-1 bg-transparent px-3 text-[13px] sm:w-[8.5rem] sm:flex-none text-fg tabular-nums focus:outline-none"
         />
       </div>
+      {search.since && search.through && (
+        <span className="text-xs tabular-nums text-fg-2">
+          {dayjs(search.since).format('MM/DD HH:mm:ss')} – {dayjs(search.through).format('MM/DD HH:mm:ss')}
+        </span>
+      )}
+      {search.metric && (
+        <button type="button" className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft px-3 py-1.5 text-xs text-accent-ink"
+          onClick={() => setSearch(s => ({ ...s, metric: undefined, match: undefined, label: undefined }))}>
+          <span className="truncate">{metricLabels[lang][search.metric]}{search.match && ` · ${search.label || search.match}`}</span>
+          <X className="size-3 shrink-0" />
+        </button>
+      )}
       {isFiltered && (
         <Button variant="ghost" size="sm" onClick={resetFilters}>
           <X className="h-3.5 w-3.5" />

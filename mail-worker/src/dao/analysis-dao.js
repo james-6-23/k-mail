@@ -117,7 +117,7 @@ const analysisDao = {
             SELECT
                 COUNT(*) AS total,
                 SUM(CASE WHEN code != '' THEN 1 ELSE 0 END) AS codeTotal,
-                COUNT(DISTINCT account_id) AS activeAccounts
+                COUNT(DISTINCT CASE WHEN account_id > 0 AND status NOT IN (6, 7) THEN account_id END) AS activeAccounts
             FROM
                 email
             WHERE
@@ -195,6 +195,8 @@ const analysisDao = {
                 LEFT JOIN account a ON a.account_id = e.account_id
             WHERE
                 e.type = 0
+                AND e.account_id > 0
+                AND e.status NOT IN (6, 7)
                 AND e.create_time >= ${start}
                 AND e.create_time < ${end}
             GROUP BY

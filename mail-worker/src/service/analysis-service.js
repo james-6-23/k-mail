@@ -6,6 +6,8 @@ import { emailConst } from '../const/entity-const';
 import kvConst from '../const/kv-const';
 import dayjs from 'dayjs';
 import { toUtc } from '../utils/date-uitil';
+import { dashboard } from './dashboard-service';
+import { forEachLimit } from '../utils/concurrency';
 
 /** 允许的趋势统计天数，第一个为默认值 */
 const RANGE_DAYS = [15, 7, 30, 90];
@@ -13,6 +15,9 @@ const RANGE_DAYS = [15, 7, 30, 90];
 const analysisService = {
 
 	async echarts(c, params) {
+		if (params?.view === 'dashboard' || params?.view === 'domain') {
+			return dashboard(c, params, this.analysisCacheEnabled(c));
+		}
 		params = { ...params, days: this.normalizeDays(params?.days) };
 
 		if (!this.analysisCacheEnabled(c)) {
@@ -20,7 +25,7 @@ const analysisService = {
 		}
 
 		const cacheKey = this.echartsCacheKey(params);
-		const cache = await c.env.kv.get(cacheKey, { type: 'json' });
+		const cache = params.refresh === '1' ? null : await c.env.kv.get(cacheKey, { type: 'json' });
 
 		if (cache) {
 			return cache;
@@ -43,7 +48,7 @@ const analysisService = {
 
 		const { keys } = await c.env.kv.list({ prefix: kvConst.ANALYSIS_ECHARTS });
 
-		await Promise.all(keys.map(key => this.refreshEchartsCacheByKey(c, key.name)));
+		await forEachLimit(keys, 2, key => this.refreshEchartsCacheByKey(c, key.name));
 	},
 
 	async queryEcharts(c, params) {
