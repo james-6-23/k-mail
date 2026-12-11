@@ -452,6 +452,8 @@ export function Workspace({
     () => emails.find((e) => e.emailId === selectedEmailId) || null,
     [emails, selectedEmailId]
   )
+  // 小屏阅读邮件时详情占满整个工作区，收起上方的邮箱栏和筛选栏
+  const mobileReading = !tableMode && tab !== 'drafts' && Boolean(selectedEmail)
 
   const unreadCount = useMemo(() => {
     if (!inboxLike) return 0
@@ -2878,7 +2880,12 @@ export function Workspace({
                 /* ========================================================== */
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                   {/* 第 1 层：顶部邮箱状态与实时指标横幅 */}
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/35 px-3.5 py-2">
+                  <div
+                    className={cn(
+                      'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/35 px-3.5 py-2',
+                      mobileReading && 'max-md:hidden'
+                    )}
+                  >
                     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5">
                       <button
                         type="button"
@@ -3062,11 +3069,16 @@ export function Workspace({
                   </div>
 
                   {/* 第 2 层：ModelProbe 同款搜索框 + 文件夹胶囊 + 快速筛选胶囊 + 多选/刷新栏 */}
-                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/20 px-3.5 py-2">
-                    {/* 小屏幕上拆成三行：搜索 / 文件夹 / 快速筛选 + 操作按钮 */}
+                  <div
+                    className={cn(
+                      'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/20 px-3.5 py-2',
+                      mobileReading && 'max-md:hidden'
+                    )}
+                  >
+                    {/* 小屏幕上拆成三行：搜索 + 操作按钮 / 文件夹 / 快速筛选 + 发件人筛选 */}
                     <div className="contents md:flex md:min-w-0 md:flex-1 md:flex-wrap md:items-center md:gap-2">
                       {/* 主搜索框 */}
-                      <div className="relative w-full md:w-[236px]">
+                      <div className="relative min-w-0 grow basis-40 md:w-[236px] md:flex-none">
                         <Search
                           className={cn(
                             'pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 transition-colors',
@@ -3100,7 +3112,7 @@ export function Workspace({
                       </div>
 
                       {/* 收件箱 / 全部收件 / 星标 / 已发送 分段胶囊 */}
-                      <div className="seg-track seg-track-scroll max-md:w-full">
+                      <div className="seg-track seg-track-scroll max-md:order-2 max-md:w-full">
                         {navItems.map((item) => (
                           <button
                             key={item.id}
@@ -3121,7 +3133,7 @@ export function Workspace({
 
                       {/* 全部 / 仅未读 / 验证码 / 含附件 快速过滤胶囊（草稿箱不需要） */}
                       {tab !== 'drafts' && (
-                      <div className="seg-track">
+                      <div className="seg-track max-md:order-3">
                         {(
                           [
                             { id: 'all' as MailQuickFilter, label: t('filterAll') },
@@ -3156,6 +3168,7 @@ export function Workspace({
                       )}
 
                       {senderFilterEnabled && (
+                        <div className="flex min-w-0 max-md:order-3">
                         <SenderFilter
                           key={senderScope}
                           value={senderFilter}
@@ -3177,11 +3190,12 @@ export function Workspace({
                             clear: t('senderClear'),
                           }}
                         />
+                        </div>
                       )}
                     </div>
 
                     {/* 多选批量操作 & 刷新按钮 */}
-                    <div className={cn('ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5', tab === 'drafts' && '!hidden')}>
+                    <div className={cn('ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5 max-md:order-1', tab === 'drafts' && '!hidden')}>
                       {batchMode && (
                         <>
                           <button
@@ -3413,7 +3427,7 @@ export function Workspace({
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ type: 'spring', stiffness: 380, damping: 36 }}
-              className="rc-frosted-popover fixed inset-y-0 left-0 z-50 flex w-[292px] flex-col rounded-r-3xl md:hidden"
+              className="rc-frosted-popover fixed inset-y-0 left-0 z-50 flex w-[292px] max-w-[85vw] flex-col rounded-r-3xl pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)] md:hidden"
             >
               <div className="flex h-13 shrink-0 items-center justify-between border-b border-line px-4">
                 <div className="flex items-center gap-2.5">

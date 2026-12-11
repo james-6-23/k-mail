@@ -372,7 +372,7 @@ export default function RegKeysPage({ lang, hasPerm }: AdminPageProps) {
             onSubmit={search}
             placeholder={tt('search')}
           />
-          <div className="inline-flex h-9 items-center rounded-xl bg-surface-2 p-0.5">
+          <div className="inline-flex h-9 min-w-0 max-w-full items-center overflow-x-auto rounded-xl bg-surface-2 p-0.5 [scrollbar-width:none] max-sm:flex-1 [&::-webkit-scrollbar]:hidden">
             {filters.map((f) => (
               <button
                 key={f.key}
@@ -383,7 +383,7 @@ export default function RegKeysPage({ lang, hasPerm }: AdminPageProps) {
                   setSelected(new Set())
                 }}
                 className={cn(
-                  'inline-flex h-full items-center gap-1.5 rounded-[10px] px-3 text-[13px] transition-colors cursor-pointer',
+                  'inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-[13px] transition-colors cursor-pointer sm:px-3',
                   status === f.key ? 'bg-surface font-medium text-fg shadow-card' : 'text-fg-3 hover:text-fg'
                 )}
               >

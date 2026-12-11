@@ -44,17 +44,18 @@ export function PageShell({
 }) {
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      <div className="shrink-0 border-b border-line bg-surface/40 px-5 pb-4 pt-4 sm:px-7">
+      <div className="shrink-0 border-b border-line bg-surface/40 px-4 pb-3.5 pt-4 sm:px-7 sm:pb-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
+          {/* 标题区留出最小宽度：操作按钮放得下就并排，放不下再整体换行 */}
+          <div className="min-w-0 grow basis-44">
             <h1 className="text-[16px] font-semibold tracking-tight text-fg">{title}</h1>
             {description && <p className="mt-0.5 text-xs text-fg-3">{description}</p>}
           </div>
-          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </div>
         {toolbar && <div className="mt-3.5 flex flex-wrap items-center gap-2">{toolbar}</div>}
       </div>
-      <div className={cn('min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-7', bodyClassName)}>{children}</div>
+      <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-5', bodyClassName)}>{children}</div>
     </div>
   )
 }
@@ -77,12 +78,12 @@ export function Section({
   return (
     <section className={cn('rc-group', className)}>
       {(title || actions) && (
-        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
+          <div className="min-w-0 grow basis-40">
             {title && <h2 className="text-[13.5px] font-semibold text-fg">{title}</h2>}
             {description && <p className="mt-0.5 text-xs text-fg-3">{description}</p>}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+          {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
       <div className={bodyClassName}>{children}</div>
@@ -108,17 +109,17 @@ export function SettingRow({
   return (
     <div
       className={cn(
-        'border-b border-line px-5 py-3 last:border-b-0',
-        stacked ? 'space-y-2.5' : 'flex flex-wrap items-center justify-between gap-x-6 gap-y-2',
+        'border-b border-line px-4 py-3 last:border-b-0 sm:px-5',
+        stacked ? 'space-y-2.5' : 'flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 sm:gap-x-6',
         className
       )}
     >
-      <div className="min-w-0 flex-1">
+      <div className={cn('min-w-0', !stacked && 'grow basis-36')}>
         <div className="text-[13px] font-medium text-fg">{label}</div>
         {hint && <div className="mt-0.5 text-xs leading-relaxed text-fg-3">{hint}</div>}
       </div>
       {children !== undefined && (
-        <div className={cn(stacked ? 'w-full' : 'flex shrink-0 items-center gap-2')}>{children}</div>
+        <div className={cn(stacked ? 'w-full' : 'flex max-w-full shrink-0 flex-wrap items-center gap-2')}>{children}</div>
       )}
     </div>
   )

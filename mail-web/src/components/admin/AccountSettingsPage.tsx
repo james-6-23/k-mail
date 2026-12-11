@@ -587,7 +587,7 @@ export default function AccountSettingsPage({
 
       {/* 右侧 Raycast 丝绸内容画布 */}
       <div className="rc-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 lg:px-10">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5 lg:px-10">
           <div className="mx-auto flex w-full max-w-[780px] flex-col gap-6 pb-10">
             {/* 顶部流派横幅卡 */}
             <div className="rc-group flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
@@ -974,7 +974,7 @@ export default function AccountSettingsPage({
                     <div className="rc-row flex-wrap">
                       <span className="text-[13px] font-medium text-fg">{tt('username')}</span>
                       {editingName ? (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 max-sm:w-full">
                           <Input
                             value={nameDraft}
                             onChange={(e) => setNameDraft(e.target.value)}
@@ -983,7 +983,7 @@ export default function AccountSettingsPage({
                               if (e.key === 'Escape') setEditingName(false)
                             }}
                             autoFocus
-                            className="h-8 w-44 text-[13px]"
+                            className="h-8 w-44 text-[13px] max-sm:min-w-0 max-sm:flex-1"
                           />
                           <Button variant="ghost" size="sm" onClick={() => setEditingName(false)}>
                             {tt('cancel')}
@@ -1022,7 +1022,7 @@ export default function AccountSettingsPage({
 
                     <div className="rc-row">
                       <span className="text-[13px] font-medium text-fg">{tt('email')}</span>
-                      <span className="font-mono text-[12.5px] text-fg-2">{user.email}</span>
+                      <span className="min-w-0 break-all font-mono text-[12.5px] text-fg-2">{user.email}</span>
                     </div>
 
                     {typeof sendCount === 'number' && (

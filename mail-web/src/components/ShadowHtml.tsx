@@ -6,6 +6,7 @@ import { applyTranslations, BILINGUAL_CLASS, type TranslateMode } from '@/lib/ht
 import { requestOpenLink, type LinkSource } from '@/lib/link-guard'
 
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:'])
+const MIN_FIT_ZOOM = 0.5
 
 /** 检测邮件是否自带复杂的固定背景色表格模板（如营销邮件），此类邮件在浅色信纸上可读性最佳 */
 function hasHardcodedTemplateBg(rawHtml: string): boolean {
@@ -193,7 +194,32 @@ export function ShadowHtml({
       if (requestOpenLink(href, linkSourceRef.current)) e.preventDefault()
     }
     shadow.addEventListener('click', onClick)
-    return () => shadow.removeEventListener('click', onClick)
+
+    // 固定宽度的邮件模板（常见 600px 表格）在窄屏上按比例缩小到容器宽度，
+    // 缩到下限仍放不下时，剩余部分由外层横向滚动
+    const fitWidth = () => {
+      if (!(body instanceof HTMLElement)) return
+      body.style.zoom = ''
+      const avail = host.clientWidth
+      const need = body.scrollWidth
+      if (avail > 0 && need > avail + 1) body.style.zoom = String(Math.max(MIN_FIT_ZOOM, avail / need))
+    }
+    fitWidth()
+    let lastWidth = host.clientWidth
+    const ro = new ResizeObserver(() => {
+      if (host.clientWidth === lastWidth) return
+      lastWidth = host.clientWidth
+      fitWidth()
+    })
+    ro.observe(host)
+    // 图片加载完成后宽度可能变化
+    shadow.addEventListener('load', fitWidth, true)
+
+    return () => {
+      shadow.removeEventListener('click', onClick)
+      shadow.removeEventListener('load', fitWidth, true)
+      ro.disconnect()
+    }
   }, [html, useDarkSurface, translations, translateMode])
 
   return (
@@ -205,7 +231,7 @@ export function ShadowHtml({
           : 'bg-[#f8fafc] text-zinc-900 ring-1 ring-black/6 dark:bg-[#f4f6fb] dark:ring-white/12'
       )}
     >
-      <div className={cn('overflow-x-auto', useDarkSurface ? 'p-1' : 'p-4 sm:p-5')}>
+      <div className={cn('overflow-x-auto', useDarkSurface ? 'p-1' : 'p-3 sm:p-5')}>
         <div ref={hostRef} />
       </div>
     </div>

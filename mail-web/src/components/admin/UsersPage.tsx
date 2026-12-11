@@ -812,14 +812,14 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
         placeholder={tt('searchByEmail')}
         className="sm:w-72"
       />
-      <div className="inline-flex h-9 items-center rounded-xl bg-surface-2 p-0.5">
+      <div className="inline-flex h-9 min-w-0 max-w-full items-center overflow-x-auto rounded-xl bg-surface-2 p-0.5 [scrollbar-width:none] max-sm:flex-1 [&::-webkit-scrollbar]:hidden">
         {statusTabs.map((s) => (
           <button
             key={s.value}
             type="button"
             onClick={() => setQuery((q) => (q.status === s.value ? q : { ...q, status: s.value, num: 1 }))}
             className={cn(
-              'inline-flex h-full items-center gap-1.5 rounded-[10px] px-3 text-[13px] transition-colors cursor-pointer',
+              'inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-[13px] transition-colors cursor-pointer sm:px-3',
               query.status === s.value ? 'bg-surface font-medium text-fg shadow-card' : 'text-fg-3 hover:text-fg'
             )}
           >
@@ -843,7 +843,7 @@ export default function UsersPage({ lang, user, config, hasPerm }: AdminPageProp
           onClick={() => setQuery((q) => ({ ...q, timeSort: q.timeSort ? 0 : 1, num: 1 }))}
         >
           {query.timeSort ? <ArrowUpNarrowWide className="h-4 w-4" /> : <ArrowDownWideNarrow className="h-4 w-4" />}
-          {query.timeSort ? tt('oldest') : tt('newest')}
+          <span className="hidden sm:inline">{query.timeSort ? tt('oldest') : tt('newest')}</span>
         </Button>
         <Button variant="ghost" size="icon" title={tt('refresh')} onClick={refresh}>
           <RefreshCw className={cn('h-4 w-4', loading && !firstLoad && 'animate-spin')} />

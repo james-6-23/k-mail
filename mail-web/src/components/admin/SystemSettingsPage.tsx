@@ -952,8 +952,8 @@ export default function SystemSettingsPage({
           {activeSection === 'custom' && (
             <>
               <SettingGroup id="brand" title={sg.brand}>
-                <SysRow id="title" label={tt('websiteTitle')} hint={tt('websiteTitleHint')}>
-                  <div className="flex items-center gap-2">
+                <SysRow id="title" label={tt('websiteTitle')} hint={tt('websiteTitleHint')} wide>
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     <Input
                       value={titleDraft}
                       disabled={!canSet}
@@ -965,7 +965,7 @@ export default function SystemSettingsPage({
                           void saveTitle()
                         }
                       }}
-                      className="h-9 w-44 text-[13px] sm:w-56"
+                      className="h-9 min-w-0 flex-1 text-[13px] sm:w-56 sm:flex-none"
                     />
                     <Button
                       variant="primary"
@@ -985,24 +985,24 @@ export default function SystemSettingsPage({
               </SettingGroup>
 
               <SettingGroup id="loginCard" title={sg.loginCard}>
-                <SysRow id="background" label={tt('loginBackground')} hint={tt('loginBackgroundHint')}>
-                  <div className="flex items-center gap-3">
+                <SysRow id="background" label={tt('loginBackground')} hint={tt('loginBackgroundHint')} wide>
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
                     {bgUrl && !bgBroken ? (
                       <a
                         href={bgUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="block overflow-hidden rounded-xl border border-line"
+                        className="block min-w-0 overflow-hidden rounded-xl border border-line max-sm:flex-1"
                       >
                         <img
                           src={bgUrl}
                           alt=""
                           onError={() => setBgBroken(true)}
-                          className="h-[92px] w-40 object-cover transition-transform hover:scale-105"
+                          className="h-[92px] w-full object-cover transition-transform hover:scale-105 sm:w-40"
                         />
                       </a>
                     ) : (
-                      <div className="flex h-[92px] w-40 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line-strong bg-surface-2 text-fg-3">
+                      <div className="flex h-[92px] w-40 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line-strong bg-surface-2 text-fg-3 max-sm:min-w-0 max-sm:flex-1">
                         <ImageIcon className="h-5 w-5" strokeWidth={1.6} />
                         <span className="text-[11px]">{tt('noBackground')}</span>
                       </div>
@@ -1033,8 +1033,13 @@ export default function SystemSettingsPage({
                   id="loginOpacity"
                   label={tt('loginBoxOpacity')}
                   hint={tt('loginBoxOpacityHint')}
+                  wide
                 >
-                  {!s.background && <Badge tone="amber">{tt('loginBoxOpacityNeedBg')}</Badge>}
+                  {!s.background && (
+                    <span className="max-sm:w-full">
+                      <Badge tone="amber">{tt('loginBoxOpacityNeedBg')}</Badge>
+                    </span>
+                  )}
                   <input
                     type="range"
                     min={LOGIN_OPACITY_MIN * 100}
@@ -1044,7 +1049,7 @@ export default function SystemSettingsPage({
                     disabled={!canSet}
                     aria-label={tt('loginBoxOpacity')}
                     onChange={(e) => changeOpacity(Number(e.target.value) / 100)}
-                    className="w-32 cursor-pointer accent-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="w-32 cursor-pointer accent-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-50 max-sm:min-w-0 max-sm:flex-1"
                   />
                   <NumberField
                     value={Math.round(opacity * 100)}

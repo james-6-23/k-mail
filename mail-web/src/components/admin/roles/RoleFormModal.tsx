@@ -180,7 +180,7 @@ function RoleForm({
 
   return (
     <div>
-      <div className="-mx-6 max-h-[min(66vh,640px)] overflow-y-auto px-6 pb-1 lg:grid lg:max-h-none lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-7 lg:overflow-visible">
+      <div className="-mx-4 max-h-[min(66vh,640px)] overflow-y-auto px-4 pb-1 sm:-mx-5 sm:px-5 lg:grid lg:max-h-none lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-7 lg:overflow-visible">
         <div className="space-y-5 lg:-mx-1.5 lg:max-h-[min(68vh,620px)] lg:overflow-y-auto lg:px-1.5 lg:pb-1">
           <div className="grid gap-4 sm:grid-cols-[1fr_120px]">
             <Field label={tt('roleName')}>

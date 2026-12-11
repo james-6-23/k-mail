@@ -1607,6 +1607,24 @@ body,
   overflow: hidden;
 }
 
+/* viewport-fit=cover 时避开刘海与底部手势条 */
+#root {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+
+/* iOS Safari 聚焦字号小于 16px 的输入框会自动放大页面，仅在 iOS 触屏上统一用 16px */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+    textarea,
+    select,
+    [contenteditable='true'] {
+      font-size: 16px;
+    }
+  }
+}
+
 ::selection {
   background: var(--c-accent-tint);
   color: var(--c-fg);
@@ -1904,6 +1922,24 @@ html[data-style='crispStudio'] .rc-group {
 
 .rc-row:last-child {
   border-bottom: none;
+}
+
+/* 横排设置行：左侧标签至少保留约 9 个汉字宽，放不下时右侧控件换到下一行，
+   避免窄屏下标签和说明被挤成一字一行 */
+.rc-row:not(.flex-col) {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.rc-row:not(.flex-col) > :first-child:not(:only-child):not(svg) {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+
+@media (max-width: 639px) {
+  .rc-row {
+    padding: 12px 14px;
+  }
 }
 
 @layer components {

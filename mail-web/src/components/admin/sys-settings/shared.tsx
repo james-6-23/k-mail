@@ -465,6 +465,7 @@ export function SysRow({
   hint,
   children,
   extra,
+  wide,
 }: {
   id: string
   label: React.ReactNode
@@ -472,6 +473,8 @@ export function SysRow({
   children?: React.ReactNode
   /** 行下方整宽区域（如可展开的说明） */
   extra?: React.ReactNode
+  /** 控件较宽（输入框、滑块等）：小屏时控件区独占一行并撑满 */
+  wide?: boolean
 }) {
   const ctx = useContext(SysRowContext)
   const state = ctx?.rowState[id]
@@ -481,7 +484,7 @@ export function SysRow({
       id={sysRowDomId(id)}
       data-sys-row={id}
       className={cn(
-        'relative flex scroll-mt-24 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-line px-5 py-3 transition-colors duration-500 last:border-b-0',
+        'relative flex scroll-mt-24 flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-b border-line px-4 py-3 transition-colors duration-500 last:border-b-0 sm:gap-x-6 sm:px-5',
         flash && 'bg-accent-soft'
       )}
     >
@@ -493,12 +496,18 @@ export function SysRow({
           className="pointer-events-none absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-accent"
         />
       )}
-      <div className="min-w-0 flex-1">
+      {/* 标签留出最小宽度，放不下时控件整体换到下一行，而不是把文字挤成竖排 */}
+      <div className="min-w-0 grow basis-36">
         <div className="text-[13px] font-medium text-fg">{label}</div>
         {hint && <div className="mt-0.5 text-xs leading-relaxed text-fg-3">{hint}</div>}
       </div>
       {(children !== undefined || state) && (
-        <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
+        <div
+          className={cn(
+            'flex max-w-full shrink-0 flex-wrap items-center gap-2 sm:justify-end',
+            wide && 'max-sm:w-full'
+          )}
+        >
           {ctx && <SaveIndicator state={state} tt={ctx.tt} />}
           {children}
         </div>

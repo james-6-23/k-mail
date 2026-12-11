@@ -17,7 +17,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         type={type}
         className={cn(
-          'relative inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition-all duration-150 cursor-pointer select-none active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/45',
+          'relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-medium transition-all duration-150 cursor-pointer select-none active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/45',
           variant === 'primary' &&
             'bg-accent text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_14px_-3px_var(--c-accent-glow)] hover:bg-accent-hover hover:brightness-[1.03]',
           variant === 'secondary' &&
@@ -99,9 +99,10 @@ export function Modal({
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.98, y: 4 }}
                 transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.85 }}
-                className="rc-frosted-popover relative overflow-hidden rounded-[22px] p-5"
+                // 内容超出屏幕高度时在弹窗内滚动（小屏、软键盘弹起时）
+                className="rc-frosted-popover relative max-h-[calc(100dvh-2rem)] overflow-y-auto overflow-x-hidden overscroll-contain rounded-[22px] p-4 sm:p-5"
               >
-                <div className="mb-5 flex items-start justify-between gap-4">
+                <div className="mb-4 flex items-start justify-between gap-4 sm:mb-5">
                   <div className="flex min-w-0 items-start gap-3">
                     {icon && (
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-accent/20 bg-accent-soft text-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">

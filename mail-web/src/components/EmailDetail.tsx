@@ -941,7 +941,7 @@ export function EmailDetail({
             icon={<MailOpen className="h-5 w-5" />}
             maxWidth="max-w-5xl"
           >
-            <div className="-mx-5 -mb-5 max-h-[calc(100dvh-11rem)] overflow-y-auto border-t border-line px-5 py-5">
+            <div className="-mx-4 -mb-4 max-h-[calc(100dvh-11rem)] overflow-y-auto border-t border-line px-4 py-4 sm:-mx-5 sm:-mb-5 sm:px-5 sm:py-5">
               {bodyContent}
             </div>
           </Modal>
