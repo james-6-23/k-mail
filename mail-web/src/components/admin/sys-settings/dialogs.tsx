@@ -422,8 +422,20 @@ const BOT_PROFILE_LIMITS = { name: 64, shortDescription: 120, description: 512 }
 
 type BotProfile = { username: string; name: string; shortDescription: string; description: string }
 
-/** 机器人资料：保存新 Token 后自动弹出（fresh），也可以从 Telegram 配置里手动打开 */
-export function TgBotProfileForm({ tt, canSet, fresh, onDone }: { tt: Tt; canSet: boolean; fresh?: boolean; onDone: () => void }) {
+/** 机器人资料：保存新 Token 后自动弹出（fresh），也可以从 Telegram 配置里手动打开；用户自建机器人走 /my/telegram/bot-profile */
+export function TgBotProfileForm({
+  tt,
+  canSet,
+  fresh,
+  onDone,
+  endpoint = '/setting/tgBotProfile',
+}: {
+  tt: Tt
+  canSet: boolean
+  fresh?: boolean
+  onDone: () => void
+  endpoint?: string
+}) {
   const [initial, setInitial] = useState<BotProfile | null>(null)
   const [form, setForm] = useState<BotProfile | null>(null)
   const [error, setError] = useState('')
@@ -432,7 +444,7 @@ export function TgBotProfileForm({ tt, canSet, fresh, onDone }: { tt: Tt; canSet
   useEffect(() => {
     let alive = true
     http
-      .get<BotProfile>('/setting/tgBotProfile')
+      .get<BotProfile>(endpoint)
       .then((data) => {
         if (!alive) return
         setInitial(data)
@@ -456,7 +468,7 @@ export function TgBotProfileForm({ tt, canSet, fresh, onDone }: { tt: Tt; canSet
     if (Object.keys(changed).length === 0) return onDone()
     setSaving(true)
     try {
-      await http.put('/setting/tgBotProfile', changed)
+      await http.put(endpoint, changed)
       toast.success(tt('tgBotProfileSaved'))
       onDone()
     } catch (err) {

@@ -21,9 +21,10 @@ import {
 } from '../template/telegram-bot';
 
 /*
- * 用户自己的 Telegram 推送：用户在个人设置里一键绑定站点的机器人，之后只收到发给自己邮箱的新邮件。
+ * 用户自己的 Telegram 推送：用户在个人设置里一键绑定机器人，之后只收到发给自己邮箱的新邮件。
+ * 机器人有两种：站点的公共机器人（后台填的 Token），或用户在 @BotFather 自建、把 Token 填进个人设置的机器人。
  * 绑定流程：网站生成一次性 code → 用户打开 t.me/<bot>?start=<code> 按 Start → Telegram 把消息推到
- * /api/telegram/webhook → 校验 code 后记下 chat_id。
+ * /api/telegram/webhook（自建机器人是 /api/telegram/webhook/u/<用户ID>）→ 校验 code 后记下 chat_id。
  * 机器人支持 /status /mode /latest /help /stop 命令，以及消息下方按钮的回调（callback_query）。
  */
 
@@ -37,6 +38,9 @@ const AVATAR_PREFIX = 'tg_avatar:';
 const AVATAR_MAX_BYTES = 200_000;
 const WEBHOOK_PREFIX = 'tg_webhook:';
 const ORIGIN_KEY = 'tg_origin';
+const SITE_WEBHOOK_PATH = '/api/telegram/webhook';
+const ownWebhookPath = userId => `${SITE_WEBHOOK_PATH}/u/${userId}`;
+const TOKEN_RE = /^\d{5,}:[\w-]{30,}$/;
 // Webhook 订阅的更新类型、命令菜单有变化时加一，已部署的站点会在下一次收到消息时自动重新设置
 const SETUP_VERSION = '2';
 const CODE_RE = /^[a-f0-9]{32}$/;
@@ -51,6 +55,33 @@ const toHex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).j
 const sha256 = async text => toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
 const randomCode = () => toHex(crypto.getRandomValues(new Uint8Array(16)));
 const tokenKey = async (prefix, token) => prefix + (await sha256(token)).slice(0, 16);
+
+const toB64 = bytes => btoa(String.fromCharCode(...bytes));
+const fromB64 = text => Uint8Array.from(atob(text), ch => ch.charCodeAt(0));
+
+/** 用户自建机器人的 Token 用 AES-GCM 加密后入库，密钥由 jwt_secret 派生 */
+async function tokenCipher(c) {
+	const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${c.env.jwt_secret}|tg-user-bot`));
+	return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function sealToken(c, token) {
+	const iv = crypto.getRandomValues(new Uint8Array(12));
+	const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await tokenCipher(c), new TextEncoder().encode(token));
+	return `v1.${toB64(iv)}.${toB64(new Uint8Array(data))}`;
+}
+
+/** 解不开（例如 jwt_secret 换过）时返回 null */
+async function openToken(c, sealed) {
+	try {
+		const [version, iv, data] = String(sealed || '').split('.');
+		if (version !== 'v1') return null;
+		const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(iv) }, await tokenCipher(c), fromB64(data));
+		return new TextDecoder().decode(plain);
+	} catch {
+		return null;
+	}
+}
 
 async function callBot(token, method, body) {
 	const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
@@ -109,12 +140,25 @@ const userTelegramService = {
 						created_at INTEGER NOT NULL,
 						lang TEXT NOT NULL DEFAULT ''
 					)`),
-					db.prepare('CREATE INDEX IF NOT EXISTS idx_user_telegram_chat ON user_telegram(chat_id)')
+					db.prepare('CREATE INDEX IF NOT EXISTS idx_user_telegram_chat ON user_telegram(chat_id)'),
+					db.prepare(`CREATE TABLE IF NOT EXISTS user_telegram_bot (
+						user_id INTEGER PRIMARY KEY,
+						token TEXT NOT NULL,
+						bot_id INTEGER NOT NULL,
+						username TEXT NOT NULL DEFAULT '',
+						name TEXT NOT NULL DEFAULT '',
+						created_at INTEGER NOT NULL
+					)`),
+					db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_user_telegram_bot_id ON user_telegram_bot(bot_id)')
 				]);
-				// 旧表补上 lang 列：记住用户 Telegram 的语言，推送时用
+				// 旧表补列：lang 记住用户 Telegram 的语言，own_bot 表示绑定的是用户自建的机器人
 				const { results = [] } = await db.prepare('PRAGMA table_info(user_telegram)').all();
-				if (!results.some(col => col.name === 'lang')) {
+				const columns = new Set(results.map(col => col.name));
+				if (!columns.has('lang')) {
 					await db.prepare(`ALTER TABLE user_telegram ADD COLUMN lang TEXT NOT NULL DEFAULT ''`).run();
+				}
+				if (!columns.has('own_bot')) {
+					await db.prepare('ALTER TABLE user_telegram ADD COLUMN own_bot INTEGER NOT NULL DEFAULT 0').run();
 				}
 			})().catch(error => {
 				ready.delete(db);
@@ -141,18 +185,92 @@ const userTelegramService = {
 		return info;
 	},
 
-	/** 绑定弹窗里展示的机器人名片：名称、用户名和头像 */
-	async botCard(c) {
-		const { tgBotToken } = await settingService.query(c);
-		if (!tgBotToken) throw new BizError(t('tgBotNotConfigured'));
+	/** 绑定弹窗里展示的机器人名片：用户自建的机器人优先，否则是站点机器人 */
+	async botCard(c, userId) {
+		const { token } = await this.userBot(c, userId);
 		let info;
 		try {
-			info = await this.botInfo(c, tgBotToken);
+			info = await this.botInfo(c, token);
 		} catch (e) {
 			console.error('Telegram bot info failed:', e.message);
 			throw new BizError(t('tgBotUnavailable'));
 		}
-		return { username: info.username, name: info.name, avatar: await this.botAvatar(c, tgBotToken, info) };
+		return { username: info.username, name: info.name, avatar: await this.botAvatar(c, token, info) };
+	},
+
+	async siteToken(c) {
+		const { tgBotToken } = await settingService.query(c);
+		if (!tgBotToken) throw new BizError(t('tgBotNotConfigured'));
+		return tgBotToken;
+	},
+
+	/** 用户自建的机器人；没有或 Token 解不开时返回 null */
+	async ownBot(c, userId) {
+		await this.ensure(c);
+		const row = await c.env.db.prepare(`SELECT user_id AS userId, token, bot_id AS botId, username, name
+			FROM user_telegram_bot WHERE user_id = ?`).bind(userId).first();
+		if (!row) return null;
+		const token = await openToken(c, row.token);
+		return token ? { ...row, token } : null;
+	},
+
+	/** 这个用户当前使用的机器人：自建的优先，没有就用站点的 */
+	async userBot(c, userId) {
+		const own = await this.ownBot(c, userId);
+		if (own) return { token: own.token, own: true, ownerId: userId };
+		return { token: await this.siteToken(c), own: false, ownerId: 0 };
+	},
+
+	/** 添加或更换自建机器人：校验 Token、设置 Webhook，旧的绑定需要在新机器人里重新点 Start */
+	async setOwnBot(c, userId, rawToken) {
+		const token = String(rawToken || '').trim();
+		if (!TOKEN_RE.test(token)) throw new BizError(t('tgOwnTokenInvalid'));
+		let me;
+		try {
+			me = await callBot(token, 'getMe');
+		} catch (e) {
+			throw new BizError(t('tgOwnTokenInvalid'));
+		}
+		if (!me?.is_bot) throw new BizError(t('tgOwnTokenInvalid'));
+		const { tgBotToken, customDomain } = await settingService.query(c);
+		if (tgBotToken && (tgBotToken === token || tgBotToken.split(':')[0] === String(me.id))) {
+			throw new BizError(t('tgOwnTokenIsSite'));
+		}
+		await this.ensure(c);
+		const taken = await c.env.db.prepare('SELECT user_id AS userId FROM user_telegram_bot WHERE bot_id = ? AND user_id != ?')
+			.bind(me.id, userId).first();
+		if (taken) throw new BizError(t('tgOwnTokenTaken'));
+
+		const previous = await this.ownBot(c, userId);
+		try {
+			await this.ensureWebhook(c, token, this.siteOrigin(c, customDomain), ownWebhookPath(userId));
+		} catch (e) {
+			console.error('Telegram own bot setup failed:', e.message);
+			throw new BizError(t('tgBotUnavailable'));
+		}
+		await c.env.db.prepare(`INSERT INTO user_telegram_bot (user_id, token, bot_id, username, name, created_at)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(user_id) DO UPDATE SET token = excluded.token, bot_id = excluded.bot_id, username = excluded.username,
+				name = excluded.name, created_at = excluded.created_at`)
+			.bind(userId, await sealToken(c, token), me.id, me.username || '', me.first_name || '', Date.now()).run();
+		await c.env.db.prepare('DELETE FROM user_telegram WHERE user_id = ?').bind(userId).run();
+		if (previous && previous.token !== token) await this.releaseBot(c, previous.token);
+		return { username: me.username || '', name: me.first_name || '' };
+	},
+
+	/** 移除自建机器人，改回站点机器人（需要重新绑定） */
+	async removeOwnBot(c, userId) {
+		const own = await this.ownBot(c, userId);
+		await this.ensure(c);
+		await c.env.db.prepare('DELETE FROM user_telegram_bot WHERE user_id = ?').bind(userId).run();
+		await c.env.db.prepare('DELETE FROM user_telegram WHERE user_id = ? AND own_bot = 1').bind(userId).run();
+		if (own) await this.releaseBot(c, own.token);
+	},
+
+	/** 不再使用的自建机器人：撤掉指向本站的 Webhook，清掉缓存 */
+	async releaseBot(c, token) {
+		await callBot(token, 'deleteWebhook', {}).catch(e => console.error('Telegram deleteWebhook failed:', e.message));
+		await Promise.all([WEBHOOK_PREFIX, BOT_PREFIX, AVATAR_PREFIX].map(async prefix => c.env.kv.delete(await tokenKey(prefix, token))));
 	},
 
 	/** 机器人头像转成 data URL 缓存一天（下载地址里带 token，不能直接给前端）；没有头像时返回空字符串 */
@@ -187,8 +305,8 @@ const userTelegramService = {
 	},
 
 	/** 确保机器人的 Webhook 指向本站并设置好命令菜单；地址、token 或 SETUP_VERSION 变了才重新设置 */
-	async ensureWebhook(c, token, origin) {
-		const url = `${origin}/api/telegram/webhook`;
+	async ensureWebhook(c, token, origin, path = SITE_WEBHOOK_PATH) {
+		const url = `${origin}${path}`;
 		const key = await tokenKey(WEBHOOK_PREFIX, token);
 		const mark = `${url}#${SETUP_VERSION}`;
 		if ((await c.env.kv.get(key)) === mark) return;
@@ -225,23 +343,31 @@ const userTelegramService = {
 
 	async status(c, userId) {
 		const { tgBotToken, customDomain } = await settingService.query(c);
-		if (!tgBotToken) return { available: false, botUsername: '', binding: null };
 		await this.ensure(c);
-		const row = await c.env.db.prepare(`SELECT username, first_name AS firstName, mode, created_at AS createdAt
+		const row = await c.env.db.prepare(`SELECT username, first_name AS firstName, mode, created_at AS createdAt, own_bot AS ownBot
 			FROM user_telegram WHERE user_id = ?`).bind(userId).first();
-		const bot = await this.botInfo(c, tgBotToken).catch(() => null);
+		const own = await this.ownBot(c, userId);
+		const siteBot = tgBotToken ? await this.botInfo(c, tgBotToken).catch(() => null) : null;
 		// 已有人绑定说明 Webhook 属于本站：顺便把新版本的命令菜单和回调订阅补上
-		if (bot && row) {
-			await this.ensureWebhook(c, tgBotToken, this.siteOrigin(c, customDomain))
-				.catch(e => console.error('Telegram webhook refresh failed:', e.message));
+		if (row) {
+			const origin = this.siteOrigin(c, customDomain);
+			const refresh = row.ownBot
+				? own && this.ensureWebhook(c, own.token, origin, ownWebhookPath(userId))
+				: siteBot && this.ensureWebhook(c, tgBotToken, origin);
+			await Promise.resolve(refresh).catch(e => console.error('Telegram webhook refresh failed:', e.message));
 		}
-		return { available: Boolean(bot), botUsername: bot?.username || '', binding: row || null };
+		const bot = own ? { username: own.username } : siteBot;
+		return {
+			available: Boolean(own || siteBot),
+			botUsername: bot?.username || '',
+			siteBot: Boolean(siteBot),
+			ownBot: own ? { username: own.username, name: own.name } : null,
+			binding: row ? { ...row, ownBot: Boolean(row.ownBot) } : null
+		};
 	},
 
-	/** 管理员查看机器人资料：名称、简介和对话为空时显示的介绍 */
-	async botProfile(c) {
-		const { tgBotToken } = await settingService.query(c);
-		if (!tgBotToken) throw new BizError(t('tgBotNotConfigured'));
+	/** 机器人资料：名称、简介和对话为空时显示的介绍。管理员看站点机器人，用户看自建机器人 */
+	async botProfile(c, tgBotToken) {
 		try {
 			const [me, name, description, short] = await Promise.all([
 				callBot(tgBotToken, 'getMe'),
@@ -261,11 +387,8 @@ const userTelegramService = {
 		}
 	},
 
-	/** 管理员修改机器人资料；只提交传入的字段 */
-	async setBotProfile(c, params) {
-		const { tgBotToken } = await settingService.query(c);
-		if (!tgBotToken) throw new BizError(t('tgBotNotConfigured'));
-
+	/** 修改机器人资料；只提交传入的字段 */
+	async setBotProfile(c, tgBotToken, params, ownerId = 0) {
 		const fields = {};
 		for (const key of Object.keys(PROFILE_LIMITS)) {
 			if (params?.[key] === undefined) continue;
@@ -289,21 +412,37 @@ const userTelegramService = {
 		} finally {
 			if ('name' in fields) await c.env.kv.delete(await tokenKey(BOT_PREFIX, tgBotToken));
 		}
+		if (ownerId && 'name' in fields) {
+			await c.env.db.prepare('UPDATE user_telegram_bot SET name = ? WHERE user_id = ?').bind(fields.name, ownerId).run();
+		}
+	},
+
+	async ownBotProfile(c, userId) {
+		const own = await this.ownBot(c, userId);
+		if (!own) throw new BizError(t('tgOwnBotMissing'));
+		return this.botProfile(c, own.token);
+	},
+
+	async setOwnBotProfile(c, userId, params) {
+		const own = await this.ownBot(c, userId);
+		if (!own) throw new BizError(t('tgOwnBotMissing'));
+		await this.setBotProfile(c, own.token, params, userId);
 	},
 
 	async createBindLink(c, userId) {
-		const { tgBotToken, customDomain } = await settingService.query(c);
-		if (!tgBotToken) throw new BizError(t('tgBotNotConfigured'));
+		const { customDomain } = await settingService.query(c);
+		const ctx = await this.userBot(c, userId);
 		let bot;
 		try {
-			bot = await this.botInfo(c, tgBotToken);
-			await this.ensureWebhook(c, tgBotToken, this.siteOrigin(c, customDomain));
+			bot = await this.botInfo(c, ctx.token);
+			await this.ensureWebhook(c, ctx.token, this.siteOrigin(c, customDomain), ctx.own ? ownWebhookPath(userId) : SITE_WEBHOOK_PATH);
 		} catch (e) {
 			console.error('Telegram bot setup failed:', e.message);
 			throw new BizError(t('tgBotUnavailable'));
 		}
 		const code = randomCode();
-		await c.env.kv.put(BIND_PREFIX + code, String(userId), { expirationTtl: BIND_TTL });
+		// 记下这个绑定码属于哪个机器人，只能在对应的机器人里使用
+		await c.env.kv.put(BIND_PREFIX + code, `${userId}:${ctx.own ? 1 : 0}`, { expirationTtl: BIND_TTL });
 		return { url: `https://t.me/${bot.username}?start=${code}`, expiresIn: BIND_TTL };
 	},
 
@@ -324,24 +463,30 @@ const userTelegramService = {
 		return (await permService.userPermKeys(c, userId)).includes(TELEGRAM_PERM);
 	},
 
-	/** 绑定到某个 Chat 的全部站点账号 */
-	async chatBindings(c, chatId) {
+	/** 在这个机器人里、绑定到某个 Chat 的站点账号（自建机器人只有它的主人） */
+	async chatBindings(c, chatId, scope) {
+		const ownerFilter = scope.own ? 'AND t.user_id = ?' : '';
+		const args = scope.own ? [String(chatId), 1, scope.ownerId] : [String(chatId), 0];
 		const { results = [] } = await c.env.db.prepare(`SELECT t.user_id AS userId, t.mode, t.created_at AS createdAt, u.email
 			FROM user_telegram t JOIN user u ON u.user_id = t.user_id
-			WHERE t.chat_id = ? AND u.is_del = 0 ORDER BY t.created_at`).bind(String(chatId)).all();
+			WHERE t.chat_id = ? AND t.own_bot = ? ${ownerFilter} AND u.is_del = 0 ORDER BY t.created_at`).bind(...args).all();
 		return results;
 	},
 
-	/** Telegram Webhook：返回 false 表示口令不对 */
-	async handleUpdate(c, secretHeader, update) {
-		const { tgBotToken, title, customDomain } = await settingService.query(c);
+	/** Telegram Webhook：ownerId 为 0 是站点机器人，否则是该用户自建的机器人。返回 false 表示口令不对 */
+	async handleUpdate(c, secretHeader, update, ownerId = 0) {
+		const { tgBotToken: siteToken, title, customDomain } = await settingService.query(c);
+		await this.ensure(c);
+		const own = ownerId ? await this.ownBot(c, ownerId) : null;
+		const tgBotToken = ownerId ? own?.token : siteToken;
 		if (!tgBotToken) return false;
 		if (!cryptoUtils.safeEqual(String(secretHeader || ''), await this.webhookSecret(c, tgBotToken))) return false;
+		const scope = { own: Boolean(ownerId), ownerId };
 
 		const origin = this.siteOrigin(c, customDomain);
 		// 能收到这条更新说明 Webhook 已经指向本站：顺便补上新版本的命令菜单和回调订阅
-		await this.ensureWebhook(c, tgBotToken, origin).catch(e => console.error('Telegram webhook refresh failed:', e.message));
-		await this.ensure(c);
+		await this.ensureWebhook(c, tgBotToken, origin, ownerId ? ownWebhookPath(ownerId) : SITE_WEBHOOK_PATH)
+			.catch(e => console.error('Telegram webhook refresh failed:', e.message));
 		const site = title || 'K-Mail';
 
 		const query = update?.callback_query;
@@ -350,7 +495,7 @@ const userTelegramService = {
 			if (!chat || chat.type !== 'private') return true;
 			const bot = botSession(tgBotToken, chat.id, langOf(query.from?.language_code));
 			await this.rememberLang(c, chat.id, bot.lang);
-			await this.onCallback(c, bot, { query, chatId: chat.id, site, origin });
+			await this.onCallback(c, bot, { query, chatId: chat.id, site, origin, scope });
 			return true;
 		}
 
@@ -369,7 +514,7 @@ const userTelegramService = {
 		const [rawCommand, arg = ''] = text.split(/\s+/, 2);
 		// 命令可能带上机器人用户名，如 /status@my_bot
 		const command = rawCommand.split('@')[0].toLowerCase();
-		await this.onCommand(c, bot, { command, arg, message, chatId: chat.id, site, origin });
+		await this.onCommand(c, bot, { command, arg, message, chatId: chat.id, site, origin, scope });
 		return true;
 	},
 
@@ -378,12 +523,12 @@ const userTelegramService = {
 			.bind(lang, String(chatId), lang).run();
 	},
 
-	async onCommand(c, bot, { command, arg, message, chatId, site, origin }) {
+	async onCommand(c, bot, { command, arg, message, chatId, site, origin, scope }) {
 		const { t } = bot;
 		const notBound = () => bot.send({ text: t.notBound(site), keyboard: siteButton(bot.lang, site, origin) });
 
 		if (command === '/start' && arg) {
-			await this.bindFromStart(c, bot, { code: arg, message, chatId, site, origin });
+			await this.bindFromStart(c, bot, { code: arg, message, chatId, site, origin, scope });
 			return;
 		}
 
@@ -392,11 +537,13 @@ const userTelegramService = {
 			return;
 		}
 
-		const bindings = await this.chatBindings(c, chatId);
+		const bindings = await this.chatBindings(c, chatId, scope);
 
 		if (command === '/stop') {
 			if (!bindings.length) return notBound();
-			await c.env.db.prepare('DELETE FROM user_telegram WHERE chat_id = ?').bind(String(chatId)).run();
+			const ids = bindings.map(item => item.userId);
+			await c.env.db.prepare(`DELETE FROM user_telegram WHERE chat_id = ? AND user_id IN (${ids.map(() => '?').join(',')})`)
+				.bind(String(chatId), ...ids).run();
 			await bot.send({ text: t.stopped(site), keyboard: siteButton(bot.lang, site, origin) });
 			return;
 		}
@@ -414,17 +561,17 @@ const userTelegramService = {
 		}
 	},
 
-	async bindFromStart(c, bot, { code, message, chatId, site, origin }) {
-		const user = await this.consumeBindCode(c, code);
+	async bindFromStart(c, bot, { code, message, chatId, site, origin, scope }) {
+		const user = await this.consumeBindCode(c, code, scope);
 		if (!user) {
 			await bot.send({ text: bot.t.linkExpired, keyboard: siteButton(bot.lang, site, origin) });
 			return;
 		}
-		await c.env.db.prepare(`INSERT INTO user_telegram (user_id, chat_id, username, first_name, mode, created_at, lang)
-			VALUES (?, ?, ?, ?, 'all', ?, ?)
+		await c.env.db.prepare(`INSERT INTO user_telegram (user_id, chat_id, username, first_name, mode, created_at, lang, own_bot)
+			VALUES (?, ?, ?, ?, 'all', ?, ?, ?)
 			ON CONFLICT(user_id) DO UPDATE SET chat_id = excluded.chat_id, username = excluded.username,
-				first_name = excluded.first_name, created_at = excluded.created_at, lang = excluded.lang`)
-			.bind(user.userId, String(chatId), message.from?.username || '', message.from?.first_name || '', Date.now(), bot.lang)
+				first_name = excluded.first_name, created_at = excluded.created_at, lang = excluded.lang, own_bot = excluded.own_bot`)
+			.bind(user.userId, String(chatId), message.from?.username || '', message.from?.first_name || '', Date.now(), bot.lang, scope.own ? 1 : 0)
 			.run();
 		const item = { userId: user.userId, email: user.email, mode: 'all', createdAt: Date.now() };
 		const { keyboard } = statusView(bot.lang, site, [item], origin);
@@ -432,12 +579,15 @@ const userTelegramService = {
 	},
 
 	/** 校验并作废一次性绑定码，返回可以绑定的用户 */
-	async consumeBindCode(c, code) {
+	async consumeBindCode(c, code, scope) {
 		if (!CODE_RE.test(code)) return null;
 		const key = BIND_PREFIX + code;
-		const userId = Number(await c.env.kv.get(key));
+		const [rawUserId, ownFlag = '0'] = String((await c.env.kv.get(key)) || '').split(':');
 		await c.env.kv.delete(key);
+		const userId = Number(rawUserId);
 		if (!userId) return null;
+		// 绑定码只能在生成它的那个机器人里用
+		if ((ownFlag === '1') !== scope.own || (scope.own && userId !== scope.ownerId)) return null;
 		const user = await c.env.db.prepare('SELECT user_id AS userId, email FROM user WHERE user_id = ? AND is_del = 0 AND status = 0')
 			.bind(userId).first();
 		if (!user || !(await this.allowed(c, user.userId, user.email))) return null;
@@ -445,11 +595,11 @@ const userTelegramService = {
 	},
 
 	/** 按钮回调。callback_data 只是提示，所有操作都会重新校验绑定关系 */
-	async onCallback(c, bot, { query, chatId, site, origin }) {
+	async onCallback(c, bot, { query, chatId, site, origin, scope }) {
 		const { t } = bot;
 		const messageId = query.message.message_id;
 		const [action, rawUserId, value, view] = String(query.data || '').split(':');
-		const bindings = await this.chatBindings(c, chatId);
+		const bindings = await this.chatBindings(c, chatId, scope);
 		const target = bindings.find(item => String(item.userId) === rawUserId);
 
 		if (action === 'noop') return bot.answer(query.id);
@@ -515,17 +665,18 @@ const userTelegramService = {
 	/** 新邮件到达后推送给收件人自己绑定的 Telegram */
 	async notify(c, emailRow) {
 		if (!emailRow?.userId || Number(emailRow.type) !== 0) return;
-		const { tgBotToken, tgBotStatus, tgChatId, customDomain } = await settingService.query(c);
-		if (!tgBotToken) return;
+		const { tgBotToken: siteToken, tgBotStatus, tgChatId, customDomain } = await settingService.query(c);
 		await this.ensure(c);
-		const row = await c.env.db.prepare(`SELECT t.chat_id AS chatId, t.mode, t.lang, u.email
+		const row = await c.env.db.prepare(`SELECT t.chat_id AS chatId, t.mode, t.lang, t.own_bot AS ownBot, u.email
 			FROM user_telegram t JOIN user u ON u.user_id = t.user_id
 			WHERE t.user_id = ? AND u.is_del = 0 AND u.status = 0`).bind(emailRow.userId).first();
 		if (!row || row.mode === 'paused') return;
 		if (row.mode === 'code' && !emailRow.code) return;
-		// 管理员的全站推送已经发到这个 Chat 时不再重复发送
+		const tgBotToken = row.ownBot ? (await this.ownBot(c, emailRow.userId))?.token : siteToken;
+		if (!tgBotToken) return;
+		// 站点机器人：管理员的全站推送已经发到这个 Chat 时不再重复发送
 		const adminChats = String(tgChatId || '').split(',').map(id => id.trim());
-		if (tgBotStatus === settingConst.tgBotStatus.OPEN && adminChats.includes(String(row.chatId))) return;
+		if (!row.ownBot && tgBotStatus === settingConst.tgBotStatus.OPEN && adminChats.includes(String(row.chatId))) return;
 		if (!(await this.allowed(c, emailRow.userId, row.email))) return;
 
 		const lang = langOf(row.lang);

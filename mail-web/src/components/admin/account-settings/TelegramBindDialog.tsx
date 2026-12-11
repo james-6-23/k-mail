@@ -122,6 +122,7 @@ export function TelegramBindDialog({
   lang,
   checkBound,
   canEditBot = false,
+  profileEndpoint = '/setting/tgBotProfile',
   onBotRenamed,
 }: {
   open: boolean
@@ -131,6 +132,8 @@ export function TelegramBindDialog({
   checkBound: () => Promise<boolean>
   /** 能改系统设置的管理员可以直接在名片上改机器人名称 */
   canEditBot?: boolean
+  /** 改名用的接口：站点机器人走系统设置，自建机器人走个人接口 */
+  profileEndpoint?: string
   onBotRenamed?: () => void
 }) {
   const tt = pick(lang, DICT)
@@ -220,7 +223,7 @@ export function TelegramBindDialog({
     if (name === card?.name) return setNameDraft(null)
     setSavingName(true)
     try {
-      await http.put('/setting/tgBotProfile', { name })
+      await http.put(profileEndpoint, { name })
       setCard((c) => (c ? { ...c, name } : c))
       setNameDraft(null)
       toast.success(tt('nameSaved'))

@@ -24,13 +24,26 @@ app.post('/telegram/webhook', async (c) => {
 	return c.json({ ok: true });
 });
 
+// 用户自建机器人的 Webhook：每个用户一个地址，口令由该机器人的 token 派生
+app.post('/telegram/webhook/u/:userId', async (c) => {
+	const userId = Number(c.req.param('userId'));
+	if (!Number.isSafeInteger(userId) || userId <= 0) return c.text('Forbidden', 403);
+	try {
+		const ok = await userTelegramService.handleUpdate(c, c.req.header('X-Telegram-Bot-Api-Secret-Token'), await c.req.json().catch(() => null), userId);
+		if (!ok) return c.text('Forbidden', 403);
+	} catch (e) {
+		console.error('Telegram own bot webhook failed:', e);
+	}
+	return c.json({ ok: true });
+});
+
 // 系统设置：管理员修改机器人在 Telegram 里显示的名称与介绍
 app.get('/setting/tgBotProfile', async (c) => {
-	return c.json(result.ok(await userTelegramService.botProfile(c)));
+	return c.json(result.ok(await userTelegramService.botProfile(c, await userTelegramService.siteToken(c))));
 });
 
 app.put('/setting/tgBotProfile', async (c) => {
-	await userTelegramService.setBotProfile(c, await c.req.json().catch(() => ({})));
+	await userTelegramService.setBotProfile(c, await userTelegramService.siteToken(c), await c.req.json().catch(() => ({})));
 	return c.json(result.ok());
 });
 
@@ -40,7 +53,27 @@ app.get('/my/telegram', async (c) => {
 });
 
 app.get('/my/telegram/bot', async (c) => {
-	return c.json(result.ok(await userTelegramService.botCard(c)));
+	return c.json(result.ok(await userTelegramService.botCard(c, userContext.getUserId(c))));
+});
+
+// 使用自己的机器人：在 @BotFather 建好后把 Token 填进来，名称和介绍可以自己改
+app.put('/my/telegram/own-bot', async (c) => {
+	const { token } = await c.req.json().catch(() => ({}));
+	return c.json(result.ok(await userTelegramService.setOwnBot(c, userContext.getUserId(c), token)));
+});
+
+app.delete('/my/telegram/own-bot', async (c) => {
+	await userTelegramService.removeOwnBot(c, userContext.getUserId(c));
+	return c.json(result.ok());
+});
+
+app.get('/my/telegram/bot-profile', async (c) => {
+	return c.json(result.ok(await userTelegramService.ownBotProfile(c, userContext.getUserId(c))));
+});
+
+app.put('/my/telegram/bot-profile', async (c) => {
+	await userTelegramService.setOwnBotProfile(c, userContext.getUserId(c), await c.req.json().catch(() => ({})));
+	return c.json(result.ok());
 });
 
 app.post('/my/telegram/bind', async (c) => {

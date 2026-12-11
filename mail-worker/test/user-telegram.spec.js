@@ -34,6 +34,12 @@ function fakeKV() {
 }
 
 const ADMIN = 'admin@site.com';
+const ALICE_TOKEN = '777001:' + 'A'.repeat(35);
+const BOB_TOKEN = '777002:' + 'B'.repeat(35);
+const OWN_BOTS = {
+	[ALICE_TOKEN]: { id: 777001, is_bot: true, username: 'alice_mail_bot', first_name: 'Alice Mail' },
+	[BOB_TOKEN]: { id: 777002, is_bot: true, username: 'bob_mail_bot', first_name: 'Bob Mail' },
+};
 let db, c, setting, perms, fetchMock, telegramCalls, messageSeq;
 
 beforeEach(() => {
@@ -58,10 +64,13 @@ beforeEach(() => {
 	fetchMock = vi.fn(async (url, init) => {
 		const method = url.split('/').pop();
 		const body = init?.body ? JSON.parse(init.body) : {};
-		telegramCalls.push({ method, body });
+		const token = url.split('/bot')[1]?.split('/')[0];
+		telegramCalls.push({ method, body, token });
+		const own = OWN_BOTS[token];
 		const result = method === 'getMe'
-			? { username: 'kmail_bot', first_name: 'K-Mail' }
+			? own || (token === '123:abc' ? { id: 123, is_bot: true, username: 'kmail_bot', first_name: 'K-Mail' } : null)
 			: method === 'sendMessage' ? { message_id: ++messageSeq } : true;
+		if (method === 'getMe' && !result) return new Response(JSON.stringify({ ok: false, description: 'Unauthorized' }), { status: 401 });
 		return new Response(JSON.stringify({ ok: true, result }));
 	});
 	vi.stubGlobal('fetch', fetchMock);
@@ -267,19 +276,109 @@ describe('绑定弹窗里的机器人名片', () => {
 			}[method];
 			return new Response(JSON.stringify({ ok: true, result }));
 		});
-		const card = await userTelegramService.botCard(c);
+		const card = await userTelegramService.botCard(c, 1);
 		expect(card).toEqual({ username: 'kmail_bot', name: 'K-Mail', avatar: 'data:image/jpeg;base64,AQID' });
 		expect(calls('getUserProfilePhotos')[0].body.user_id).toBe(42);
 		expect(calls('getFile')[0].body.file_id).toBe('s');
 
-		await userTelegramService.botCard(c);
+		await userTelegramService.botCard(c, 1);
 		expect(calls('getUserProfilePhotos')).toHaveLength(1);
 	});
 
 	it('没有头像时返回空字符串；没配置机器人时报错', async () => {
-		expect((await userTelegramService.botCard(c)).avatar).toBe('');
+		expect((await userTelegramService.botCard(c, 1)).avatar).toBe('');
 		setting.tgBotToken = '';
-		await expect(userTelegramService.botCard(c)).rejects.toThrow();
+		await expect(userTelegramService.botCard(c, 1)).rejects.toThrow();
+	});
+});
+
+describe('使用自己的机器人', () => {
+	const sendOwn = async (ownerId, token, text, chatId = 555) => userTelegramService.handleUpdate(c, await userTelegramService.webhookSecret(c, token), {
+		message: { text, chat: { id: chatId, type: 'private' }, from: { username: 'alice_tg', first_name: 'Alice', language_code: 'zh' } },
+	}, ownerId);
+
+	it('添加时校验 Token，设置独立的 Webhook，Token 加密入库', async () => {
+		await expect(userTelegramService.setOwnBot(c, 1, 'not-a-token')).rejects.toThrow();
+		await expect(userTelegramService.setOwnBot(c, 1, '999:' + 'x'.repeat(35))).rejects.toThrow();
+		await expect(userTelegramService.setOwnBot(c, 1, '123:' + 'x'.repeat(35))).rejects.toThrow();
+
+		expect(await userTelegramService.setOwnBot(c, 1, ALICE_TOKEN)).toEqual({ username: 'alice_mail_bot', name: 'Alice Mail' });
+		const webhook = calls('setWebhook').at(-1);
+		expect(webhook.token).toBe(ALICE_TOKEN);
+		expect(webhook.body.url).toBe('https://mail.example.com/api/telegram/webhook/u/1');
+		const stored = db.prepare('SELECT token FROM user_telegram_bot WHERE user_id = 1').get().token;
+		expect(stored).not.toContain(ALICE_TOKEN);
+		expect((await userTelegramService.ownBot(c, 1)).token).toBe(ALICE_TOKEN);
+
+		// 同一个机器人不能被两个账号使用
+		await expect(userTelegramService.setOwnBot(c, 2, ALICE_TOKEN)).rejects.toThrow();
+	});
+
+	it('用自己的机器人绑定、推送；站点机器人和别人的机器人用不了这个绑定码', async () => {
+		await userTelegramService.setOwnBot(c, 1, ALICE_TOKEN);
+		const status = await userTelegramService.status(c, 1);
+		expect(status).toMatchObject({ available: true, botUsername: 'alice_mail_bot', ownBot: { username: 'alice_mail_bot' } });
+
+		const { url } = await userTelegramService.createBindLink(c, 1);
+		expect(url).toMatch(/^https:\/\/t\.me\/alice_mail_bot\?start=/);
+		const code = url.split('=')[1];
+
+		// 在站点机器人里用这个码无效
+		await send(`/start ${code}`);
+		expect(binding(1)).toBeUndefined();
+
+		const again = (await userTelegramService.createBindLink(c, 1)).url.split('=')[1];
+		await sendOwn(1, ALICE_TOKEN, `/start ${again}`);
+		expect(binding(1)).toMatchObject({ chat_id: '555', own_bot: 1 });
+		expect(calls('sendMessage').at(-1).token).toBe(ALICE_TOKEN);
+
+		await userTelegramService.notify(c, { emailId: 9, userId: 1, type: 0, subject: 'Hi', code: '' });
+		const push = calls('sendMessage').at(-1);
+		expect(push.token).toBe(ALICE_TOKEN);
+		expect(push.body.text).toContain('Hi');
+
+		// 口令不对、或别的用户的地址都拒绝
+		expect(await userTelegramService.handleUpdate(c, 'wrong', { message: {} }, 1)).toBe(false);
+		expect(await userTelegramService.handleUpdate(c, await userTelegramService.webhookSecret(c, ALICE_TOKEN), { message: {} }, 2)).toBe(false);
+	});
+
+	it('自己的机器人里只看得到自己的绑定', async () => {
+		await userTelegramService.setOwnBot(c, 1, ALICE_TOKEN);
+		const code = (await userTelegramService.createBindLink(c, 1)).url.split('=')[1];
+		await sendOwn(1, ALICE_TOKEN, `/start ${code}`);
+		// 管理员用站点机器人绑定到同一个 Telegram
+		await bindVia(2);
+		await sendOwn(1, ALICE_TOKEN, '/status');
+		const text = calls('sendMessage').at(-1).body.text;
+		expect(text).toContain('alice@site.com');
+		expect(text).not.toContain(ADMIN);
+		await sendOwn(1, ALICE_TOKEN, '/stop');
+		expect(binding(1)).toBeUndefined();
+		expect(binding(2)).toBeDefined();
+	});
+
+	it('改名用自己的 Token；移除后撤掉 Webhook，改回站点机器人需要重新绑定', async () => {
+		await userTelegramService.setOwnBot(c, 1, ALICE_TOKEN);
+		await userTelegramService.setOwnBotProfile(c, 1, { name: 'My Inbox' });
+		const rename = calls('setMyName').at(-1);
+		expect(rename).toMatchObject({ token: ALICE_TOKEN, body: { name: 'My Inbox' } });
+		expect((await userTelegramService.status(c, 1)).ownBot.name).toBe('My Inbox');
+
+		const code = (await userTelegramService.createBindLink(c, 1)).url.split('=')[1];
+		await sendOwn(1, ALICE_TOKEN, `/start ${code}`);
+		await userTelegramService.removeOwnBot(c, 1);
+		expect(calls('deleteWebhook').at(-1).token).toBe(ALICE_TOKEN);
+		expect(binding(1)).toBeUndefined();
+		expect(await userTelegramService.status(c, 1)).toMatchObject({ ownBot: null, botUsername: 'kmail_bot' });
+		await expect(userTelegramService.setOwnBotProfile(c, 1, { name: 'x' })).rejects.toThrow();
+	});
+
+	it('没有站点机器人时也能用自己的机器人', async () => {
+		setting.tgBotToken = '';
+		expect((await userTelegramService.status(c, 1)).available).toBe(false);
+		await userTelegramService.setOwnBot(c, 1, ALICE_TOKEN);
+		expect((await userTelegramService.status(c, 1)).available).toBe(true);
+		expect((await userTelegramService.createBindLink(c, 1)).url).toContain('alice_mail_bot');
 	});
 });
 
@@ -288,8 +387,9 @@ describe('机器人资料', () => {
 		await userTelegramService.status(c, 1);
 		expect([...c.env.kv.map.keys()].some(key => key.startsWith('tg_bot:'))).toBe(true);
 
-		await userTelegramService.setBotProfile(c, { name: '  Kyx Mail  ', description: '新邮件提醒' });
-		const profileCalls = telegramCalls.filter(call => call.method.startsWith('setMy') && call.method !== 'setMyCommands');
+		await userTelegramService.setBotProfile(c, setting.tgBotToken, { name: '  Kyx Mail  ', description: '新邮件提醒' });
+		const profileCalls = telegramCalls.filter(call => call.method.startsWith('setMy') && call.method !== 'setMyCommands')
+			.map(({ method, body }) => ({ method, body }));
 		expect(profileCalls).toEqual([
 			{ method: 'setMyName', body: { name: 'Kyx Mail' } },
 			{ method: 'setMyDescription', body: { description: '新邮件提醒' } },
@@ -298,14 +398,14 @@ describe('机器人资料', () => {
 	});
 
 	it('名称为空或超长时拒绝，不调用 Telegram', async () => {
-		await expect(userTelegramService.setBotProfile(c, { name: ' ' })).rejects.toThrow();
-		await expect(userTelegramService.setBotProfile(c, { shortDescription: 'x'.repeat(121) })).rejects.toThrow();
+		await expect(userTelegramService.setBotProfile(c, setting.tgBotToken, { name: ' ' })).rejects.toThrow();
+		await expect(userTelegramService.setBotProfile(c, setting.tgBotToken, { shortDescription: 'x'.repeat(121) })).rejects.toThrow();
 		expect(telegramCalls.filter(call => call.method.startsWith('setMy'))).toHaveLength(0);
 	});
 
 	it('Telegram 拒绝时把原因带给管理员', async () => {
 		fetchMock.mockImplementation(async () => new Response(JSON.stringify({ ok: false, description: 'Too Many Requests: retry after 60' }), { status: 429 }));
-		await expect(userTelegramService.setBotProfile(c, { name: 'Kyx Mail' })).rejects.toThrow(/retry after 60/);
+		await expect(userTelegramService.setBotProfile(c, setting.tgBotToken, { name: 'Kyx Mail' })).rejects.toThrow(/retry after 60/);
 	});
 });
 
