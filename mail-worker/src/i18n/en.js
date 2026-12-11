@@ -41,6 +41,7 @@ const en = {
 	tgOwnTokenInvalid: 'Invalid bot token. Copy the full token from @BotFather',
 	tgOwnTokenIsSite: 'This is the site\'s shared bot; no need to add it',
 	tgOwnTokenTaken: 'This bot is already used by another account',
+	tgCreateUnsupported: 'The site bot cannot create bots right now. Please enter a token manually',
 	tgOwnBotMissing: 'You have not added your own bot yet',
 	tgBotNameEmpty: 'Bot name cannot be empty',
 	tgBotProfileTooLong: 'Bot profile text is too long',

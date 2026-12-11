@@ -40,7 +40,7 @@ const OWN_BOTS = {
 	[ALICE_TOKEN]: { id: 777001, is_bot: true, username: 'alice_mail_bot', first_name: 'Alice Mail' },
 	[BOB_TOKEN]: { id: 777002, is_bot: true, username: 'bob_mail_bot', first_name: 'Bob Mail' },
 };
-let db, c, setting, perms, fetchMock, telegramCalls, messageSeq;
+let db, c, setting, perms, fetchMock, telegramCalls, messageSeq, siteCanManage;
 
 beforeEach(() => {
 	db = new DatabaseSync(':memory:');
@@ -61,15 +61,20 @@ beforeEach(() => {
 	vi.spyOn(permService, 'userPermKeys').mockImplementation(async (_, userId) => perms[userId] || []);
 	telegramCalls = [];
 	messageSeq = 100;
+	siteCanManage = false;
 	fetchMock = vi.fn(async (url, init) => {
 		const method = url.split('/').pop();
 		const body = init?.body ? JSON.parse(init.body) : {};
 		const token = url.split('/bot')[1]?.split('/')[0];
 		telegramCalls.push({ method, body, token });
 		const own = OWN_BOTS[token];
+		if (method === 'setMySettings' && body.can_manage_bots) siteCanManage = true;
+		const managedToken = method === 'getManagedBotToken'
+			&& Object.entries(OWN_BOTS).find(([, bot]) => bot.id === body.user_id)?.[0];
 		const result = method === 'getMe'
-			? own || (token === '123:abc' ? { id: 123, is_bot: true, username: 'kmail_bot', first_name: 'K-Mail' } : null)
-			: method === 'sendMessage' ? { message_id: ++messageSeq } : true;
+			? own || (token === '123:abc' ? { id: 123, is_bot: true, username: 'kmail_bot', first_name: 'K-Mail', can_manage_bots: siteCanManage } : null)
+			: method === 'sendMessage' ? { message_id: ++messageSeq }
+				: method === 'getManagedBotToken' ? managedToken : true;
 		if (method === 'getMe' && !result) return new Response(JSON.stringify({ ok: false, description: 'Unauthorized' }), { status: 401 });
 		return new Response(JSON.stringify({ ok: true, result }));
 	});
@@ -112,7 +117,7 @@ describe('个人 Telegram 推送：绑定', () => {
 		const webhook = calls('setWebhook')[0];
 		expect(webhook.body.url).toBe('https://mail.example.com/api/telegram/webhook');
 		expect(webhook.body.secret_token).toBe(await secret());
-		expect(webhook.body.allowed_updates).toEqual(['message', 'callback_query']);
+		expect(webhook.body.allowed_updates).toEqual(['message', 'callback_query', 'managed_bot']);
 		expect(calls('setMyCommands').map(call => call.body.language_code)).toEqual([undefined, 'zh']);
 
 		await send(`/start ${url.split('=')[1]}`);
@@ -379,6 +384,60 @@ describe('使用自己的机器人', () => {
 		await userTelegramService.setOwnBot(c, 1, ALICE_TOKEN);
 		expect((await userTelegramService.status(c, 1)).available).toBe(true);
 		expect((await userTelegramService.createBindLink(c, 1)).url).toContain('alice_mail_bot');
+	});
+});
+
+describe('一键创建自己的机器人', () => {
+	const created = async (chatId = 555, update = 'message') => userTelegramService.handleUpdate(c, await secret(), update === 'message'
+		? { message: { chat: { id: chatId, type: 'private' }, from: { id: chatId, language_code: 'zh' }, managed_bot_created: { bot: { id: 777001, username: 'alice_mail_bot', first_name: 'Alice Mail' } } } }
+		: { managed_bot: { user: { id: chatId, language_code: 'zh' }, bot: { id: 777001, username: 'alice_mail_bot', first_name: 'Alice Mail' } } });
+
+	it('自动开启站点机器人的管理权限，点 Start 后发出「创建我的机器人」按钮', async () => {
+		const { url } = await userTelegramService.createBotLink(c, 1);
+		expect(url).toMatch(/^https:\/\/t\.me\/kmail_bot\?start=mk_[a-f0-9]{32}$/);
+		expect(calls('setMySettings')[0].body).toEqual({ can_manage_bots: true });
+
+		await send(`/start ${url.split('=')[1]}`);
+		const button = lastSent().reply_markup.keyboard[0][0];
+		expect(button.request_managed_bot).toMatchObject({ suggested_username: 'alice_mail_bot', suggested_name: 'alice 的邮箱' });
+	});
+
+	it('建好后取回 Token 接入为用户自己的机器人，再在新机器人里点 Start 完成绑定；重复通知只处理一次', async () => {
+		const { url } = await userTelegramService.createBotLink(c, 1);
+		await send(`/start ${url.split('=')[1]}`);
+		await created();
+		expect(calls('getManagedBotToken')[0].body).toEqual({ user_id: 777001 });
+		expect((await userTelegramService.ownBot(c, 1)).token).toBe(ALICE_TOKEN);
+
+		const next = lastSent();
+		const startUrl = buttons(next)[0].url;
+		expect(startUrl).toMatch(/^https:\/\/t\.me\/alice_mail_bot\?start=[a-f0-9]{32}$/);
+		const sentBefore = calls('sendMessage').length;
+		await created(555, 'update');
+		expect(calls('sendMessage')).toHaveLength(sentBefore);
+
+		await userTelegramService.handleUpdate(c, await userTelegramService.webhookSecret(c, ALICE_TOKEN), {
+			message: { text: `/start ${startUrl.split('=')[1]}`, chat: { id: 555, type: 'private' }, from: { id: 555, language_code: 'zh' } },
+		}, 1);
+		expect(binding(1)).toMatchObject({ own_bot: 1, chat_id: '555' });
+	});
+
+	it('没有从网站发起、或口令失效时不接入', async () => {
+		await created(888);
+		expect(lastSent().text).toContain('已失效');
+		expect(await userTelegramService.ownBot(c, 1)).toBeNull();
+
+		await send('/start mk_' + 'f'.repeat(32));
+		expect(lastSent().text).toContain('已失效');
+	});
+
+	it('站点机器人开不了管理权限时提示手动填写', async () => {
+		fetchMock.mockImplementation(async (url) => {
+			const method = url.split('/').pop();
+			const result = method === 'getMe' ? { id: 123, is_bot: true, username: 'kmail_bot', first_name: 'K-Mail' } : true;
+			return new Response(JSON.stringify({ ok: true, result }));
+		});
+		await expect(userTelegramService.createBotLink(c, 1)).rejects.toThrow();
 	});
 });
 

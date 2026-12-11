@@ -41,6 +41,7 @@ const zh = {
 	tgOwnTokenInvalid: '机器人 Token 不正确，请从 @BotFather 复制完整的 Token',
 	tgOwnTokenIsSite: '这是站点的公共机器人，不需要单独添加',
 	tgOwnTokenTaken: '这个机器人已经被其他账号使用',
+	tgCreateUnsupported: '站点机器人暂时不能帮你创建机器人，请手动填写 Token',
 	tgOwnBotMissing: '还没有添加自己的机器人',
 	tgBotNameEmpty: '机器人名称不能为空',
 	tgBotProfileTooLong: '机器人资料超出长度限制',

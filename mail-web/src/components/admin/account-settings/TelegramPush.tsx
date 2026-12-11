@@ -351,7 +351,10 @@ export function TelegramPush({
         onOpenChange={setOwnOpen}
         lang={lang}
         replacing={Boolean(own)}
+        canCreate={Boolean(status?.siteBot)}
+        checkStatus={load}
         onSaved={() => void afterOwnBotSaved()}
+        onCreated={() => void load()}
       />
       <Modal
         open={profileOpen}

@@ -75,7 +75,7 @@ interface BindLink {
 }
 
 /** 二维码：始终黑码白底，保证手机能扫；中间放 Telegram 标志（纠错等级 H 足够覆盖） */
-function QrCode({ value, className }: { value: string; className?: string }) {
+export function QrCode({ value, className }: { value: string; className?: string }) {
   const { path, size } = useMemo(() => {
     const qr = encode(value, { ecc: 'H', border: 0 })
     const parts: string[] = []

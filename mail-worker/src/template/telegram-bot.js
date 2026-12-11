@@ -45,6 +45,17 @@ ${escapeHtml(site)} 账号 <code>${escapeHtml(email)}</code> 的新邮件会推�
 
 可以在下面选择推送内容，之后随时发送 /status 查看设置。`,
 		linkExpired: '⚠️ 绑定链接已失效，请回到网站重新点击「绑定」。',
+		createIntro: `🤖 <b>创建你自己的邮件机器人</b>
+
+点下面的「创建我的机器人」，在弹出的窗口里确认名字和用户名就行。建好后你的邮件由它推送，名字和介绍都能在网站上改。`,
+		createButton: '🤖 创建我的机器人',
+		created: (name, username) => `✅ 已创建 <b>${escapeHtml(name)}</b>（@${escapeHtml(username)}）`,
+		createdNext: '最后一步：点下面的按钮打开你的新机器人，点 Start 开始接收邮件。',
+		openNewBot: '▶️ 开始接收邮件',
+		createExpired: '⚠️ 创建链接已失效，请回到网站重新点「一键创建」。',
+		createFailed: msg => `⚠️ 没能接入新机器人：${escapeHtml(msg)}
+请回到网站重试，或在网站上手动填写它的 Token。`,
+		suggestedName: local => `${local} 的邮箱`,
 		stopped: site => `🔓 已解绑，不会再收到 ${escapeHtml(site)} 的邮件推送。想重新接收，可以在网站里再次绑定。`,
 		statusTitle: site => `📮 <b>${escapeHtml(site)}</b> · Telegram 推送`,
 		statusItem: (email, mode, date) => `✅ <code>${escapeHtml(email)}</code>
@@ -97,6 +108,17 @@ New emails to <code>${escapeHtml(email)}</code> on ${escapeHtml(site)} will be p
 
 Choose what to push below, and send /status anytime to see your settings.`,
 		linkExpired: '⚠️ This link has expired. Please tap "Link" on the site again.',
+		createIntro: `🤖 <b>Create your own mail bot</b>
+
+Tap "Create my bot" below and confirm the name and username. Your mail will then be pushed by it, and you can rename it on the site anytime.`,
+		createButton: '🤖 Create my bot',
+		created: (name, username) => `✅ Created <b>${escapeHtml(name)}</b> (@${escapeHtml(username)})`,
+		createdNext: 'Last step: open your new bot with the button below and tap Start to receive mail.',
+		openNewBot: '▶️ Start receiving mail',
+		createExpired: '⚠️ This link has expired. Please tap "Create" on the site again.',
+		createFailed: msg => `⚠️ Could not connect the new bot: ${escapeHtml(msg)}
+Please try again on the site, or enter its token manually.`,
+		suggestedName: local => `${local}'s Mail`,
 		stopped: site => `🔓 Unlinked. You will no longer receive emails from ${escapeHtml(site)}. You can link again on the site anytime.`,
 		statusTitle: site => `📮 <b>${escapeHtml(site)}</b> · Telegram notifications`,
 		statusItem: (email, mode, date) => `✅ <code>${escapeHtml(email)}</code>
@@ -158,6 +180,28 @@ const btn = (text, data) => ({ text, callback_data: data });
 const urlBtn = (text, url) => ({ text, url });
 const viewBtn = (text, url) => ({ text, web_app: { url } });
 const copyBtn = (text, code) => ({ text, copy_text: { text: code } });
+
+/** 一键创建：回复键盘里的「创建我的机器人」按钮，按下后 Telegram 弹出创建窗口 */
+export function createBotKeyboard(lang, email) {
+	const t = botText(lang);
+	const local = String(email || '').split('@')[0] || 'my';
+	let base = local.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+	if (!/^[a-z]/.test(base)) base = `m${base}`;
+	return {
+		keyboard: [[{
+			text: t.createButton,
+			request_managed_bot: {
+				request_id: 1,
+				suggested_name: clip(t.suggestedName(local), 64),
+				suggested_username: `${base.slice(0, 20)}_mail_bot`
+			}
+		}]],
+		resize_keyboard: true,
+		one_time_keyboard: true
+	};
+}
+
+export const newBotButton = (lang, username, code) => [[urlBtn(botText(lang).openNewBot, `https://t.me/${username}?start=${code}`)]];
 
 export const siteButton = (lang, site, origin) =>
 	origin ? [[urlBtn(botText(lang).openSite(site), `${origin}/#/account?tab=telegram`)]] : [];

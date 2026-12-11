@@ -10,9 +10,11 @@ import {
 	COMMANDS,
 	MODES,
 	botText,
+	createBotKeyboard,
 	langOf,
 	latestView,
 	modeView,
+	newBotButton,
 	pushMessage,
 	pushModeRow,
 	siteButton,
@@ -42,7 +44,12 @@ const SITE_WEBHOOK_PATH = '/api/telegram/webhook';
 const ownWebhookPath = userId => `${SITE_WEBHOOK_PATH}/u/${userId}`;
 const TOKEN_RE = /^\d{5,}:[\w-]{30,}$/;
 // Webhook 订阅的更新类型、命令菜单有变化时加一，已部署的站点会在下一次收到消息时自动重新设置
-const SETUP_VERSION = '2';
+const SETUP_VERSION = '3';
+// 一键创建机器人：网站生成的口令 → 用户 ID；用户点 Start 后改记 Telegram 账号 → 用户 ID
+const CREATE_PREFIX = 'tg_mk:';
+const CREATE_CHAT_PREFIX = 'tg_mk_chat:';
+const CREATE_DONE_PREFIX = 'tg_mk_done:';
+const CREATE_TTL = 1800;
 const CODE_RE = /^[a-f0-9]{32}$/;
 const LATEST_LIMIT = 5;
 // Telegram 对机器人资料的长度限制
@@ -112,6 +119,7 @@ function botSession(token, chatId, lang) {
 		lang,
 		t: botText(lang),
 		send: view => callBot(token, 'sendMessage', { chat_id: chatId, ...message(view) }).catch(log),
+		sendRaw: body => callBot(token, 'sendMessage', { chat_id: chatId, parse_mode: 'HTML', ...body }).catch(log),
 		edit: (messageId, view) => callBot(token, 'editMessageText', { chat_id: chatId, message_id: messageId, ...message(view) })
 			// 内容没变时 Telegram 会报错，忽略即可
 			.catch(e => !/not modified/i.test(e.message) && log(e)),
@@ -313,7 +321,7 @@ const userTelegramService = {
 		await callBot(token, 'setWebhook', {
 			url,
 			secret_token: await this.webhookSecret(c, token),
-			allowed_updates: ['message', 'callback_query']
+			allowed_updates: ['message', 'callback_query', 'managed_bot']
 		});
 		await callBot(token, 'setMyCommands', { commands: COMMANDS.en });
 		await callBot(token, 'setMyCommands', { commands: COMMANDS.zh, language_code: 'zh' });
@@ -446,6 +454,89 @@ const userTelegramService = {
 		return { url: `https://t.me/${bot.username}?start=${code}`, expiresIn: BIND_TTL };
 	},
 
+	/**
+	 * 一键创建自己的机器人：用户先在站点机器人里点 Start（带一次性口令，好知道是谁），
+	 * 再点「创建我的机器人」按钮由 Telegram 弹出创建窗口；站点机器人作为管理者拿到新机器人的 Token。
+	 * 站点机器人需要开启「管理其他机器人」，这里会自动开启。
+	 */
+	async createBotLink(c, userId) {
+		const { tgBotToken, customDomain } = await settingService.query(c);
+		if (!tgBotToken) throw new BizError(t('tgBotNotConfigured'));
+		let bot;
+		try {
+			bot = await this.botInfo(c, tgBotToken);
+			await this.ensureWebhook(c, tgBotToken, this.siteOrigin(c, customDomain));
+		} catch (e) {
+			console.error('Telegram bot setup failed:', e.message);
+			throw new BizError(t('tgBotUnavailable'));
+		}
+		if (!(await this.enableBotManagement(tgBotToken))) throw new BizError(t('tgCreateUnsupported'));
+		const code = randomCode();
+		await c.env.kv.put(CREATE_PREFIX + code, String(userId), { expirationTtl: BIND_TTL });
+		return { url: `https://t.me/${bot.username}?start=mk_${code}`, expiresIn: BIND_TTL };
+	},
+
+	/** 确保站点机器人可以创建、管理其他机器人；Telegram 不支持时返回 false */
+	async enableBotManagement(token) {
+		try {
+			if ((await callBot(token, 'getMe'))?.can_manage_bots) return true;
+			await callBot(token, 'setMySettings', { can_manage_bots: true });
+			return Boolean((await callBot(token, 'getMe'))?.can_manage_bots);
+		} catch (e) {
+			console.error('Telegram enable bot management failed:', e.message);
+			return false;
+		}
+	},
+
+	/** 站点机器人里收到 /start mk_<口令>：记下这个 Telegram 账号属于谁，发出「创建我的机器人」按钮 */
+	async startCreate(c, bot, { code, chatId, site }) {
+		const key = CREATE_PREFIX + code;
+		const userId = Number(await c.env.kv.get(key));
+		await c.env.kv.delete(key);
+		const user = userId
+			? await c.env.db.prepare('SELECT user_id AS userId, email FROM user WHERE user_id = ? AND is_del = 0 AND status = 0').bind(userId).first()
+			: null;
+		if (!user || !(await this.allowed(c, user.userId, user.email))) {
+			await bot.send({ text: bot.t.createExpired });
+			return;
+		}
+		await c.env.kv.put(CREATE_CHAT_PREFIX + chatId, String(user.userId), { expirationTtl: CREATE_TTL });
+		await bot.sendRaw({ text: bot.t.createIntro, reply_markup: createBotKeyboard(bot.lang, user.email) });
+	},
+
+	/**
+	 * 用户在 Telegram 里建好了由站点机器人管理的新机器人（managed_bot 更新或 managed_bot_created 服务消息，
+	 * 两个通知都可能到，只处理一次）：取回 Token，作为这个用户自己的机器人接入，再发一个按钮让他在新机器人里点 Start。
+	 */
+	async onManagedBotCreated(c, siteToken, { creator, newBot, site }) {
+		if (!creator?.id || !newBot?.id) return;
+		const bot = botSession(siteToken, creator.id, langOf(creator.language_code));
+		const doneKey = CREATE_DONE_PREFIX + newBot.id;
+		if (await c.env.kv.get(doneKey)) return;
+		const key = CREATE_CHAT_PREFIX + creator.id;
+		const userId = Number(await c.env.kv.get(key));
+		if (!userId) {
+			await bot.sendRaw({ text: bot.t.createExpired, reply_markup: { remove_keyboard: true } });
+			return;
+		}
+		await c.env.kv.put(doneKey, '1', { expirationTtl: CREATE_TTL });
+		await c.env.kv.delete(key);
+		let info;
+		try {
+			const token = await callBot(siteToken, 'getManagedBotToken', { user_id: newBot.id });
+			info = await this.setOwnBot(c, userId, token);
+		} catch (e) {
+			console.error('Telegram managed bot setup failed:', e.message);
+			await c.env.kv.delete(doneKey);
+			await bot.sendRaw({ text: bot.t.createFailed(e.message), reply_markup: { remove_keyboard: true } });
+			return;
+		}
+		const code = randomCode();
+		await c.env.kv.put(BIND_PREFIX + code, `${userId}:1`, { expirationTtl: BIND_TTL });
+		await bot.sendRaw({ text: bot.t.created(info.name || newBot.first_name || '', info.username || newBot.username || ''), reply_markup: { remove_keyboard: true } });
+		await bot.send({ text: bot.t.createdNext, keyboard: newBotButton(bot.lang, info.username || newBot.username, code) });
+	},
+
 	async setMode(c, userId, mode) {
 		if (!PUSH_MODES.includes(mode)) throw new BizError(t('tgModeInvalid'));
 		await this.ensure(c);
@@ -489,6 +580,16 @@ const userTelegramService = {
 			.catch(e => console.error('Telegram webhook refresh failed:', e.message));
 		const site = title || 'K-Mail';
 
+		// 一键创建：站点机器人收到「新机器人已创建」的通知
+		if (!ownerId && update?.managed_bot) {
+			await this.onManagedBotCreated(c, tgBotToken, { creator: update.managed_bot.user, newBot: update.managed_bot.bot, site });
+			return true;
+		}
+		if (!ownerId && update?.message?.managed_bot_created && update.message.chat?.type === 'private') {
+			await this.onManagedBotCreated(c, tgBotToken, { creator: update.message.from, newBot: update.message.managed_bot_created.bot, site });
+			return true;
+		}
+
 		const query = update?.callback_query;
 		if (query) {
 			const chat = query.message?.chat;
@@ -526,6 +627,11 @@ const userTelegramService = {
 	async onCommand(c, bot, { command, arg, message, chatId, site, origin, scope }) {
 		const { t } = bot;
 		const notBound = () => bot.send({ text: t.notBound(site), keyboard: siteButton(bot.lang, site, origin) });
+
+		if (command === '/start' && arg.startsWith('mk_') && !scope.own) {
+			await this.startCreate(c, bot, { code: arg.slice(3), chatId, site });
+			return;
+		}
 
 		if (command === '/start' && arg) {
 			await this.bindFromStart(c, bot, { code: arg, message, chatId, site, origin, scope });

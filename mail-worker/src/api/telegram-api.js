@@ -62,6 +62,11 @@ app.put('/my/telegram/own-bot', async (c) => {
 	return c.json(result.ok(await userTelegramService.setOwnBot(c, userContext.getUserId(c), token)));
 });
 
+// 一键创建自己的机器人：返回站点机器人的 Start 链接，在 Telegram 里点按钮完成创建
+app.post('/my/telegram/create-bot', async (c) => {
+	return c.json(result.ok(await userTelegramService.createBotLink(c, userContext.getUserId(c))));
+});
+
 app.delete('/my/telegram/own-bot', async (c) => {
 	await userTelegramService.removeOwnBot(c, userContext.getUserId(c));
 	return c.json(result.ok());
