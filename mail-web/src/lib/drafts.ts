@@ -6,6 +6,8 @@ export interface MailDraft {
   accountId: number
   fromEmail: string
   recipients: string[]
+  cc?: string[]
+  bcc?: string[]
   subject: string
   body: string
   updatedAt: number

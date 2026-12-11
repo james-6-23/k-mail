@@ -290,6 +290,14 @@ export function Workspace({
   const [composeDraft, setComposeDraft] = useState<MailDraft | null>(null)
   const drafts = useDrafts(user.userId)
   const [composePreset, setComposePreset] = useState<ComposePreset | null>(null)
+  // 本次登录后新发出的封数，用来实时更新发件额度
+  const [sentSinceLogin, setSentSinceLogin] = useState(0)
+  const sendQuota = useMemo(() => {
+    const limit = Number(user.role?.sendCount) || 0
+    const type = user.role?.sendType
+    if (!(limit > 0) || (type !== 'day' && type !== 'count')) return null
+    return { used: (Number(user.sendCount) || 0) + sentSinceLogin, limit, daily: type === 'day' }
+  }, [user.role?.sendCount, user.role?.sendType, user.sendCount, sentSinceLogin])
   const openCompose = useCallback((draft: MailDraft | null = null) => {
     setComposeDraft(draft)
     setComposePreset(null)
@@ -1551,6 +1559,9 @@ export function Workspace({
   ]
 
   void tick
+
+  const sentNavRef = useRef({ view, tab, activeAccountId, hasQuota: false, reload: () => loadEmails({ silent: true }) })
+  sentNavRef.current = { view, tab, activeAccountId, hasQuota: Boolean(sendQuota), reload: () => loadEmails({ silent: true }) }
 
   const renderExtendItems = (accountId: number, onlyPermanent = false) =>
     TTL_PRESETS.filter((p) => !onlyPermanent || p.minutes === 0).map((p) => (
@@ -3404,6 +3415,32 @@ export function Workspace({
         draft={composeDraft}
         preset={composePreset}
         lang={lang}
+        quota={sendQuota}
+        siteDomains={config.domainList || []}
+        internalOnly={user.role?.sendType === 'internal'}
+        sendBanned={user.role?.sendType === 'ban'}
+        onSent={({ emailId, accountId, count, view: open }) => {
+          // 正停在这个邮箱的「已发送」时，刷新列表让刚发出的邮件出现；「查看」可能在几秒后才点，读最新状态
+          const nav = sentNavRef.current
+          const onSentList = nav.view === 'mail' && nav.tab === 'sent' && nav.activeAccountId === accountId
+          if (!open) {
+            if (nav.hasQuota) setSentSinceLogin((n) => n + count)
+            if (onSentList) void nav.reload()
+            return
+          }
+          if (onSentList) {
+            setSelectedEmailId(emailId)
+            void nav.reload()
+            return
+          }
+          // 打开这封邮件所在邮箱的「已发送」，选中刚发出的邮件
+          setView('mail')
+          setActiveAccountId(accountId)
+          setTab('sent')
+          setQuickFilter('all')
+          setSelectedEmailId(emailId)
+          setMobileMenuOpen(false)
+        }}
       />
 
       {addVerify.dialog}

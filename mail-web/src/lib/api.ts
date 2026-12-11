@@ -56,8 +56,24 @@ export interface UserInfo {
   email: string
   name: string
   account: AccountItem
-  role: { name: string; roleId: number }
+  role: {
+    name: string
+    roleId: number
+    /** 发件次数上限，0 或空表示不限 */
+    sendCount?: number | null
+    /** day：每日限额；count：总限额；internal：只能发站内；ban：禁止发件 */
+    sendType?: string | null
+  }
+  /** 已用的发件次数（每日限额时为今日） */
+  sendCount?: number | string | null
   permKeys: string[]
+}
+
+/** 发件附件：content 为不带前缀的 base64 */
+export interface OutgoingAttachment {
+  filename: string
+  content: string
+  type: string
 }
 
 export interface AttachmentItem {
@@ -388,13 +404,16 @@ export const api = {
     /** 回复时传入：服务端据此带上 In-Reply-To / References，让对方邮箱归入同一会话 */
     sendType?: 'reply'
     emailId?: number
+    ccEmail?: string[]
+    bccEmail?: string[]
+    attachments?: OutgoingAttachment[]
   }) =>
-    request('/email/send', {
+    request<EmailItem>('/email/send', {
       method: 'POST',
       body: {
         ...payload,
         manyType: null,
-        attachments: [],
+        attachments: payload.attachments ?? [],
       },
     }),
 
