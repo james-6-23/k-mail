@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Copy, ExternalLink, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import { Bot, Check, Copy, ExternalLink, Loader2, Play, RefreshCw, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { http } from '@/lib/api'
 import type { Lang } from '@/lib/i18n'
@@ -16,9 +16,11 @@ const DICT = {
     tabAuto: '一键创建',
     tabManual: '已有机器人',
     recommended: '推荐',
-    autoStep1: '点「去 Telegram 创建」，在站点机器人里点 Start',
-    autoStep2: '点「🤖 创建我的机器人」，确认名字和用户名',
-    autoStep3: '点「▶️ 开始接收邮件」，在新机器人里点 Start',
+    autoStep1: '点 {btn}，在站点机器人里点 Start',
+    autoStep2: '点 {btn}，确认名字和用户名',
+    autoStep3: '点 {btn}，在新机器人里点 Start',
+    btnCreate: '创建我的机器人',
+    btnStart: '开始接收邮件',
     autoHint: '不用打开 BotFather，也不用复制 Token；机器人归你所有，在 BotFather 里也能管理',
     go: '去 Telegram 创建',
     waitCreate: '等待你在 Telegram 里创建机器人…',
@@ -49,9 +51,11 @@ const DICT = {
     tabAuto: 'One-click',
     tabManual: 'I have a bot',
     recommended: 'Recommended',
-    autoStep1: 'Tap "Create in Telegram", then tap Start in the site bot',
-    autoStep2: 'Tap "🤖 Create my bot" and confirm the name and username',
-    autoStep3: 'Tap "▶️ Start receiving mail", then Start in your new bot',
+    autoStep1: 'Tap {btn}, then tap Start in the site bot',
+    autoStep2: 'Tap {btn} and confirm the name and username',
+    autoStep3: 'Tap {btn}, then Start in your new bot',
+    btnCreate: 'Create my bot',
+    btnStart: 'Start receiving mail',
     autoHint: 'No BotFather, no token copying. The bot is yours and also shows up in BotFather',
     go: 'Create in Telegram',
     waitCreate: 'Waiting for you to create the bot in Telegram…',
@@ -88,6 +92,28 @@ export interface OwnBotStatus {
 const formatLeft = (ms: number) => {
   const s = Math.max(0, Math.ceil(ms / 1000))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/** 步骤里提到的按钮：做成和按钮相似的小标签，比引号更好认 */
+function ButtonChip({ icon: Icon, children }: { icon: React.ComponentType<{ className?: string }>; children: React.ReactNode }) {
+  return (
+    <span className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-line bg-surface px-1.5 py-px align-[-1px] text-[12px] font-medium text-fg">
+      <Icon className="h-3 w-3 text-[#26A5E4]" />
+      {children}
+    </span>
+  )
+}
+
+/** 把文案里的 {btn} 换成按钮标签 */
+const withChip = (text: string, chip: React.ReactNode) => {
+  const [before, after = ''] = text.split('{btn}')
+  return (
+    <>
+      {before}
+      {chip}
+      {after}
+    </>
+  )
 }
 
 function Steps({ items }: { items: React.ReactNode[] }) {
@@ -233,7 +259,13 @@ export function TelegramOwnBotDialog({
 
   const autoPanel = (
     <div className="space-y-4">
-      <Steps items={[tt('autoStep1'), tt('autoStep2'), tt('autoStep3')]} />
+      <Steps
+        items={[
+          withChip(tt('autoStep1'), <ButtonChip icon={TelegramIcon}>{tt('go')}</ButtonChip>),
+          withChip(tt('autoStep2'), <ButtonChip icon={Bot}>{tt('btnCreate')}</ButtonChip>),
+          withChip(tt('autoStep3'), <ButtonChip icon={Play}>{tt('btnStart')}</ButtonChip>),
+        ]}
+      />
       {!link ? (
         <div className="flex flex-col items-center gap-2.5 py-2">
           <button
