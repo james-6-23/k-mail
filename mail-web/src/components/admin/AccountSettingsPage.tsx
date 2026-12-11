@@ -24,6 +24,7 @@ import { useTheme, type ThemeMode } from '@/lib/theme'
 import {
   ACCENT_SWATCHES,
   GRADIENT_THEMES,
+  getAccentPalette,
   resetUiPreferences,
   resolveEffectiveColorTheme,
   updateUiPreferences,
@@ -76,6 +77,8 @@ const DICT = {
     lightThemes: '浅色主题',
     darkThemes: '深色主题',
     themePickHint: '点选即可预览',
+    brandThemes: '灵感主题',
+    brandThemesHint: '还原知名产品的配色，选中后强调色自动切到「主题原色」',
     inUse: '使用中',
     selected: '已选',
 
@@ -177,6 +180,8 @@ const DICT = {
     lightThemes: 'Light themes',
     darkThemes: 'Dark themes',
     themePickHint: 'Click to preview',
+    brandThemes: 'Inspired themes',
+    brandThemesHint: 'Recreates well-known product palettes; the accent switches to Theme Default',
     inUse: 'In use',
     selected: 'Selected',
 
@@ -622,20 +627,39 @@ export default function AccountSettingsPage({
                         </div>
                         <span className="text-[11.5px] text-fg-3">{tt('themePickHint')}</span>
                       </div>
-                      <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7">
-                        {group.items.map((item) => (
-                          <ThemeCard
-                            key={item.id}
-                            name={item.shortName[lang]}
-                            gradient={item.swatchGradient}
-                            dark={item.mode === 'dark'}
-                            chosen={group.chosen === item.id}
-                            inUse={effectiveColorTheme === item.id}
-                            inUseLabel={tt('inUse')}
-                            onSelect={() => applyColorTheme(item.id)}
-                          />
-                        ))}
-                      </div>
+                      {[false, true].map((brand) => {
+                        const items = group.items.filter((item) => !!item.brand === brand)
+                        if (!items.length) return null
+                        return (
+                          <div key={String(brand)} className="flex flex-col gap-2">
+                            {brand && (
+                              <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-0.5">
+                                <span className="text-[12px] font-medium text-fg-2">{tt('brandThemes')}</span>
+                                <span className="text-[11px] text-fg-3">{tt('brandThemesHint')}</span>
+                              </div>
+                            )}
+                            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7">
+                              {items.map((item) => (
+                                <ThemeCard
+                                  key={item.id}
+                                  name={item.shortName[lang]}
+                                  gradient={item.swatchGradient}
+                                  dark={item.mode === 'dark'}
+                                  accentColor={
+                                    item.brand
+                                      ? getAccentPalette(item.accent)[item.mode === 'dark' ? 'darkHex' : 'lightHex']
+                                      : undefined
+                                  }
+                                  chosen={group.chosen === item.id}
+                                  inUse={effectiveColorTheme === item.id}
+                                  inUseLabel={tt('inUse')}
+                                  onSelect={() => applyColorTheme(item.id)}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })}
                     </div>
                   ))}
                 </SettingsGroup>
@@ -1105,6 +1129,7 @@ function ThemeCard({
   name,
   gradient,
   dark,
+  accentColor,
   chosen,
   inUse,
   inUseLabel,
@@ -1113,6 +1138,8 @@ function ThemeCard({
   name: string
   gradient: string
   dark: boolean
+  /** 主题自带的强调色；不传则预览当前强调色 */
+  accentColor?: string
   chosen: boolean
   inUse: boolean
   inUseLabel: string
@@ -1128,7 +1155,7 @@ function ThemeCard({
         'group rounded-[12px] border p-1.5 text-left transition-all duration-150 cursor-pointer',
         chosen
           ? 'border-accent/70 bg-accent-soft shadow-sm'
-          : 'border-line bg-surface/50 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-sm'
+          : 'border-line bg-surface/50 hover:border-line-strong hover:bg-surface-2/60'
       )}
     >
       <div
@@ -1139,7 +1166,10 @@ function ThemeCard({
         <div className={cn('absolute left-[33%] right-2 top-2 h-[5px] rounded-full', ink, dark ? 'opacity-40' : 'opacity-25')} />
         <div className={cn('absolute left-[33%] right-6 top-[18px] h-[5px] rounded-full', ink, dark ? 'opacity-20' : 'opacity-[0.12]')} />
         <div className={cn('absolute left-[33%] right-9 top-[28px] h-[5px] rounded-full', ink, dark ? 'opacity-20' : 'opacity-[0.12]')} />
-        <div className="absolute bottom-2 left-[33%] h-[9px] w-7 rounded-[3px] bg-accent" />
+        <div
+          className="absolute bottom-2 left-[33%] h-[9px] w-7 rounded-[3px] bg-accent"
+          style={accentColor ? { backgroundColor: accentColor } : undefined}
+        />
         {chosen && (
           <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-white shadow">
             <Check className="h-2.5 w-2.5" strokeWidth={3} />
@@ -1150,7 +1180,7 @@ function ThemeCard({
         <span className={cn('truncate text-[12px]', chosen ? 'font-semibold text-fg' : 'font-medium text-fg-2 group-hover:text-fg')}>
           {name}
         </span>
-        {inUse && <span className="shrink-0 text-[10.5px] font-medium text-accent">{inUseLabel}</span>}
+        {inUse && <span title={inUseLabel} aria-label={inUseLabel} className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />}
       </div>
     </button>
   )

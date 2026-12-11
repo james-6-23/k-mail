@@ -150,7 +150,7 @@ const POP_TEXT = {
     modeSystem: '跟随系统',
     modeLight: '浅色',
     modeDark: '深色',
-    themesLabel: '主题风格 (12 套流光与纯底)',
+    themesLabel: '主题风格',
     darkBadge: '深色',
     lightBadge: '浅色',
     accentLabel: '强调色',
@@ -170,7 +170,7 @@ const POP_TEXT = {
     modeSystem: 'Auto',
     modeLight: 'Light',
     modeDark: 'Dark',
-    themesLabel: 'Color Themes (12 Presets)',
+    themesLabel: 'Color Themes',
     darkBadge: 'Dark',
     lightBadge: 'Light',
     accentLabel: 'Accent Color',
@@ -286,7 +286,7 @@ export function AppearancePopover({
               })}
             </div>
 
-            {/* 12 套主题色卡网格 */}
+            {/* 主题色卡网格：只列出当前明暗模式下的主题 */}
             <div className="mb-3">
               <div className="mb-1.5 flex items-center justify-between px-0.5">
                 <span className="text-[11.5px] font-medium text-fg-2">{tt.themesLabel}</span>
@@ -294,8 +294,8 @@ export function AppearancePopover({
                   {isDark ? tt.darkBadge : tt.lightBadge}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {GRADIENT_THEMES.map((item) => {
+              <div className="-mx-1 grid max-h-[212px] grid-cols-3 gap-1.5 overflow-y-auto px-1 py-0.5">
+                {GRADIENT_THEMES.filter((item) => item.mode === (isDark ? 'dark' : 'light')).map((item) => {
                   const active = effectiveTheme === item.id
                   return (
                     <button
@@ -327,7 +327,7 @@ export function AppearancePopover({
               </div>
             </div>
 
-            {/* 8 种强调色宝石 */}
+            {/* 强调色宝石 */}
             <div className="mb-3">
               <div className="mb-1.5 flex items-center justify-between px-0.5">
                 <span className="text-[11.5px] font-medium text-fg-2">{tt.accentLabel}</span>
@@ -335,7 +335,7 @@ export function AppearancePopover({
                   {ACCENT_SWATCHES.find((s) => s.id === prefs.accentColor)?.name[lang]}
                 </span>
               </div>
-              <div className="flex items-center justify-between px-0.5 py-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-y-2 px-0.5 py-0.5">
                 {ACCENT_SWATCHES.map((sw) => {
                   const active = prefs.accentColor === sw.id
                   return (

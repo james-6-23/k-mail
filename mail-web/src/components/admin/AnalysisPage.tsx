@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { http } from '@/lib/api'
 import { useTheme } from '@/lib/theme'
-import { ACCENT_SWATCHES, useUiPreferences } from '@/lib/preferences'
+import { getAccentPalette, resolveAccent, useUiPreferences } from '@/lib/preferences'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui'
 import { EmptyState, PageShell, Select, pick, type AdminPageProps } from './kit'
@@ -1118,7 +1118,8 @@ function AnalysisSkeleton() {
 export default function AnalysisPage({ lang, config, hasPerm }: AdminPageProps) {
   const tt = pick(lang, DICT)
   const { isDark } = useTheme()
-  const { accentColor } = useUiPreferences()
+  const uiPrefs = useUiPreferences()
+  const accent = resolveAccent(uiPrefs, isDark)
   const timeZone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, [])
 
   const [data, setData] = useState<EchartsData | null>(null)
@@ -1183,8 +1184,7 @@ export default function AnalysisPage({ lang, config, hasPerm }: AdminPageProps) 
 
   const palette = useMemo<Palette>(() => {
     const base = isDark ? DARK : LIGHT
-    const sw = ACCENT_SWATCHES.find((s) => s.id === accentColor)
-    if (!sw) return base
+    const sw = getAccentPalette(accent)
     const primary = isDark ? sw.darkHex : sw.lightHex
     return {
       ...base,
@@ -1192,7 +1192,7 @@ export default function AnalysisPage({ lang, config, hasPerm }: AdminPageProps) 
       secondary: sw.secondaryHex,
       pie: [primary, sw.secondaryHex, ...base.pie.slice(2)],
     }
-  }, [isDark, accentColor])
+  }, [isDark, accent])
   const fontFamily = useMemo(
     () => (typeof document !== 'undefined' ? getComputedStyle(document.body).fontFamily : undefined),
     []
