@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { toastCopied } from '@/lib/toast'
 import { ApiError, http } from '@/lib/api'
 import { Button, Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from '@/components/ui'
 import { cn, copyToClipboard, formatEmailTime, formatFullDate } from '@/lib/utils'
@@ -673,7 +674,7 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
 
   const copyCode = async (code: string) => {
     const ok = await copyToClipboard(code)
-    if (ok) toast.success(`${tt('copied')}: ${code}`)
+    if (ok) toastCopied(`${tt('copied')}: ${code}`)
     else toast.error(tt('copyFail'))
   }
 

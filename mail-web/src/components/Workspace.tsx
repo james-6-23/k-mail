@@ -42,6 +42,7 @@ import {
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { toastCopied } from '@/lib/toast'
 import { BrandLogo } from '@/components/BrandLogo'
 import {
   api,
@@ -258,6 +259,8 @@ export function Workspace({
   const [accounts, setAccounts] = useState<AccountItem[]>([user.account])
   const [activeAccountId, setActiveAccountId] = useState<number>(user.account.accountId)
   const [emails, setEmails] = useState<EmailItem[]>([])
+  const emailsRef = useRef(emails)
+  emailsRef.current = emails
   const [selectedEmailId, setSelectedEmailId] = useState<number | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [loadingEmails, setLoadingEmails] = useState(false)
@@ -877,7 +880,7 @@ export function Workspace({
               latestEmailIdRef.current,
               ...latest.map((m) => m.emailId)
             )
-            showMailToast(latest[0], scope.lang)
+            showMailToast(latest[0], scope.lang, (mail) => markEmailReadRef.current(mail))
 
             // 星标 / 已发送列表不混入新来信，只提醒
             if (scope.filtered) {
@@ -912,30 +915,38 @@ export function Workspace({
     }
   }, [config.autoRefresh])
 
+  // 打开邮件、复制验证码都算已读；以列表里的最新状态为准，避免重复扣减未读数
+  const markEmailRead = useCallback(
+    (item: EmailItem) => {
+      const current = emailsRef.current.find((m) => m.emailId === item.emailId) ?? item
+      if (current.unread !== 0) return
+      const markRead = (list: EmailItem[]) =>
+        list.map((m) => (m.emailId === item.emailId ? { ...m, unread: 1 } : m))
+      setEmails(markRead)
+      if (inboxLike) {
+        setEmailUnreadTotal((prev) => (prev === null ? prev : Math.max(0, prev - 1)))
+      }
+      patchCachedLists(
+        (list, key) =>
+          key.endsWith(':unread') ? list.filter((m) => m.emailId !== item.emailId) : markRead(list),
+        { readItems: [current] }
+      )
+      void api.markRead([item.emailId]).catch(() => {})
+    },
+    [inboxLike, patchCachedLists]
+  )
+  const markEmailReadRef = useRef(markEmailRead)
+  markEmailReadRef.current = markEmailRead
+
   const handleSelectEmail = useCallback(
     (item: EmailItem) => {
       setSelectedEmailId(item.emailId)
       if (tableMode) {
         setDrawerOpen(true)
       }
-      if (item.unread === 0) {
-        const markRead = (list: EmailItem[]) =>
-          list.map((m) => (m.emailId === item.emailId ? { ...m, unread: 1 } : m))
-        setEmails(markRead)
-        if (inboxLike) {
-          setEmailUnreadTotal((prev) => (prev === null ? prev : Math.max(0, prev - 1)))
-        }
-        patchCachedLists(
-          (list, key) =>
-            key.endsWith(':unread')
-              ? list.filter((m) => m.emailId !== item.emailId)
-              : markRead(list),
-          { readItems: [item] }
-        )
-        void api.markRead([item.emailId]).catch(() => {})
-      }
+      markEmailRead(item)
     },
-    [tableMode, inboxLike, patchCachedLists]
+    [tableMode, markEmailRead]
   )
 
   const startSplitResize = useCallback(
@@ -999,7 +1010,7 @@ export function Workspace({
           setCopiedAccountId((prev) => (prev === accountId ? null : prev))
         }, 1600)
       }
-      toast.success(`${t('copied')}: ${addr}`)
+      toastCopied(`${t('copied')}: ${addr}`)
     }
   }
 
@@ -1345,7 +1356,8 @@ export function Workspace({
       window.setTimeout(() => {
         setCopiedCodeEmailId((prev) => (prev === item.emailId ? null : prev))
       }, 1600)
-      toast.success(`${t('copied')}: ${item.code}`)
+      toastCopied(`${t('copied')}: ${item.code}`)
+      markEmailRead(item)
     }
   }
 

@@ -25,6 +25,7 @@ import {
   Sun,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { toastCopied } from '@/lib/toast'
 import {
   ApiError,
   api,
@@ -393,7 +394,7 @@ export function SharedInboxPage({ lang, onToggleLang }: { lang: Lang; onToggleLa
   const copy = async (value: string, key: string) => {
     if (!(await copyToClipboard(value))) return
     setCopied(key)
-    toast.success(`${t('copied')}: ${value}`)
+    toastCopied(`${t('copied')}: ${value}`)
     window.setTimeout(() => setCopied((prev) => (prev === key ? null : prev)), 1800)
   }
 

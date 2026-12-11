@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { toastCopied } from '@/lib/toast'
 import { Brush, Clock, Copy, History, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { http } from '@/lib/api'
 import type { Lang } from '@/lib/i18n'
@@ -250,7 +251,7 @@ export default function RegKeysPage({ lang, hasPerm }: AdminPageProps) {
   }, [code])
 
   const copyCode = async (value: string) => {
-    if (await copyToClipboard(value)) toast.success(tt('copied'))
+    if (await copyToClipboard(value)) toastCopied(tt('copied'))
     else toast.error(tt('copyFailed'))
   }
 

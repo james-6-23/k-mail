@@ -9,6 +9,7 @@ import { Workspace } from '@/components/Workspace'
 import { SharedInboxPage } from '@/components/SharedInboxPage'
 import { SiteNoticeHost, showSiteNotice } from '@/components/auth/SiteNotice'
 import { discardOAuthCallback } from '@/components/auth/oauth'
+import { MAIL_TOASTER_ID } from '@/lib/toast'
 
 function useLang() {
   const [lang, setLangState] = useState<Lang>(() => {
@@ -111,6 +112,16 @@ function AppShell() {
         className="app-toaster"
         closeButton
         richColors
+      />
+      {/* 新邮件卡片单独在右下角，不和顶部的操作提示叠在一起 */}
+      <Toaster
+        id={MAIL_TOASTER_ID}
+        position="bottom-right"
+        offset={{ bottom: 16, right: 16 }}
+        mobileOffset={{ bottom: 12, right: 12, left: 12 }}
+        visibleToasts={3}
+        theme={isDark ? 'dark' : 'light'}
+        className="app-toaster"
       />
       <SiteNoticeHost lang={lang} />
 

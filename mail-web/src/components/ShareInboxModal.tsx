@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import dayjs from 'dayjs'
 import { Check, Copy, Link2, Loader2, Minus, Plus } from 'lucide-react'
 import { toast } from 'sonner'
+import { toastCopied } from '@/lib/toast'
 import { api, type AccountItem, type MailShareLink } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { cn, copyToClipboard } from '@/lib/utils'
@@ -102,7 +103,7 @@ export function ShareInboxModal({
     const ok = await copyToClipboard(link)
     if (ok) {
       setCopied(true)
-      toast.success(t('copied'))
+      toastCopied(t('copied'))
     }
   }
 

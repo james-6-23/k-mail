@@ -5,14 +5,16 @@ import type { EmailItem } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { ACTION_LINK_LABEL_KEY, getMailInsight } from '@/lib/mail-insight'
 import { cn, copyToClipboard, getAvatarTone, getInitials } from '@/lib/utils'
+import { MAIL_TOASTER_ID } from '@/lib/toast'
 
 interface MailToastProps {
   id: string | number
   email: EmailItem
   lang: Lang
+  onCodeCopied?: (email: EmailItem) => void
 }
 
-function MailToast({ id, email, lang }: MailToastProps) {
+function MailToast({ id, email, lang, onCodeCopied }: MailToastProps) {
   const [copied, setCopied] = useState(false)
   const link = email.code ? null : getMailInsight(email).link
   const dismissTimer = useRef<number | null>(null)
@@ -28,6 +30,7 @@ function MailToast({ id, email, lang }: MailToastProps) {
     const ok = await copyToClipboard(email.code)
     if (!ok) return
     setCopied(true)
+    onCodeCopied?.(email)
     if (dismissTimer.current) window.clearTimeout(dismissTimer.current)
     dismissTimer.current = window.setTimeout(() => toast.dismiss(id), 1200)
   }
@@ -131,9 +134,11 @@ function MailToast({ id, email, lang }: MailToastProps) {
   )
 }
 
-export function showMailToast(email: EmailItem, lang: Lang) {
-  toast.custom((id) => <MailToast id={id} email={email} lang={lang} />, {
+/** onCodeCopied：复制了验证码，视为已读 */
+export function showMailToast(email: EmailItem, lang: Lang, onCodeCopied?: (email: EmailItem) => void) {
+  toast.custom((id) => <MailToast id={id} email={email} lang={lang} onCodeCopied={onCodeCopied} />, {
     id: `mail-${email.emailId}`,
+    toasterId: MAIL_TOASTER_ID,
     duration: email.code || getMailInsight(email).link ? 8000 : undefined,
   })
 }

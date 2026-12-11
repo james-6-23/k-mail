@@ -23,6 +23,7 @@ import {
   Sun,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { toastCopied } from '@/lib/toast'
 import { getAssetUrl, type EmailItem, type TranslateFormat, type TranslateResult } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
@@ -244,7 +245,7 @@ export function EmailDetail({
     const ok = await copyToClipboard(email.code)
     if (ok) {
       setCopiedCode(true)
-      toast.success(`${t('copied')}: ${email.code}`)
+      toastCopied(`${t('copied')}: ${email.code}`)
       window.setTimeout(() => setCopiedCode(false), 1800)
     }
   }
@@ -254,7 +255,7 @@ export function EmailDetail({
     const ok = await copyToClipboard(email.sendEmail)
     if (ok) {
       setCopiedSender(true)
-      toast.success(`${t('copied')}: ${email.sendEmail}`)
+      toastCopied(`${t('copied')}: ${email.sendEmail}`)
       window.setTimeout(() => setCopiedSender(false), 1800)
     }
   }
@@ -264,7 +265,7 @@ export function EmailDetail({
     const ok = await copyToClipboard(actionLink.url)
     if (ok) {
       setCopiedLink(true)
-      toast.success(t('copied'))
+      toastCopied(t('copied'))
       window.setTimeout(() => setCopiedLink(false), 1600)
     }
   }
@@ -335,7 +336,7 @@ export function EmailDetail({
     const ok = await copyToClipboard(plain)
     if (ok) {
       setCopiedBody(true)
-      toast.success(t('copied'))
+      toastCopied(t('copied'))
       window.setTimeout(() => setCopiedBody(false), 1600)
     }
   }

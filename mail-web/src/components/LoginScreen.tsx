@@ -23,6 +23,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { toastCopied } from '@/lib/toast'
 import { api, ApiError, type WebsiteConfig } from '@/lib/api'
 import { useTheme } from '@/lib/theme'
 import { getText, type Lang } from '@/lib/i18n'
@@ -221,7 +222,7 @@ function LiveInboxShowcase({
     const ok = await copyToClipboard(value)
     if (ok) {
       setCopiedDemo(true)
-      toast.success(`${t('copied')}: ${value}`)
+      toastCopied(`${t('copied')}: ${value}`)
       window.setTimeout(() => setCopiedDemo(false), 1600)
     }
   }
