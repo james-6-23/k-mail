@@ -48,6 +48,7 @@ const starService = {
 		size = Number(size);
 		full = Number(full) === 1;
 		const summary = Number(params.summary) === 1;
+		if (summary) size = Number.isInteger(size) && size > 0 ? Math.min(size, 50) : 30;
 		const columns = summary ? summaryColumns : full ? emailListColumns : emailBriefColumns;
 		const filters = [
 			eq(star.userId, userId),

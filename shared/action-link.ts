@@ -237,10 +237,15 @@ function fromAnchors(html: string, subject: string, subjectKind: ActionLinkKind 
   return pickBest(candidates, ACCEPT_HTML)
 }
 
-function fromPlainText(text: string, subject: string, subjectKind: ActionLinkKind | null): ActionLink | null {
+/** 摘要页可限制评分的完整 URL 数量，避免切断带嵌套跳转参数的地址。 */
+export function extractTextActionLink(text: string, subject: string, maxLinks = Infinity): ActionLink | null {
+  if (!/https?:\/\//i.test(text)) return null
+  const subjectKind = matchKind(KIND_WORDING, subject)
   const inviteEvident = INVITE_EVIDENCE.test(`${subject} ${text.slice(0, 2000)}`)
   const candidates: Scored[] = []
+  let seen = 0
   for (const match of text.matchAll(/https?:\/\/[^\s<>"'）】]+/gi)) {
+    if (++seen > maxLinks) break
     const url = parseHttpUrl(match[0].replace(/[.,;:!?)\]}>。，；！？]+$/, ''))
     if (!url || EXCLUDED_URL.test(url.href) || SOCIAL_HOST.test(url.hostname)) continue
 
@@ -274,10 +279,10 @@ export function extractActionLink(
   subject?: string | null,
   parse: (html: string) => Document = source => new DOMParser().parseFromString(source, 'text/html')
 ): ActionLink | null {
-  const subjectKind = matchKind(KIND_WORDING, subject || '')
   if (html) {
+    const subjectKind = matchKind(KIND_WORDING, subject || '')
     const found = fromAnchors(html, subject || '', subjectKind, parse)
     if (found) return found
   }
-  return text ? fromPlainText(text, subject || '', subjectKind) : null
+  return text ? extractTextActionLink(text, subject || '') : null
 }

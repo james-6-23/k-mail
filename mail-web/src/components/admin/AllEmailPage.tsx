@@ -20,6 +20,7 @@ import { Button, Dropdown, DropdownContent, DropdownItem, DropdownSeparator, Dro
 import { cn, copyToClipboard, formatEmailTime, formatFullDate } from '@/lib/utils'
 import {
   Checkbox,
+  EmptyState,
   IconAction,
   LoadingBlock,
   PageShell,
@@ -98,6 +99,8 @@ const DICT = {
     delDesc: '邮件及其附件将被永久删除，无法恢复。',
     delSuccess: '删除成功',
     empty: '没有找到邮件',
+    loadFailed: '邮件列表加载失败',
+    retry: '重新加载',
     noMore: '没有更多了',
     loadMore: '加载更多',
     stReceived: '已接收',
@@ -185,6 +188,8 @@ const DICT = {
     delDesc: 'The messages and their attachments will be removed permanently.',
     delSuccess: 'Deleted',
     empty: 'No messages found',
+    loadFailed: 'Could not load messages',
+    retry: 'Retry',
     noMore: 'No more messages',
     loadMore: 'Load more',
     stReceived: 'Received',
@@ -245,7 +250,8 @@ interface SearchParams extends ReportFilters {
   endDate: string
 }
 
-const PAGE_SIZE = 50
+// 跨用户汇总时 HTML 模板占比高，缩小首屏和滚动分页；实时补拉仍按服务端 50 封的游标协议。
+const PAGE_SIZE = 25
 const MAX_SELECT = 95
 const DEFAULT_SEARCH: SearchParams = { text: '', type: 'subject', status: 'all', startDate: '', endDate: '' }
 
@@ -366,6 +372,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
   const [items, setItems] = useState<AdminEmail[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -415,6 +422,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
       listController.current?.abort()
       listController.current = new AbortController()
       fullCache.current.clear()
+      setLoadError(null)
       setLoading(true)
       loadingRef.current = true
     } else {
@@ -457,7 +465,20 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
       }
       firstLoadRef.current = false
     } catch (err) {
-      if (seq === seqRef.current && !listController.current?.signal.aborted) toast.error((err as Error).message)
+      if (seq !== seqRef.current || listController.current?.signal.aborted) return
+      const message = (err as Error).message
+      if (reset && firstLoadRef.current) {
+        // 新筛选失败时不能展示旧范围的邮件，也不能误报为空收件箱。
+        setLoadError(message)
+        setItems([])
+        setTotal(0)
+        setSelected(new Set())
+        setHasMore(false)
+        hasMoreRef.current = false
+        latestIdRef.current = null
+      } else {
+        toast.error(message)
+      }
     } finally {
       if (reset) {
         if (seq === seqRef.current) {
@@ -473,6 +494,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
   }, [])
 
   useEffect(() => {
+    firstLoadRef.current = true
     void load(true)
     return () => {
       seqRef.current++
@@ -942,6 +964,11 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
     </>
   )
 
+  const failure = loadError && (
+    <EmptyState title={tt('loadFailed')} description={loadError}
+      action={<Button size="sm" onClick={refresh}><RotateCw className="size-3.5" />{tt('retry')}</Button>} />
+  )
+
   return (
     <PageShell
       title={tt('title')}
@@ -1020,7 +1047,8 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
           <TH />
         </THead>
         <TBody>
-          <TableState colSpan={colCount} loading={loading} empty={!loading && items.length === 0} emptyText={tt('empty')} />
+          {failure ? <tr><TD colSpan={colCount}>{failure}</TD></tr>
+            : <TableState colSpan={colCount} loading={loading} empty={!loading && items.length === 0} emptyText={tt('empty')} />}
         </TBody>
         {!loading && <WindowedRows items={items} columns={colCount} estimate={69}>{(row) => {
               const isSelected = selected.has(row.emailId)
@@ -1169,7 +1197,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
       <div className="space-y-2.5 md:hidden">
         {loading ? (
           <LoadingBlock />
-        ) : items.length === 0 ? (
+        ) : failure || (items.length === 0 ? (
           <div className="rc-group py-10 text-center text-[13px] text-fg-3">{tt('empty')}</div>
         ) : (
           <WindowedRows items={items} estimate={147} gap="space-y-2.5">{(row) => {
@@ -1238,7 +1266,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
               </div>
             )
           }}</WindowedRows>
-        )}
+        ))}
       </div>
 
       {!loading && items.length > 0 && (

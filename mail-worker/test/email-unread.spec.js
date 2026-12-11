@@ -200,6 +200,52 @@ describe('mailbox paging, summary and delivery', () => {
 		expect(first[0].userEmail).toBe('admin@example.test');
 	});
 
+	it('bounds the D1 payload of a full admin page with large HTML templates and preserves the original detail', async () => {
+		db.exec("CREATE TABLE user(user_id INTEGER PRIMARY KEY,email TEXT); INSERT INTO user VALUES (1,'admin@example.test')");
+		const html = `<html><head><style>${'.message{color:blue}'.repeat(1900)}</style></head>
+			<body><a title="Example" data-href="https://wrong.test/verify" href="https://example.test/verify?a=1&amp;b=2">
+			<strong>Verify email</strong></a>${'<p>Announcement</p>'.repeat(500)}</body></html>`;
+		const insert = db.prepare('INSERT INTO email(user_id,account_id,subject,text,content) VALUES(1,1,?,?,?)');
+		for (let i = 0; i < 50; i++) {
+			insert.run('Verify email', i % 2 ? 'Verify email here: https://example.test/verify?a=1&b=2' : null, html);
+		}
+		const prepare = c.env.db.prepare;
+		let readChars = 0;
+		c.env.db.prepare = sql => ({
+			bind(...args) {
+				const stmt = prepare(sql).bind(...args);
+				return { ...stmt, async raw() {
+					const rows = await stmt.raw();
+					readChars += JSON.stringify(rows).length;
+					return rows;
+				} };
+			}
+		});
+		const page = await emailService.allList(c, { size: '50', summary: '1', type: 'all', emailId: '0', timeSort: '0' });
+		expect(page.list).toHaveLength(50);
+		expect(readChars).toBeLessThan(100_000);
+		for (const row of page.list) {
+			expect(row.actionLink?.url).toBe('https://example.test/verify?a=1&b=2');
+			expect(row.listText).toContain('Verify email');
+			expect(row).not.toHaveProperty('content');
+			expect(row).not.toHaveProperty('text');
+		}
+		const detail = await emailService.allList(c, { type: 'all', detailId: page.list[0].emailId, full: 1, skipMeta: 1 });
+		expect(detail.list[0].content).toBe(html);
+	});
+
+	it('never offers a clipped link or a URL hidden in a non-href attribute', async () => {
+		const long = 'https://example.test/verify?token=' + 'a'.repeat(4500);
+		const insert = db.prepare("INSERT INTO email(user_id,account_id,subject,text,content) VALUES(1,1,'Verify email',?,?)");
+		insert.run(`Verify email here: ${long}`, '');
+		insert.run('', `<a href="${long}">Verify email</a>`);
+		insert.run('', `<a title='demo href="https://wrong.test/verify"' href="mailto:help@example.test">Verify email</a>`);
+		insert.run('', `<!-- <a href="https://wrong.test/verify">Verify email</a> -->`);
+		const page = await emailService.list(c, { accountId: 1, size: 4, summary: 1 }, 1);
+		expect(page.list).toHaveLength(4);
+		expect(page.list.every(row => row.actionLink === null)).toBe(true);
+	});
+
 	it('pulls 20 messages with three reads; isolates a failure before ACK, retains its parts and requeues exactly once', async () => {
 		const child = new DatabaseSync(':memory:');
 		try {

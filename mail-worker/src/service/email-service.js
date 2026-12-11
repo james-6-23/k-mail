@@ -80,7 +80,7 @@ const emailService = {
 			throw new BizError(t('emptyAccountId'));
 		}
 
-		if (isNaN(size)) {
+		if (!Number.isInteger(size) || size < 1) {
 			size = 10;
 		}
 
@@ -1455,7 +1455,7 @@ const emailService = {
 			type = 'receive';
 		}
 
-		if (isNaN(size)) {
+		if (!Number.isInteger(size) || size < 1) {
 			size = 10;
 		}
 
