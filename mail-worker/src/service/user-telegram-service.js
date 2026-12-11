@@ -275,6 +275,44 @@ const userTelegramService = {
 		if (own) await this.releaseBot(c, own.token);
 	},
 
+	/**
+	 * 管理员连接或更换站点机器人：校验 Token，换了机器人时撤掉旧机器人的 Webhook，
+	 * 并解除通过旧机器人的绑定（用户需要在新机器人里重新绑定）；用户自建的机器人不受影响。
+	 */
+	async setSiteBot(c, rawToken) {
+		const token = String(rawToken || '').trim();
+		if (!TOKEN_RE.test(token)) throw new BizError(t('tgOwnTokenInvalid'));
+		let me;
+		try {
+			me = await callBot(token, 'getMe');
+		} catch {
+			throw new BizError(t('tgOwnTokenInvalid'));
+		}
+		if (!me?.is_bot) throw new BizError(t('tgOwnTokenInvalid'));
+		await this.ensure(c);
+		const taken = await c.env.db.prepare('SELECT user_id AS userId FROM user_telegram_bot WHERE bot_id = ?').bind(me.id).first();
+		if (taken) throw new BizError(t('tgSiteTokenIsOwn'));
+
+		const { tgBotToken: old } = await settingService.query(c);
+		if (old && old !== token) {
+			await this.releaseBot(c, old);
+			if (old.split(':')[0] !== String(me.id)) {
+				await c.env.db.prepare('DELETE FROM user_telegram WHERE own_bot = 0').run();
+			}
+		}
+		await settingService.set(c, { tgBotToken: token });
+		return { username: me.username || '', name: me.first_name || '' };
+	},
+
+	/** 管理员移除站点机器人：停止全站推送，解除通过它的绑定；用户自建的机器人照常工作 */
+	async removeSiteBot(c) {
+		const { tgBotToken } = await settingService.query(c);
+		await this.ensure(c);
+		if (tgBotToken) await this.releaseBot(c, tgBotToken);
+		await c.env.db.prepare('DELETE FROM user_telegram WHERE own_bot = 0').run();
+		await settingService.set(c, { tgBotToken: '', tgBotStatus: settingConst.tgBotStatus.CLOSE });
+	},
+
 	/** 不再使用的自建机器人：撤掉指向本站的 Webhook，清掉缓存 */
 	async releaseBot(c, token) {
 		await callBot(token, 'deleteWebhook', {}).catch(e => console.error('Telegram deleteWebhook failed:', e.message));

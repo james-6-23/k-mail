@@ -58,6 +58,7 @@ beforeEach(() => {
 	setting = { tgBotToken: '123:abc', tgBotStatus: 1, tgChatId: '', customDomain: 'mail.example.com', title: 'K-Mail' };
 	perms = { 1: ['my:telegram'], 3: ['my:telegram'] };
 	vi.spyOn(settingService, 'query').mockImplementation(async () => setting);
+	vi.spyOn(settingService, 'set').mockImplementation(async (_, params) => Object.assign(setting, params));
 	vi.spyOn(permService, 'userPermKeys').mockImplementation(async (_, userId) => perms[userId] || []);
 	telegramCalls = [];
 	messageSeq = 100;
@@ -438,6 +439,41 @@ describe('一键创建自己的机器人', () => {
 			return new Response(JSON.stringify({ ok: true, result }));
 		});
 		await expect(userTelegramService.createBotLink(c, 1)).rejects.toThrow();
+	});
+});
+
+describe('管理员连接、更换、移除站点机器人', () => {
+	const NEW_SITE = '555001:' + 'S'.repeat(35);
+	beforeEach(() => {
+		OWN_BOTS[NEW_SITE] = { id: 555001, is_bot: true, username: 'new_site_bot', first_name: 'New Site' };
+	});
+
+	it('Token 不对或已是用户自己的机器人时拒绝', async () => {
+		await expect(userTelegramService.setSiteBot(c, 'bad')).rejects.toThrow();
+		await userTelegramService.setOwnBot(c, 1, ALICE_TOKEN);
+		await expect(userTelegramService.setSiteBot(c, ALICE_TOKEN)).rejects.toThrow();
+		expect(setting.tgBotToken).toBe('123:abc');
+	});
+
+	it('换成另一个机器人：撤掉旧 Webhook，解除通过旧机器人的绑定，自建机器人的绑定保留', async () => {
+		await bindVia(2);
+		await userTelegramService.setOwnBot(c, 1, ALICE_TOKEN);
+		db.prepare(`INSERT INTO user_telegram (user_id, chat_id, mode, created_at, own_bot) VALUES (1, '555', 'all', 0, 1)`).run();
+
+		expect(await userTelegramService.setSiteBot(c, NEW_SITE)).toEqual({ username: 'new_site_bot', name: 'New Site' });
+		expect(setting.tgBotToken).toBe(NEW_SITE);
+		expect(calls('deleteWebhook').at(-1).token).toBe('123:abc');
+		expect(binding(2)).toBeUndefined();
+		expect(binding(1)).toMatchObject({ own_bot: 1 });
+	});
+
+	it('移除：停止全站推送，解除站点机器人的绑定', async () => {
+		setting.tgBotStatus = 0;
+		await bindVia(2);
+		await userTelegramService.removeSiteBot(c);
+		expect(setting).toMatchObject({ tgBotToken: '', tgBotStatus: 1 });
+		expect(calls('deleteWebhook').at(-1).token).toBe('123:abc');
+		expect(binding(2)).toBeUndefined();
 	});
 });
 

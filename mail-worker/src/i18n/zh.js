@@ -42,6 +42,7 @@ const zh = {
 	tgOwnTokenIsSite: '这是站点的公共机器人，不需要单独添加',
 	tgOwnTokenTaken: '这个机器人已经被其他账号使用',
 	tgCreateUnsupported: '站点机器人暂时不能帮你创建机器人，请手动填写 Token',
+	tgSiteTokenIsOwn: '这个机器人已被用户用作自己的机器人，不能再作为站点机器人',
 	tgOwnBotMissing: '还没有添加自己的机器人',
 	tgBotNameEmpty: '机器人名称不能为空',
 	tgBotProfileTooLong: '机器人资料超出长度限制',

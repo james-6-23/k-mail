@@ -37,6 +37,17 @@ app.post('/telegram/webhook/u/:userId', async (c) => {
 	return c.json({ ok: true });
 });
 
+// 管理员连接、更换或移除站点机器人
+app.put('/setting/tgBot', async (c) => {
+	const { token } = await c.req.json().catch(() => ({}));
+	return c.json(result.ok(await userTelegramService.setSiteBot(c, token)));
+});
+
+app.delete('/setting/tgBot', async (c) => {
+	await userTelegramService.removeSiteBot(c);
+	return c.json(result.ok());
+});
+
 // 系统设置：管理员修改机器人在 Telegram 里显示的名称与介绍
 app.get('/setting/tgBotProfile', async (c) => {
 	return c.json(result.ok(await userTelegramService.botProfile(c, await userTelegramService.siteToken(c))));

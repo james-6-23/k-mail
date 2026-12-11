@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Bot, ChevronDown, ImagePlus, Loader2, Pencil, Upload } from 'lucide-react'
+import { ChevronDown, ImagePlus, Loader2, Pencil, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { http } from '@/lib/api'
 import { Button, Input } from '@/components/ui'
@@ -344,79 +344,7 @@ export function AutoCleanForm({ setting, saving, onSave, tt, canSet }: BaseProps
   )
 }
 
-/* -------------------------------- Telegram -------------------------------- */
-
-export function TelegramForm({ setting, saving, onSave, tt, canSet, onEditProfile }: BaseProps & { onEditProfile: () => void }) {
-  const [status, setStatus] = useState(setting.tgBotStatus)
-  const [token, setToken] = useState('')
-  const [chatIds, setChatIds] = useState(splitList(setting.tgChatId))
-  const [customDomain, setCustomDomain] = useState(setting.customDomain || '')
-  const [msgFrom, setMsgFrom] = useState(setting.tgMsgFrom)
-  const [msgTo, setMsgTo] = useState(setting.tgMsgTo)
-  const [msgText, setMsgText] = useState(setting.tgMsgText)
-
-  const submit = () => {
-    const form: Record<string, unknown> = {
-      customDomain,
-      tgBotStatus: status,
-      tgChatId: chatIds.join(','),
-      tgMsgFrom: msgFrom,
-      tgMsgText: msgText,
-      tgMsgTo: msgTo,
-    }
-    if (token) form.tgBotToken = token
-    onSave(form)
-  }
-
-  const showHide = [
-    { value: 'show', label: tt('show') },
-    { value: 'hide', label: tt('hide') },
-  ]
-
-  return (
-    <>
-      <FormStack>
-        <p className="rounded-lg border border-line bg-surface-2/60 px-3 py-2 text-[12px] leading-relaxed text-fg-3">
-          {tt('tgPersonalHint')}
-        </p>
-        <Field label={tt('tgBotToken')} hint={setting.tgBotToken ? tt('tgBotTokenKeep') : undefined}>
-          <Input value={token} placeholder={setting.tgBotToken || tt('tgBotToken')} onChange={(e) => setToken(e.target.value)} />
-        </Field>
-        <Field label={tt('chatId')}>
-          <TagInput value={chatIds} onChange={setChatIds} validate={isNumeric} tt={tt} tone="amber" placeholder={tt('toBotTokenDesc')} />
-        </Field>
-        <Field label={tt('customDomain')}>
-          <Input value={customDomain} placeholder={tt('customDomainDesc')} onChange={(e) => setCustomDomain(e.target.value)} />
-        </Field>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label={tt('from')}>
-            <Select
-              value={msgFrom}
-              onChange={setMsgFrom}
-              className="w-full"
-              options={[...showHide, { value: 'only-name', label: tt('onlyName') }]}
-            />
-          </Field>
-          <Field label={tt('recipient')}>
-            <Select value={msgTo} onChange={setMsgTo} className="w-full" options={showHide} />
-          </Field>
-          <Field label={tt('emailText')}>
-            <Select value={msgText} onChange={setMsgText} className="w-full" options={showHide} />
-          </Field>
-        </div>
-      </FormStack>
-      <DialogFooter left={<EnableSwitch value={status} onChange={setStatus} tt={tt} />}>
-        {setting.tgBotToken && (
-          <Button variant="secondary" disabled={saving || !canSet} onClick={onEditProfile}>
-            <Bot className="h-4 w-4" />
-            {tt('tgBotProfile')}
-          </Button>
-        )}
-        <SaveButton saving={saving} disabled={!canSet} onClick={submit} tt={tt} />
-      </DialogFooter>
-    </>
-  )
-}
+/* ------------------------------ Telegram 机器人资料 ------------------------------ */
 
 const BOT_PROFILE_LIMITS = { name: 64, shortDescription: 120, description: 512 } as const
 
