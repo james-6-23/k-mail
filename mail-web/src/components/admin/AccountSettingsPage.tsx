@@ -38,16 +38,17 @@ import {
 } from '@/lib/preferences'
 import { cn, getAvatarTone, getInitials } from '@/lib/utils'
 import { Button, Input, Modal } from '@/components/ui'
-import { TelegramPush } from './account-settings/TelegramPush'
+import { TelegramIcon, TelegramPush } from './account-settings/TelegramPush'
 import { MaterialArtwork } from '@/components/AppearancePopover'
 import { Badge, Field, Switch, pick, useConfirm, type AdminPageProps } from './kit'
 
-type StudioSection = 'appearance' | 'reading' | 'profile'
+type StudioSection = 'appearance' | 'reading' | 'profile' | 'telegram'
 
-function readTabFromHash(): StudioSection {
+function readTabFromHash(canTelegram: boolean): StudioSection {
   const q = window.location.hash.split('?')[1] || ''
   const tab = new URLSearchParams(q).get('tab')
   if (tab === 'profile' || tab === 'reading' || tab === 'appearance') return tab
+  if (tab === 'telegram' && canTelegram) return tab
   return 'appearance'
 }
 
@@ -62,6 +63,8 @@ const DICT = {
     secReadingDesc: '邮件工作台的侧栏与 HTML 邮件显示方式',
     secProfile: '账户与安全',
     secProfileDesc: '用户名、登录密码、站点公告与账户注销',
+    secTelegram: 'Telegram 推送',
+    secTelegramDesc: '绑定 Telegram，新邮件实时推送到你的 Telegram',
     resetBtn: '恢复默认',
     resetToast: '已恢复默认外观',
     undo: '撤销',
@@ -166,6 +169,8 @@ const DICT = {
     secReadingDesc: 'Mailbox rail and how HTML emails are displayed',
     secProfile: 'Account & Security',
     secProfileDesc: 'Username, password, site announcement and account deletion',
+    secTelegram: 'Telegram Notifications',
+    secTelegramDesc: 'Link Telegram to get new emails pushed to you instantly',
     resetBtn: 'Reset',
     resetToast: 'Appearance reset to defaults',
     undo: 'Undo',
@@ -272,14 +277,20 @@ export default function AccountSettingsPage({
   const uiPrefs = useUiPreferences()
   const { confirm, confirmElement } = useConfirm(lang)
 
-  const [section, setSection] = useState<StudioSection>(readTabFromHash)
+  const canTelegram = hasPerm('my:telegram')
+  const [section, setSection] = useState<StudioSection>(() => readTabFromHash(canTelegram))
   const [searchQuery, setSearchQuery] = useState('')
 
   useEffect(() => {
-    const onHash = () => setSection(readTabFromHash())
+    const onHash = () => setSection(readTabFromHash(canTelegram))
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [])
+  }, [canTelegram])
+
+  // 权限被收回时不再停留在 Telegram 分组
+  useEffect(() => {
+    if (!canTelegram && section === 'telegram') setSection('appearance')
+  }, [canTelegram, section])
 
   const [name, setName] = useState(user.name)
   const [editingName, setEditingName] = useState(false)
@@ -396,7 +407,7 @@ export default function AccountSettingsPage({
     id: StudioSection
     label: string
     subtitle: string
-    icon: typeof Palette
+    icon: React.ComponentType<{ className?: string }>
     squircleClass: string
     keywords: string
   }> = [
@@ -425,8 +436,20 @@ export default function AccountSettingsPage({
       icon: UserCog,
       squircleClass: 'bg-gradient-to-b from-[#34D399] to-[#059669]',
       keywords:
-        'account profile username email password role announcement delete telegram tg bot notification 账户 个人资料 用户名 密码 角色 公告 注销 推送 机器人 通知',
+        'account profile username email password role announcement delete 账户 个人资料 用户名 密码 角色 公告 注销',
     },
+    ...(canTelegram
+      ? [
+          {
+            id: 'telegram' as const,
+            label: tt('secTelegram'),
+            subtitle: tt('secTelegramDesc'),
+            icon: TelegramIcon,
+            squircleClass: 'bg-gradient-to-b from-[#37BBFE] to-[#007DBB]',
+            keywords: 'telegram tg bot notification push 推送 机器人 通知 绑定',
+          },
+        ]
+      : []),
   ]
 
   const normalizedQuery = searchQuery.trim().toLowerCase()
@@ -1005,8 +1028,6 @@ export default function AccountSettingsPage({
                   </div>
                 </div>
 
-                {hasPerm('my:telegram') && <TelegramPush lang={lang} confirm={confirm} />}
-
                 {noticeHtml && (
                   <div>
                     <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">
@@ -1050,6 +1071,12 @@ export default function AccountSettingsPage({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {section === 'telegram' && canTelegram && (
+              <div className="flex flex-col gap-6">
+                <TelegramPush lang={lang} confirm={confirm} />
               </div>
             )}
           </div>

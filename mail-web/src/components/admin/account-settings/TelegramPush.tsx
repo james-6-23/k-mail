@@ -9,7 +9,7 @@ import { pick } from '../kit'
 
 const DICT = {
   zh: {
-    title: 'Telegram 推送',
+    title: '推送设置',
     notConfigured: '管理员还没有配置 Telegram 机器人，暂时无法使用',
     unboundTitle: '绑定 Telegram',
     unboundDesc: '绑定后，发到你邮箱的新邮件会推送到你的 Telegram',
@@ -19,7 +19,7 @@ const DICT = {
     cancel: '取消',
     linkExpired: '绑定链接已过期，请重新绑定',
     bound: '已绑定',
-    boundSince: '{date} 绑定 · 在 Telegram 里发送 /stop 也可以解绑',
+    boundSince: '{date} 绑定 · 在 Telegram 里发送 /status 可以管理推送，/latest 查看最近邮件',
     unbind: '解绑',
     unbindConfirm: '解绑 Telegram？',
     unbindDesc: '解绑后不会再收到新邮件推送，可以随时重新绑定。',
@@ -33,7 +33,7 @@ const DICT = {
     loadFailed: '无法获取 Telegram 绑定状态',
   },
   en: {
-    title: 'Telegram Notifications',
+    title: 'Notification settings',
     notConfigured: 'The site admin has not set up a Telegram bot yet',
     unboundTitle: 'Link Telegram',
     unboundDesc: 'New emails to your mailboxes will be pushed to your Telegram',
@@ -43,7 +43,7 @@ const DICT = {
     cancel: 'Cancel',
     linkExpired: 'The link expired. Please try again',
     bound: 'Linked',
-    boundSince: 'Linked on {date} · You can also send /stop in Telegram to unlink',
+    boundSince: 'Linked on {date} · Send /status in Telegram to manage pushes, /latest for recent mail',
     unbind: 'Unlink',
     unbindConfirm: 'Unlink Telegram?',
     unbindDesc: 'You will stop receiving new email notifications. You can link again anytime.',
@@ -68,7 +68,7 @@ interface Status {
 
 const POLL_MS = 3000
 
-function TelegramIcon({ className }: { className?: string }) {
+export function TelegramIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden className={className}>
       <path d={siTelegram.path} fill="currentColor" />
@@ -179,10 +179,7 @@ export function TelegramPush({
 
   return (
     <div>
-      <h3 className="mb-2 flex items-center gap-1.5 px-0.5 text-[13px] font-semibold tracking-tight text-fg">
-        <TelegramIcon className="h-3.5 w-3.5 text-[#26A5E4]" />
-        {tt('title')}
-      </h3>
+      <h3 className="mb-2 px-0.5 text-[13px] font-semibold tracking-tight text-fg">{tt('title')}</h3>
       <div className="rc-group">
         {!status ? (
           <div className="rc-row text-[12.5px] text-fg-3">
@@ -264,10 +261,7 @@ export function TelegramPush({
                   </a>
                 </p>
               ) : (
-                <p className="mt-0.5 text-[12px] text-fg-3">
-                  {tt('unboundDesc')}
-                  {status.botUsername && <span className="ml-1 font-mono">({bot})</span>}
-                </p>
+                <p className="mt-0.5 text-[12px] text-fg-3">{tt('unboundDesc')}</p>
               )}
             </div>
             {waiting ? (

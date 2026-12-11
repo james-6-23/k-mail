@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ChevronDown, ImagePlus, Loader2, Pencil, Upload } from 'lucide-react'
+import { Bot, ChevronDown, ImagePlus, Loader2, Pencil, Upload } from 'lucide-react'
 import { toast } from 'sonner'
+import { http } from '@/lib/api'
 import { Button, Input } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { Field, Select, Switch, Textarea, TableState, Table, THead, TH, TBody, TR, TD, IconAction } from '../kit'
@@ -345,7 +346,7 @@ export function AutoCleanForm({ setting, saving, onSave, tt, canSet }: BaseProps
 
 /* -------------------------------- Telegram -------------------------------- */
 
-export function TelegramForm({ setting, saving, onSave, tt, canSet }: BaseProps) {
+export function TelegramForm({ setting, saving, onSave, tt, canSet, onEditProfile }: BaseProps & { onEditProfile: () => void }) {
   const [status, setStatus] = useState(setting.tgBotStatus)
   const [token, setToken] = useState('')
   const [chatIds, setChatIds] = useState(splitList(setting.tgChatId))
@@ -405,9 +406,137 @@ export function TelegramForm({ setting, saving, onSave, tt, canSet }: BaseProps)
         </div>
       </FormStack>
       <DialogFooter left={<EnableSwitch value={status} onChange={setStatus} tt={tt} />}>
+        {setting.tgBotToken && (
+          <Button variant="secondary" disabled={saving || !canSet} onClick={onEditProfile}>
+            <Bot className="h-4 w-4" />
+            {tt('tgBotProfile')}
+          </Button>
+        )}
         <SaveButton saving={saving} disabled={!canSet} onClick={submit} tt={tt} />
       </DialogFooter>
     </>
+  )
+}
+
+const BOT_PROFILE_LIMITS = { name: 64, shortDescription: 120, description: 512 } as const
+
+type BotProfile = { username: string; name: string; shortDescription: string; description: string }
+
+/** 机器人资料：保存新 Token 后自动弹出（fresh），也可以从 Telegram 配置里手动打开 */
+export function TgBotProfileForm({ tt, canSet, fresh, onDone }: { tt: Tt; canSet: boolean; fresh?: boolean; onDone: () => void }) {
+  const [initial, setInitial] = useState<BotProfile | null>(null)
+  const [form, setForm] = useState<BotProfile | null>(null)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    http
+      .get<BotProfile>('/setting/tgBotProfile')
+      .then((data) => {
+        if (!alive) return
+        setInitial(data)
+        setForm(data)
+      })
+      .catch((err) => alive && setError((err as Error).message))
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const set = (key: keyof BotProfile, value: string) => setForm((f) => (f ? { ...f, [key]: value } : f))
+
+  const submit = async () => {
+    if (!form || !initial || saving) return
+    if (!form.name.trim()) return void toast.error(tt('tgBotNameRequired'))
+    const changed: Partial<BotProfile> = {}
+    for (const key of ['name', 'shortDescription', 'description'] as const) {
+      if (form[key].trim() !== initial[key]) changed[key] = form[key].trim()
+    }
+    if (Object.keys(changed).length === 0) return onDone()
+    setSaving(true)
+    try {
+      await http.put('/setting/tgBotProfile', changed)
+      toast.success(tt('tgBotProfileSaved'))
+      onDone()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const counter = (key: keyof typeof BOT_PROFILE_LIMITS) => (
+    <span className="tabular-nums">
+      {form?.[key].length ?? 0}/{BOT_PROFILE_LIMITS[key]}
+    </span>
+  )
+  const hint = (text: string, key: keyof typeof BOT_PROFILE_LIMITS) => (
+    <span className="flex justify-between gap-3">
+      <span>{text}</span>
+      {counter(key)}
+    </span>
+  )
+
+  if (!form) {
+    return (
+      <div className="flex min-h-32 items-center justify-center text-[13px] text-fg-3">
+        {error || <Loader2 className="h-5 w-5 animate-spin" />}
+      </div>
+    )
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}
+    >
+      <FormStack>
+        {fresh && (
+          <p className="rounded-lg border border-accent/25 bg-accent-soft px-3 py-2 text-[12px] leading-relaxed text-accent-ink">
+            {tt('tgBotProfileFresh')}
+          </p>
+        )}
+        <Field label={tt('tgBotName')} hint={hint(tt('tgBotNameHint'), 'name')}>
+          <Input
+            autoFocus
+            value={form.name}
+            maxLength={BOT_PROFILE_LIMITS.name}
+            placeholder={form.username}
+            onChange={(e) => set('name', e.target.value)}
+          />
+          {form.username && <p className="mt-1 font-mono text-[11.5px] text-fg-3">@{form.username}</p>}
+        </Field>
+        <Field label={tt('tgBotShortDesc')} hint={hint(tt('tgBotShortDescHint'), 'shortDescription')}>
+          <Input
+            value={form.shortDescription}
+            maxLength={BOT_PROFILE_LIMITS.shortDescription}
+            onChange={(e) => set('shortDescription', e.target.value)}
+          />
+        </Field>
+        <Field label={tt('tgBotDescription')} hint={hint(tt('tgBotDescriptionHint'), 'description')}>
+          <Textarea
+            rows={4}
+            value={form.description}
+            maxLength={BOT_PROFILE_LIMITS.description}
+            onChange={(e) => set('description', e.target.value)}
+          />
+        </Field>
+      </FormStack>
+      <DialogFooter>
+        {fresh && (
+          <Button variant="ghost" onClick={onDone}>
+            {tt('later')}
+          </Button>
+        )}
+        <Button type="submit" variant="primary" disabled={saving || !canSet}>
+          {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+          {tt('save')}
+        </Button>
+      </DialogFooter>
+    </form>
   )
 }
 

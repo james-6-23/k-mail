@@ -24,6 +24,16 @@ app.post('/telegram/webhook', async (c) => {
 	return c.json({ ok: true });
 });
 
+// 系统设置：管理员修改机器人在 Telegram 里显示的名称与介绍
+app.get('/setting/tgBotProfile', async (c) => {
+	return c.json(result.ok(await userTelegramService.botProfile(c)));
+});
+
+app.put('/setting/tgBotProfile', async (c) => {
+	await userTelegramService.setBotProfile(c, await c.req.json().catch(() => ({})));
+	return c.json(result.ok());
+});
+
 // 个人设置：绑定自己的 Telegram，接收发给自己邮箱的新邮件
 app.get('/my/telegram', async (c) => {
 	return c.json(result.ok(await userTelegramService.status(c, userContext.getUserId(c))));
