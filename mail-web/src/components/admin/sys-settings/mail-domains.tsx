@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, CircleAlert, ExternalLink, Loader2, Lock, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ExternalLink, Loader2, Lock, Plus, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { http } from '@/lib/api'
 import type { Lang } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Button, Input } from '@/components/ui'
-import { Badge, IconAction, useConfirm } from '../kit'
+import { useConfirm } from '../kit'
 import { fmt, type Tt } from './dict'
 
 type MxStatus = 'ok' | 'other' | 'none' | 'unknown'
+type Filter = 'all' | 'ok' | 'issue'
 
 interface DomainRow {
   domain: string
@@ -20,6 +21,11 @@ interface MxResult {
   status: MxStatus
   records: string[]
 }
+
+// 同时检测的域名数：域名很多时不一次性发出几十个请求
+const CHECK_CONCURRENCY = 4
+// 域名超过这个数才显示搜索框
+const SEARCH_THRESHOLD = 6
 
 /** 邮箱域名：部署配置里的只读，后台可以添加 / 删除；每个域名检测 MX 是否接入了 Cloudflare 邮件路由 */
 export function MailDomainsPanel({
@@ -39,8 +45,12 @@ export function MailDomainsPanel({
   const [draft, setDraft] = useState('')
   const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState('')
+  const [guideOpen, setGuideOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
+  const checkRun = useRef(0)
 
-  const check = useCallback(async (domain: string) => {
+  const checkOne = useCallback(async (domain: string) => {
     setMx((m) => ({ ...m, [domain]: 'loading' }))
     try {
       const result = await http.get<MxResult>('/setting/domainCheck', { domain })
@@ -49,6 +59,22 @@ export function MailDomainsPanel({
       setMx((m) => ({ ...m, [domain]: { status: 'unknown', records: [] } }))
     }
   }, [])
+
+  /** 按并发上限依次检测；再次调用时放弃上一轮还没开始的 */
+  const checkMany = useCallback(
+    async (domains: string[]) => {
+      const run = ++checkRun.current
+      setMx((m) => Object.fromEntries([...Object.entries(m), ...domains.map((d) => [d, 'loading' as const])]))
+      const queue = [...domains]
+      const worker = async () => {
+        while (queue.length && run === checkRun.current) {
+          await checkOne(queue.shift()!)
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, queue.length) }, worker))
+    },
+    [checkOne]
+  )
 
   const load = useCallback(async () => {
     try {
@@ -63,8 +89,8 @@ export function MailDomainsPanel({
   }, [])
 
   useEffect(() => {
-    void load().then((list) => list.forEach((row) => void check(row.domain)))
-  }, [load, check])
+    void load().then((list) => checkMany(list.map((row) => row.domain)))
+  }, [load, checkMany])
 
   const add = async () => {
     const domain = draft.trim()
@@ -76,6 +102,8 @@ export function MailDomainsPanel({
       setMx((m) => ({ ...m, [res.domain]: res.mx }))
       if (res.mx.status === 'ok') toast.success(fmt(tt('domainAdded'), { domain: res.domain }))
       else toast.warning(fmt(tt('domainAddedWarn'), { domain: res.domain }))
+      setQuery('')
+      setFilter('all')
       await load()
       onChanged()
     } catch (err) {
@@ -106,59 +134,63 @@ export function MailDomainsPanel({
     }
   }
 
-  const mxBadge = (domain: string) => {
+  const statusOf = (domain: string) => {
+    const result = mx[domain]
+    return !result || result === 'loading' ? 'loading' : result.status
+  }
+
+  const counts = useMemo(() => {
+    const list = rows || []
+    const ok = list.filter((row) => statusOf(row.domain) === 'ok').length
+    const loading = list.filter((row) => statusOf(row.domain) === 'loading').length
+    return { all: list.length, ok, issue: list.length - ok - loading }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, mx])
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return (rows || []).filter((row) => {
+      if (q && !row.domain.includes(q)) return false
+      const status = statusOf(row.domain)
+      if (filter === 'ok') return status === 'ok'
+      if (filter === 'issue') return status !== 'ok' && status !== 'loading'
+      return true
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, mx, query, filter])
+
+  const statusCell = (domain: string) => {
     const result = mx[domain]
     if (!result || result === 'loading') {
       return (
-        <span className="inline-flex items-center gap-1 text-[11.5px] text-fg-3">
+        <span className="inline-flex items-center gap-1.5 text-[12px] text-fg-3">
           <Loader2 className="h-3 w-3 animate-spin" />
           {tt('mxChecking')}
         </span>
       )
     }
     const ok = result.status === 'ok'
-    const label = { ok: tt('mxOk'), other: tt('mxOther'), none: tt('mxNone'), unknown: tt('mxUnknown') }[result.status]
+    const short = { ok: tt('mxOkShort'), other: tt('mxOtherShort'), none: tt('mxNoneShort'), unknown: tt('mxUnknownShort') }[result.status]
+    const full = { ok: tt('mxOk'), other: tt('mxOther'), none: tt('mxNone'), unknown: tt('mxUnknown') }[result.status]
     return (
       <span
-        title={result.records.join('\n') || undefined}
-        className={cn(
-          'inline-flex items-center gap-1 text-[11.5px]',
-          ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
-        )}
+        title={[full, ...result.records].join('\n')}
+        className={cn('inline-flex items-center gap-1.5 text-[12px]', ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400')}
       >
-        {ok ? <CheckCircle2 className="h-3 w-3" /> : <CircleAlert className="h-3 w-3" />}
-        {label}
+        <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', ok ? 'bg-emerald-500' : 'bg-amber-500')} />
+        {short}
       </span>
     )
   }
 
-  return (
-    <div className="space-y-4">
-      <div className="rounded-xl border border-line bg-surface-2/60 px-3.5 py-3">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-[13px] font-medium text-fg">{tt('domainsGuideTitle')}</span>
-          <a
-            href="https://dash.cloudflare.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex shrink-0 items-center gap-0.5 text-[12px] font-medium text-accent hover:underline"
-          >
-            {tt('openCloudflare')}
-            <ExternalLink className="h-3 w-3" />
-          </a>
-        </div>
-        <ol className="space-y-1.5">
-          {[tt('domainsGuide1'), tt('domainsGuide2'), tt('domainsGuide3')].map((text, i) => (
-            <li key={i} className="flex items-start gap-2 text-[12.5px] leading-snug text-fg-2">
-              <span className="mt-px flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[10.5px] font-semibold text-accent-ink">
-                {i + 1}
-              </span>
-              <span>{text}</span>
-            </li>
-          ))}
-        </ol>
-      </div>
+  const filters: Array<{ id: Filter; label: string; n: number }> = [
+    { id: 'all', label: tt('filterAll'), n: counts.all },
+    { id: 'ok', label: tt('filterOk'), n: counts.ok },
+    { id: 'issue', label: tt('filterIssue'), n: counts.issue },
+  ]
 
+  return (
+    <div className="space-y-3">
       {canSet && (
         <form
           className="flex gap-2"
@@ -182,41 +214,124 @@ export function MailDomainsPanel({
         </form>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-line">
+      {/* Cloudflare 配置指引：默认收起 */}
+      <div className="rounded-xl border border-line bg-surface-2/50">
+        <button
+          type="button"
+          onClick={() => setGuideOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-[12.5px] font-medium text-fg-2 hover:text-fg cursor-pointer"
+        >
+          {tt('domainsHowTo')}
+          <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 transition-transform', guideOpen && 'rotate-180')} />
+        </button>
+        {guideOpen && (
+          <div className="border-t border-line px-3.5 py-2.5">
+            <ol className="space-y-1.5">
+              {[tt('domainsGuide1'), tt('domainsGuide2'), tt('domainsGuide3')].map((text, i) => (
+                <li key={i} className="flex items-start gap-2 text-[12.5px] leading-snug text-fg-2">
+                  <span className="mt-px flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[10.5px] font-semibold text-accent-ink">
+                    {i + 1}
+                  </span>
+                  <span>{text}</span>
+                </li>
+              ))}
+            </ol>
+            <a
+              href="https://dash.cloudflare.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2 inline-flex items-center gap-0.5 text-[12px] font-medium text-accent hover:underline"
+            >
+              {tt('openCloudflare')}
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+        )}
+      </div>
+
+      {/* 筛选与搜索 */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="seg-track">
+          {filters.map((f) => (
+            <button key={f.id} type="button" data-active={filter === f.id} onClick={() => setFilter(f.id)} className="seg-item">
+              {f.label}
+              <span className="tabular-nums opacity-60">{f.n}</span>
+            </button>
+          ))}
+        </div>
+        {(rows?.length ?? 0) > SEARCH_THRESHOLD && (
+          <div className="relative min-w-36 flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
+            <Input
+              value={query}
+              placeholder={tt('domainsSearch')}
+              onChange={(e) => setQuery(e.target.value)}
+              className="h-8 pl-8 text-[12.5px]"
+            />
+          </div>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto"
+          disabled={!rows?.length}
+          onClick={() => void checkMany((rows || []).map((row) => row.domain))}
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          {tt('recheckAll')}
+        </Button>
+      </div>
+
+      {/* 域名列表：一行一个，域名多时在框内滚动 */}
+      <div className="max-h-[46vh] overflow-y-auto rounded-xl border border-line">
         {!rows ? (
           <div className="flex justify-center py-6 text-fg-3">
             <Loader2 className="h-5 w-5 animate-spin" />
           </div>
+        ) : visible.length === 0 ? (
+          <div className="py-6 text-center text-[12.5px] text-fg-3">{tt('domainsEmpty')}</div>
         ) : (
-          rows.map((row) => (
-            <div key={row.domain} className="flex items-center gap-3 border-b border-line px-3.5 py-2.5 last:border-b-0">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="truncate font-mono text-[13px] text-fg">{row.domain}</span>
-                  <Badge tone={row.source === 'env' ? 'gray' : 'blue'}>
-                    {row.source === 'env' && <Lock className="h-2.5 w-2.5" />}
-                    {row.source === 'env' ? tt('sourceEnv') : tt('sourceAdmin')}
-                  </Badge>
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                  {mxBadge(row.domain)}
-                  <span className="text-[11.5px] text-fg-3">{fmt(tt('domainAccounts'), { n: row.accounts })}</span>
-                </div>
-              </div>
-              <IconAction title={tt('recheck')} onClick={() => void check(row.domain)}>
-                <RefreshCw className="h-3.5 w-3.5" />
-              </IconAction>
-              {row.source === 'admin' ? (
-                canSet && (
-                  <IconAction title={tt('delete')} onClick={() => void remove(row)} disabled={busy === row.domain}>
-                    {busy === row.domain ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                  </IconAction>
-                )
-              ) : (
-                <span title={tt('envLockedHint')} className="flex h-8 w-8 items-center justify-center text-fg-3/60">
-                  <Lock className="h-3.5 w-3.5" />
+          visible.map((row) => (
+            <div
+              key={row.domain}
+              className="group grid grid-cols-[minmax(0,1fr)_auto_4.5rem_3.5rem] items-center gap-3 border-b border-line px-3 py-2 last:border-b-0 hover:bg-surface-2/50"
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-mono text-[13px] text-fg">{row.domain}</span>
+                <span
+                  title={row.source === 'env' ? tt('envLockedHint') : undefined}
+                  className={cn(
+                    'inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-px text-[10.5px] font-medium',
+                    row.source === 'env' ? 'bg-surface-3 text-fg-3' : 'bg-accent-soft text-accent-ink'
+                  )}
+                >
+                  {row.source === 'env' && <Lock className="h-2.5 w-2.5" />}
+                  {row.source === 'env' ? tt('sourceEnvShort') : tt('sourceAdminShort')}
                 </span>
-              )}
+              </div>
+              {statusCell(row.domain)}
+              <span className="text-right text-[12px] tabular-nums text-fg-3">{fmt(tt('domainAccounts'), { n: row.accounts })}</span>
+              <div className="flex items-center justify-end gap-0.5">
+                <button
+                  type="button"
+                  title={tt('recheck')}
+                  onClick={() => void checkOne(row.domain)}
+                  className="rounded-md p-1.5 text-fg-3 opacity-0 transition hover:bg-surface-3 hover:text-fg group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
+                {row.source === 'admin' && canSet && (
+                  <button
+                    type="button"
+                    title={tt('delete')}
+                    disabled={busy === row.domain}
+                    onClick={() => void remove(row)}
+                    className="rounded-md p-1.5 text-fg-3 transition hover:bg-red-500/10 hover:text-red-500 cursor-pointer disabled:opacity-50"
+                  >
+                    {busy === row.domain ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                  </button>
+                )}
+              </div>
             </div>
           ))
         )}
