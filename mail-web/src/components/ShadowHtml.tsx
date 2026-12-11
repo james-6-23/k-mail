@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify'
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { applyTranslations, BILINGUAL_CLASS, type TranslateMode } from '@/lib/html-segments'
+import { requestOpenLink } from '@/lib/link-guard'
 
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:'])
 
@@ -178,6 +179,16 @@ export function ShadowHtml({
     if (body && translations && translations.size > 0) {
       appliedRef.current?.(applyTranslations(body, translations, translateMode))
     }
+
+    // 正文里的网页链接先弹窗确认再打开（mailto: 等交给浏览器）
+    const onClick = (e: Event) => {
+      const anchor = (e.target as Element | null)?.closest?.('a[href]')
+      const href = anchor?.getAttribute('href')?.trim()
+      if (!href || href.startsWith('#')) return
+      if (requestOpenLink(href)) e.preventDefault()
+    }
+    shadow.addEventListener('click', onClick)
+    return () => shadow.removeEventListener('click', onClick)
   }, [html, useDarkSurface, translations, translateMode])
 
   return (

@@ -219,7 +219,7 @@ const emailService = {
 	},
 
 	toListText(item) {
-		const raw = emailUtils.formatText(item.text) || emailUtils.htmlToListText(item.content);
+		const raw = emailUtils.formatText(emailUtils.decodeEntities(item.text)) || emailUtils.htmlToListText(item.content);
 		return raw.replace(/\s+/g, ' ').trim().slice(0, EMAIL_LIST_TEXT_LEN);
 	},
 

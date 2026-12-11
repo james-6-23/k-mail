@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { toastCopied } from '@/lib/toast'
+import { guardLinkClick } from '@/lib/link-guard'
 import { getAssetUrl, type EmailItem, type TranslateFormat, type TranslateResult } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
@@ -38,6 +39,7 @@ import {
 import {
   cn,
   copyToClipboard,
+  decodeHtmlEntities,
   formatBytes,
   formatFullDate,
   getAvatarTone,
@@ -201,7 +203,7 @@ export function EmailDetail({
   const actionLink = useMemo(() => (email ? getMailInsight(email).link : null), [email])
   // 没有 text/plain 部分的邮件，由 HTML 正文转出纯文本
   const plainText = useMemo(
-    () => (email ? email.text?.trim() || htmlToPlainText(email.content) : ''),
+    () => (email ? decodeHtmlEntities(email.text).trim() || htmlToPlainText(email.content) : ''),
     [email]
   )
 
@@ -622,7 +624,12 @@ export function EmailDetail({
                         {copiedLink ? t('copied') : t('copyLink')}
                       </span>
                     </button>
-                    <a href={actionLink.url} target="_blank" rel="noopener noreferrer">
+                    <a
+                      href={actionLink.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => guardLinkClick(e, actionLink.url)}
+                    >
                       <Button variant="primary" size="sm" className="h-7 px-3 text-xs">
                         <span>{t('openVerifyLink')}</span>
                         <ExternalLink className="h-3 w-3" />

@@ -3,6 +3,7 @@ import { ArrowDown, Check, KeyRound, Link2, Loader2, Paperclip, Star, Trash2 } f
 import type { EmailItem } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { ACTION_LINK_LABEL_KEY, getMailInsight, type ActionLink } from '@/lib/mail-insight'
+import { guardLinkClick } from '@/lib/link-guard'
 import {
   cn,
   formatClockTime,
@@ -182,7 +183,7 @@ export function LinkChip({ link, lang }: { link: ActionLink; lang: Lang }) {
       href={link.url}
       target="_blank"
       rel="noopener noreferrer"
-      onClick={(e) => e.stopPropagation()}
+      onClick={(e) => guardLinkClick(e, link.url)}
       title={`${label} · ${link.hostname}`}
       className="inline-flex min-w-0 shrink items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 transition-all hover:border-sky-500/60 hover:bg-sky-500/18 active:scale-95 dark:text-sky-300"
     >

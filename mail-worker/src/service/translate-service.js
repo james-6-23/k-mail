@@ -125,7 +125,7 @@ const translateService = {
 	},
 
 	async translateContent(c, chain, lang, email) {
-		const source = emailUtils.formatText(email.text || '') || emailUtils.htmlToText(email.content || '');
+		const source = emailUtils.formatText(emailUtils.decodeEntities(email.text || '')) || emailUtils.htmlToText(email.content || '');
 		const subject = String(email.subject || '').trim();
 		const truncated = source.length > MAX_CHARS;
 		const chunks = source ? splitChunks(truncated ? source.slice(0, MAX_CHARS) : source, CHUNK_SIZE) : [];

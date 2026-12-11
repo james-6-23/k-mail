@@ -113,16 +113,36 @@ export function getAvatarTone(seed?: string | null): string {
   return AVATAR_PALETTES[Math.abs(hash) % AVATAR_PALETTES.length]
 }
 
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  ndash: '–', mdash: '—', hellip: '…', copy: '©', reg: '®', trade: '™',
+}
+
+/** 还原 HTML 转义字符。有些邮件（如 Meta）的纯文本部分里也直接写着 &#160; 这类转义 */
+export function decodeHtmlEntities(text?: string | null): string {
+  if (!text) return ''
+  return text.replace(/&(#(?:x[\da-f]+|\d+)|[a-z]+);/gi, (entity, name: string) => {
+    if (name[0] !== '#') return NAMED_ENTITIES[name.toLowerCase()] ?? entity
+    const code = name[1].toLowerCase() === 'x' ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10)
+    if (code === 0xa0) return ' '
+    try {
+      return Number.isFinite(code) ? String.fromCodePoint(code) : entity
+    } catch {
+      return entity
+    }
+  })
+}
+
 export function stripHtmlSummary(html?: string | null, text?: string | null): string {
   if (text && text.trim()) {
-    return text.replace(/\s+/g, ' ').trim().slice(0, 140)
+    return decodeHtmlEntities(text).replace(/\s+/g, ' ').trim().slice(0, 140)
   }
   if (!html) return ''
-  return html
-    .replace(/<(style|script|title|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
+  return decodeHtmlEntities(
+    html
+      .replace(/<(style|script|title|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+  )
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 140)

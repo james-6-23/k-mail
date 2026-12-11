@@ -39,3 +39,12 @@ describe('tempMailUtils', () => {
 		expect(tempMailUtils.pickRandom([])).toBeUndefined();
 	});
 });
+
+describe('emailUtils.decodeEntities', () => {
+	it('还原纯文本里的 HTML 转义字符，不换行空格按普通空格处理', async () => {
+		const { default: emailUtils } = await import('../src/utils/email-utils');
+		expect(emailUtils.decodeEntities('A&#160;&amp;&nbsp;B &#x4F60;&#22909;')).toBe('A & B 你好');
+		expect(emailUtils.decodeEntities('keep &unknown; &#99999999;')).toBe('keep &unknown; &#99999999;');
+		expect(emailUtils.formatText(emailUtils.decodeEntities('&#160; &#160;&#160; 你还有 30 天'))).toBe('你还有 30 天');
+	});
+});

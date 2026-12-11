@@ -10,6 +10,7 @@ import { SharedInboxPage } from '@/components/SharedInboxPage'
 import { SiteNoticeHost, showSiteNotice } from '@/components/auth/SiteNotice'
 import { discardOAuthCallback } from '@/components/auth/oauth'
 import { MAIL_TOASTER_ID } from '@/lib/toast'
+import { LinkConfirmHost } from '@/components/LinkConfirm'
 
 function useLang() {
   const [lang, setLangState] = useState<Lang>(() => {
@@ -124,6 +125,7 @@ function AppShell() {
         className="app-toaster"
       />
       <SiteNoticeHost lang={lang} />
+      <LinkConfirmHost lang={lang} />
 
       {booting || !config ? (
         <div className="app-frame flex h-full w-full items-center justify-center">
@@ -159,6 +161,7 @@ function ShareShell() {
     <>
       <Toaster position="bottom-right" theme={isDark ? 'dark' : 'light'} className="app-toaster" closeButton richColors />
       <SharedInboxPage lang={lang} onToggleLang={() => setLang(lang === 'zh' ? 'en' : 'zh')} />
+      <LinkConfirmHost lang={lang} />
     </>
   )
 }

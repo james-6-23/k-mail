@@ -188,7 +188,7 @@ const mailShareService = {
 		if (hasMore) results.pop();
 
 		for (const item of results) {
-			const raw = emailUtils.formatText(item.text) || emailUtils.htmlToListText(item.content);
+			const raw = emailUtils.formatText(emailUtils.decodeEntities(item.text)) || emailUtils.htmlToListText(item.content);
 			item.listText = raw.replace(/\s+/g, ' ').trim().slice(0, EMAIL_LIST_TEXT_LEN);
 			delete item.text;
 			delete item.content;

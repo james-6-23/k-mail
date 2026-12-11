@@ -6,6 +6,7 @@ import { getText, type Lang } from '@/lib/i18n'
 import { ACTION_LINK_LABEL_KEY, getMailInsight } from '@/lib/mail-insight'
 import { cn, copyToClipboard, getAvatarTone, getInitials } from '@/lib/utils'
 import { MAIL_TOASTER_ID } from '@/lib/toast'
+import { guardLinkClick } from '@/lib/link-guard'
 
 interface MailToastProps {
   id: string | number
@@ -88,6 +89,7 @@ function MailToast({ id, email, lang, onCodeCopied }: MailToastProps) {
           href={link.url}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={(e) => guardLinkClick(e, link.url)}
           title={link.url}
           className="flex items-center justify-between gap-3 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-sky-700 transition-colors hover:border-sky-500/60 hover:bg-sky-500/18 dark:text-sky-300"
         >
