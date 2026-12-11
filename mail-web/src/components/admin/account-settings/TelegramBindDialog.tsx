@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Copy, Loader2, RefreshCw } from 'lucide-react'
+import { Check, Copy, Loader2, Pencil, RefreshCw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { siTelegram } from 'simple-icons'
 import { encode } from 'uqr'
 import { http } from '@/lib/api'
 import type { Lang } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
-import { Button, Modal } from '@/components/ui'
+import { Button, Input, Modal } from '@/components/ui'
 import { pick } from '../kit'
 import { TelegramIcon } from './TelegramIcon'
 
@@ -28,6 +28,12 @@ const DICT = {
     loadFailed: '无法生成绑定链接',
     retry: '重试',
     success: 'Telegram 绑定成功',
+    editName: '修改机器人名称',
+    editNameHint: '名称全站共用，所有用户在 Telegram 里看到的都会变',
+    nameEmpty: '名称不能为空',
+    nameSaved: '机器人名称已更新',
+    save: '保存',
+    cancel: '取消',
   },
   en: {
     title: 'Link Telegram',
@@ -46,6 +52,12 @@ const DICT = {
     loadFailed: 'Could not create a link',
     retry: 'Retry',
     success: 'Telegram linked',
+    editName: 'Rename bot',
+    editNameHint: 'The name is shared site-wide; everyone sees the change in Telegram',
+    nameEmpty: 'Name cannot be empty',
+    nameSaved: 'Bot name updated',
+    save: 'Save',
+    cancel: 'Cancel',
   },
 }
 
@@ -109,12 +121,17 @@ export function TelegramBindDialog({
   onOpenChange,
   lang,
   checkBound,
+  canEditBot = false,
+  onBotRenamed,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   lang: Lang
   /** 查询一次绑定状态，已绑定时返回 true */
   checkBound: () => Promise<boolean>
+  /** 能改系统设置的管理员可以直接在名片上改机器人名称 */
+  canEditBot?: boolean
+  onBotRenamed?: () => void
 }) {
   const tt = pick(lang, DICT)
   const [card, setCard] = useState<BotCard | null>(null)
@@ -123,6 +140,8 @@ export function TelegramBindDialog({
   const [creating, setCreating] = useState(false)
   const [now, setNow] = useState(Date.now())
   const [copied, setCopied] = useState(false)
+  const [nameDraft, setNameDraft] = useState<string | null>(null)
+  const [savingName, setSavingName] = useState(false)
   const openRef = useRef(open)
   openRef.current = open
   const onOpenChangeRef = useRef(onOpenChange)
@@ -151,6 +170,7 @@ export function TelegramBindDialog({
       setLink(null)
       setError('')
       setCopied(false)
+      setNameDraft(null)
       return
     }
     void createLink()
@@ -193,6 +213,25 @@ export function TelegramBindDialog({
     }
   }
 
+  const saveName = async () => {
+    if (nameDraft === null || savingName) return
+    const name = nameDraft.trim()
+    if (!name) return void toast.error(tt('nameEmpty'))
+    if (name === card?.name) return setNameDraft(null)
+    setSavingName(true)
+    try {
+      await http.put('/setting/tgBotProfile', { name })
+      setCard((c) => (c ? { ...c, name } : c))
+      setNameDraft(null)
+      toast.success(tt('nameSaved'))
+      onBotRenamed?.()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setSavingName(false)
+    }
+  }
+
   const steps = [tt('step1'), tt('step2'), tt('step3')]
 
   return (
@@ -207,17 +246,56 @@ export function TelegramBindDialog({
       <div className="space-y-4">
         <div className="flex items-center gap-3 rounded-xl border border-line bg-surface-2/60 px-3.5 py-3">
           <BotAvatar card={card} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-[14px] font-semibold text-fg">{card?.name || 'Telegram'}</span>
-              <span className="rounded bg-[#26A5E4]/12 px-1.5 py-px text-[10.5px] font-medium text-[#1D8FCC] dark:text-[#5CC1F2]">
-                {tt('bot')}
-              </span>
+          {nameDraft !== null ? (
+            <form
+              className="min-w-0 flex-1"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void saveName()
+              }}
+            >
+              <div className="flex items-center gap-1.5">
+                <Input
+                  autoFocus
+                  value={nameDraft}
+                  maxLength={64}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="h-8 min-w-0 flex-1 text-[13px]"
+                />
+                <Button type="submit" variant="primary" size="icon" className="h-8 w-8 shrink-0" title={tt('save')} disabled={savingName}>
+                  {savingName ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                </Button>
+                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" title={tt('cancel')} onClick={() => setNameDraft(null)}>
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+              <p className="mt-1 text-[11.5px] text-fg-3">{tt('editNameHint')}</p>
+            </form>
+          ) : (
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[14px] font-semibold text-fg">{card?.name || 'Telegram'}</span>
+                <span className="rounded bg-[#26A5E4]/12 px-1.5 py-px text-[10.5px] font-medium text-[#1D8FCC] dark:text-[#5CC1F2]">
+                  {tt('bot')}
+                </span>
+                {canEditBot && card && (
+                  <button
+                    type="button"
+                    title={tt('editName')}
+                    aria-label={tt('editName')}
+                    onClick={() => setNameDraft(card.name)}
+                    className="rounded-md p-1 text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="mt-0.5 truncate font-mono text-[12px] text-fg-3">
+                {card?.username ? `@${card.username}` : '\u00A0'}
+              </div>
             </div>
-            <div className="mt-0.5 truncate font-mono text-[12px] text-fg-3">
-              {card?.username ? `@${card.username}` : '\u00A0'}
-            </div>
-          </div>
+          )}
         </div>
 
         <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">

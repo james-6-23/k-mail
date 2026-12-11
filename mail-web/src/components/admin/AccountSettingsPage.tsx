@@ -291,6 +291,7 @@ export default function AccountSettingsPage({
   const canManageBot = hasPerm('setting:query') && hasPerm('setting:set')
   const canTelegram = canBindTelegram || canManageBot
   const [telegramVersion, setTelegramVersion] = useState(0)
+  const [botVersion, setBotVersion] = useState(0)
   const [section, setSectionState] = useState<StudioSection>(() => readTabFromHash(canTelegram))
   const [searchQuery, setSearchQuery] = useState('')
 
@@ -1094,9 +1095,21 @@ export default function AccountSettingsPage({
 
             {section === 'telegram' && canTelegram && (
               <div className="flex flex-col gap-6">
-                {canBindTelegram && <TelegramPush key={telegramVersion} lang={lang} confirm={confirm} />}
+                {canBindTelegram && (
+                  <TelegramPush
+                    key={telegramVersion}
+                    lang={lang}
+                    confirm={confirm}
+                    canEditBot={canManageBot}
+                    onBotRenamed={() => setBotVersion((v) => v + 1)}
+                  />
+                )}
                 {canManageBot && (
-                  <TelegramBotAdmin lang={lang} onChanged={() => setTelegramVersion((v) => v + 1)} />
+                  <TelegramBotAdmin
+                    key={botVersion}
+                    lang={lang}
+                    onChanged={() => setTelegramVersion((v) => v + 1)}
+                  />
                 )}
               </div>
             )}

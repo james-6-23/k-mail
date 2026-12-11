@@ -60,9 +60,13 @@ interface Status {
 export function TelegramPush({
   lang,
   confirm,
+  canEditBot = false,
+  onBotRenamed,
 }: {
   lang: Lang
   confirm: (opts: { title: string; description?: string; confirmText?: string; danger?: boolean }) => Promise<boolean>
+  canEditBot?: boolean
+  onBotRenamed?: () => void
 }) {
   const tt = pick(lang, DICT)
   const [status, setStatus] = useState<Status | null>(null)
@@ -207,7 +211,14 @@ export function TelegramPush({
           </div>
         )}
       </div>
-      <TelegramBindDialog open={bindOpen} onOpenChange={changeBindOpen} lang={lang} checkBound={checkBound} />
+      <TelegramBindDialog
+        open={bindOpen}
+        onOpenChange={changeBindOpen}
+        lang={lang}
+        checkBound={checkBound}
+        canEditBot={canEditBot}
+        onBotRenamed={onBotRenamed}
+      />
     </div>
   )
 }
