@@ -200,6 +200,59 @@ describe('mailbox paging, summary and delivery', () => {
 		expect(first[0].userEmail).toBe('admin@example.test');
 	});
 
+	it('filters admin mail across pages by owner, literal address, dates, unread state, codes and real attachments', async () => {
+		db.exec(`CREATE TABLE user(user_id INTEGER PRIMARY KEY, email TEXT);
+			INSERT INTO user VALUES (1, 'owner@test.com'), (2, 'other@test.com');
+			UPDATE email SET send_email = 'a_50%!@EXAMPLE.org', code = '012345', create_time = '2026-06-01 23:59:59';
+			UPDATE email SET user_id = 2 WHERE email_id = 2;
+			UPDATE email SET send_email = 'ab50xyz!@example.org' WHERE email_id = 3;
+			UPDATE email SET code = '' WHERE email_id = 4;
+			UPDATE email SET status = 6 WHERE email_id = 5;
+			UPDATE email SET create_time = '2026-06-02 00:00:00' WHERE email_id = 6;
+			INSERT INTO attachments (user_id, email_id, account_id, key, type)
+				SELECT user_id, email_id, account_id, 'key', CASE WHEN email_id = 12 THEN 1 ELSE 0 END
+				FROM email WHERE email_id <= 12 OR email_id = 17`);
+		const params = { type: 'unread', summary: 1, size: 1, searchType: 'senderAddress', text: ' a_50%!@example.org ',
+			'q.user': 'OWNER@', 'q.recipientAddress': 'a@test.com', hasCode: '1', hasAttachment: '1',
+			startDate: '2026-06-01 00:00:00', endDate: '2026-06-01 23:59:59' };
+		expect(await emailService.allList(c, params)).toMatchObject({ total: 2, list: [{ emailId: 11 }] });
+		expect(await emailService.allList(c, { ...params, emailId: 11, skipMeta: 1 }))
+			.toMatchObject({ total: null, list: [{ emailId: 1 }] });
+		expect(await emailService.allList(c, { ...params, timeSort: 1, emailId: 1 }))
+			.toMatchObject({ total: 2, list: [{ emailId: 11 }] });
+	});
+
+	it('finds outgoing recipient addresses without matching JSON keys or scanning bodies in general admin search', async () => {
+		db.exec(`CREATE TABLE user(user_id INTEGER PRIMARY KEY, email TEXT);
+			CREATE INDEX idx_email_to_email_nocase ON email(to_email COLLATE NOCASE);
+			CREATE INDEX idx_email_send_email_nocase ON email(send_email COLLATE NOCASE);
+			UPDATE email SET recipient = '[{"address":"first@test.com","name":"Display"}, "last@test.com"]',
+				to_email = '', send_email = 'admin@test.com', content = '<p>body-only</p>' WHERE email_id = 17;
+			INSERT INTO email (user_id, account_id, type, recipient) VALUES (1, 1, 1, 'one@test.com; legacy@test.com')`);
+		const find = async (searchType, text, extra) => emailService.allList(c, { type: 'all', summary: 1, searchType, text, ...extra });
+		expect(await find('recipientAddress', 'first@')).toMatchObject({ total: 1, list: [{ emailId: 17 }] });
+		expect(await find('any', 'LAST@', { 'q.account': 'admin@', 'q.subject': 'sent' })).toMatchObject({ total: 1, list: [{ emailId: 17 }] });
+		expect(await find('recipientAddress', 'legacy@test.com', { textMatch: 'eq' })).toMatchObject({ total: 1, list: [{ emailId: 18 }] });
+		expect(await find('recipientAddress', 'last@test.com', { textMatch: 'eq' })).toMatchObject({ total: 1, list: [{ emailId: 17 }] });
+		for (const value of ['address', 'Display', 'body-only']) expect((await find('any', value)).total).toBe(0);
+		expect(await find('content', 'body-only')).toMatchObject({ total: 1, list: [{ emailId: 17 }] });
+	});
+
+	it('distinguishes exact senders from suffix and prefix lookalikes, including literal underscores', async () => {
+		db.exec(`CREATE TABLE user(user_id INTEGER PRIMARY KEY, email TEXT);
+			UPDATE email SET send_email = 'a_b@test.com' WHERE email_id = 1;
+			UPDATE email SET send_email = 'a_b@test.com.tw' WHERE email_id = 2;
+			UPDATE email SET send_email = 'xa_b@test.com' WHERE email_id = 3;
+			UPDATE email SET send_email = 'axb@test.com' WHERE email_id = 4`);
+		const search = async textMatch => {
+			const page = await emailService.allList(c, { summary: 1, textMatch, searchType: 'senderAddress', text: 'A_B@test.com' });
+			return page.list.map(row => row.emailId);
+		};
+		expect(await search()).toEqual([3, 2, 1]);
+		expect(await search('left')).toEqual([2, 1]);
+		expect(await search('eq')).toEqual([1]);
+	});
+
 	it('bounds the D1 payload of a full admin page with large HTML templates and preserves the original detail', async () => {
 		db.exec("CREATE TABLE user(user_id INTEGER PRIMARY KEY,email TEXT); INSERT INTO user VALUES (1,'admin@example.test')");
 		const html = `<html><head><style>${'.message{color:blue}'.repeat(1900)}</style></head>

@@ -2,7 +2,7 @@ import orm from '../entity/orm';
 import email from '../entity/email';
 import { emailListColumns, emailBriefColumns } from '../lib/email-list-columns';
 import { summaryColumns, summarize, listText } from './mail-summary';
-import { mailSearch } from './mail-search';
+import { adminMailSearch, mailSearch } from './mail-search';
 import { activitySegments } from './analysis-period';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
 import { and, desc, eq, gt, inArray, notInArray, lt, count, asc, sql, ne, or, like, lte, gte } from 'drizzle-orm';
@@ -266,16 +266,6 @@ const emailService = {
 		return sql`${email.emailId} IN (SELECT e.email_id FROM email AS e WHERE ${sql.join(parts, sql` AND `)})`;
 	},
 
-	// 两个地址分别扫描各自的索引；UNION 去重，避免同时命中时重复计数。
-	// 显式指定索引，避免 D1 为 UNION 合并排序而改用表扫描。
-	emailAddressCondition(pattern) {
-		return sql`${email.emailId} IN (
-			SELECT e.email_id FROM email AS e INDEXED BY idx_email_to_email_nocase WHERE e.to_email COLLATE NOCASE LIKE ${pattern}
-			UNION
-			SELECT e.email_id FROM email AS e INDEXED BY idx_email_send_email_nocase WHERE e.send_email COLLATE NOCASE LIKE ${pattern}
-		)`;
-	},
-
 	emailListFilters({
 		userId,
 		accountId,
@@ -405,16 +395,18 @@ const emailService = {
 			.all();
 	},
 
-	allEmailListFilters({ emailId, name, subject, accountEmail, userEmail, type, timeSort, withCursor = true, text, searchType, startDate, endDate, metric, match }) {
+	allEmailListFilters(params, search = adminMailSearch(params)) {
+		const { emailId, type, timeSort, withCursor = true, startDate, endDate, metric, match } = params;
 		const conditions = [
-			ne(email.status, emailConst.status.SAVING)
+			ne(email.status, emailConst.status.SAVING),
+			...search.conditions
 		];
 
 		if (type === 'send') {
 			conditions.push(eq(email.type, emailConst.type.SEND));
 		}
 
-		if (type === 'receive') {
+		if (type === 'receive' || type === 'unread') {
 			conditions.push(eq(email.type, emailConst.type.RECEIVE));
 		}
 
@@ -452,46 +444,6 @@ const emailService = {
 			} else if (metric === 'mailbox' && Number.isSafeInteger(Number(match)) && Number(match) > 0) {
 				conditions.push(eq(email.accountId, Number(match)), ne(email.status, NOONE));
 			} else throw new BizError('Invalid analytics filter', 400);
-		}
-
-		if (userEmail) {
-			conditions.push(sql`${user.email} COLLATE NOCASE LIKE ${userEmail + '%'}`);
-		}
-
-		if (accountEmail) {
-			conditions.push(this.emailAddressCondition(accountEmail + '%'));
-		}
-
-		if (name) {
-			conditions.push(sql`${email.name} COLLATE NOCASE LIKE ${name + '%'}`);
-		}
-
-		if (subject) {
-			conditions.push(sql`${email.subject} COLLATE NOCASE LIKE ${subject + '%'}`);
-		}
-
-		if (text?.trim() && searchType) {
-			const searchText = `%${text.trim()}%`;
-
-			if (searchType === 'subject') {
-				conditions.push(sql`${email.subject} COLLATE NOCASE LIKE ${searchText}`);
-			}
-
-			if (searchType === 'sender') {
-				conditions.push(sql`${email.name} COLLATE NOCASE LIKE ${searchText}`);
-			}
-
-			if (searchType === 'senderAddress') {
-				conditions.push(sql`${email.sendEmail} COLLATE NOCASE LIKE ${searchText}`);
-			}
-
-			if (searchType === 'user') {
-				conditions.push(sql`${user.email} COLLATE NOCASE LIKE ${searchText}`);
-			}
-
-			if (searchType === 'account') {
-				conditions.push(this.emailAddressCondition(searchText));
-			}
 		}
 
 		const timeCond = this.createTimeCondition({ startDate, endDate });
@@ -1444,7 +1396,7 @@ const emailService = {
 
 	async allList(c, params) {
 
-		let { emailId, size, name, subject, accountEmail, userEmail, type, timeSort, full, text, searchType, startDate, endDate } = params;
+		let { emailId, size, type, timeSort, full, startDate, endDate } = params;
 
 		size = Number(size);
 		emailId = Number(emailId) || 0;
@@ -1469,31 +1421,20 @@ const emailService = {
 
 		full = full === 1;
 
-		const filterParams = { emailId, name, subject, accountEmail, userEmail, type, timeSort, text, searchType, startDate, endDate,
+		const filterParams = { emailId, type, timeSort, startDate, endDate,
 			metric: params.metric, match: params.match };
-		const filters = this.allEmailListFilters(filterParams);
+		const search = adminMailSearch(params);
+		const filters = this.allEmailListFilters(filterParams, search);
 		if (params.detailId) filters.push(eq(email.emailId, Number(params.detailId)));
-		const countFilters = this.allEmailListFilters({ ...filterParams, withCursor: false });
-		const searchUser = Boolean(text?.trim() && searchType === 'user');
 		const summary = Number(params.summary) === 1;
 		const skipMeta = Number(params.skipMeta) === 1;
 		const columns = summary ? summaryColumns : full ? emailListColumns : emailBriefColumns;
 
 		const listWhere = and(...filters);
-		const countWhere = and(...countFilters);
 		const query = orm(c).select({ ...columns, userEmail: user.email })
 			.from(email)
 			.leftJoin(user, eq(email.userId, user.userId));
 		if (listWhere) query.where(listWhere);
-
-		// count 不搜用户时无需 join user
-		const queryCount = userEmail || searchUser
-			? orm(c).select({ total: count() })
-				.from(email)
-				.leftJoin(user, eq(email.userId, user.userId))
-			: orm(c).select({ total: count() })
-				.from(email);
-		if (countWhere) queryCount.where(countWhere);
 
 		if (timeSort) {
 			query.orderBy(asc(email.emailId));
@@ -1502,7 +1443,17 @@ const emailService = {
 		}
 
 		const listQuery = query.limit(size).all();
-		const totalQuery = skipMeta ? null : queryCount.get();
+		// 小结果集已在首页取完，避免为总数再扫描一次全站邮件。
+		const firstPage = summary && !skipMeta && !emailId && !params.detailId && search.conditions.length ? await listQuery : null;
+		let totalQuery = null;
+		if (firstPage && firstPage.length < size) {
+			totalQuery = { total: firstPage.length };
+		} else if (!skipMeta) {
+			const countFilters = this.allEmailListFilters({ ...filterParams, withCursor: false }, search);
+			const queryCount = orm(c).select({ total: count() }).from(email);
+			if (search.needsUser) queryCount.leftJoin(user, eq(email.userId, user.userId));
+			totalQuery = queryCount.where(and(...countFilters)).get();
+		}
 		// 后台新版列表的增量游标由当前第一页首行确定；筛选页无需补拉。
 		const latestEmailQuery = skipMeta || (summary && !timeSort) ? null : orm(c).select({
 			emailId: email.emailId,

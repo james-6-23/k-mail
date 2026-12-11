@@ -1,6 +1,7 @@
 import React from 'react'
 import { AlertTriangle, CheckCheck, Clock, Inbox, Lock, Send, Trash2, UserX, XCircle } from 'lucide-react'
 import type { EmailItem } from '@/lib/api'
+import { parseAddressList } from '@/lib/mail-recipients'
 import { Badge } from '../kit'
 import type { AllEmailT } from '../AllEmailPage'
 
@@ -17,6 +18,14 @@ export interface AllEmailListResp {
   list: AdminEmail[]
   total: number | null
   latestEmail?: { emailId: number; accountId: number; userId: number } | null
+}
+
+export function recipientAddresses(email: AdminEmail) {
+  if (Number(email.type) === 1) {
+    const addresses = parseAddressList(email.recipient).map(item => item.address)
+    if (addresses.length) return addresses
+  }
+  return email.toEmail ? [email.toEmail] : []
 }
 
 /** 对应 mail-worker/src/const/entity-const.js 的 emailConst.status */

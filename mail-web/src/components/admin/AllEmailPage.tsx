@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import dayjs from 'dayjs'
 import {
   ArrowDownWideNarrow,
   AtSign,
@@ -7,16 +6,20 @@ import {
   Copy,
   Eraser,
   Loader2,
+  Mail,
   MoreHorizontal,
+  Paperclip,
   RotateCw,
   Search,
   Trash2,
-  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { toastCopied } from '@/lib/toast'
 import { ApiError, http } from '@/lib/api'
-import { Button, Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from '@/components/ui'
+import {
+  Button, Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownSub,
+  DropdownSubContent, DropdownSubTrigger, DropdownTrigger,
+} from '@/components/ui'
 import { cn, copyToClipboard, formatEmailTime, formatFullDate } from '@/lib/utils'
 import {
   Checkbox,
@@ -24,7 +27,6 @@ import {
   IconAction,
   LoadingBlock,
   PageShell,
-  Select,
   TBody,
   TD,
   TH,
@@ -36,7 +38,9 @@ import {
   type AdminPageProps,
 } from './kit'
 import { createAllEmailRealtime } from './all-email/realtime'
-import { Highlight, StatusBadges, localDateToUtc, type AdminEmail, type AllEmailListResp } from './all-email/shared'
+import { Highlight, recipientAddresses, StatusBadges, type AdminEmail, type AllEmailListResp } from './all-email/shared'
+import { canPullLatest, listParams, useMailFilters, withTerm, type SearchField } from './all-email/filters'
+import { ActiveFilters, MailFilterBar } from './all-email/MailFilterBar'
 import { ClearEmailModal } from './all-email/ClearEmailModal'
 import { EmailDrawer } from './all-email/EmailDrawer'
 import { translateAnyEmail } from '@/lib/translate'
@@ -45,7 +49,6 @@ import { linkSourceOf } from '@/lib/link-guard'
 import { LinkChip } from '@/components/MailTable'
 import { WindowedRows } from '../workspace/WindowedRows'
 import { shareRealtime } from '@/lib/tab-sync'
-import { metricLabels, type Metric } from './analysis/report'
 
 const DICT = {
   zh: {
@@ -56,19 +59,44 @@ const DICT = {
     live: '实时更新',
     connecting: '正在连接',
     liveOff: '自动刷新已关闭',
+    livePaused: '筛选中，手动刷新',
+    search: '搜索',
+    clearSearch: '清除当前关键词',
     searchBy: '按{field}搜索',
+    fieldHint: '切换字段可叠加筛选',
+    fAny: '综合搜索',
+    anyPlaceholder: '主题、发件人、收发地址或验证码',
     fSubject: '主题',
     fSender: '发件人',
     fSenderAddress: '发件地址',
-    fUser: '用户',
-    fAccount: '邮箱',
-    sAll: '全部',
+    fRecipientAddress: '收件地址',
+    fUser: '所属用户',
+    fAccount: '邮箱地址',
+    fContent: '正文',
+    sAll: '全部状态',
     sReceive: '已接收',
+    sUnread: '未读来信',
     sSend: '已发送',
     sDelete: '已删除',
     sNoone: '无人收件',
+    delivery: '投递结果',
+    hasCode: '含验证码',
+    hasAttachment: '含附件',
+    combined: '组合筛选',
+    combinedHint: '同时满足所有条件，匹配方式适用于全部文本字段。',
+    apply: '应用筛选',
+    clear: '清空',
+    removeFilter: '移除筛选：{filter}',
     sortDesc: '最新在前',
     sortAsc: '最早在前',
+    allTime: '不限时间',
+    today: '今天',
+    yesterday: '昨天',
+    lastWeek: '近 7 天',
+    lastMonth: '近 30 天',
+    thisMonth: '本月',
+    customDate: '自定义日期',
+    rangeHint: '按本地日期，包含起止两天。可只选开始或结束日期。',
     dateFrom: '开始日期',
     dateTo: '结束日期',
     rangeTo: '至',
@@ -89,9 +117,11 @@ const DICT = {
     copied: '已复制',
     copyFail: '复制失败',
     copyCode: '复制验证码',
-    searchUser: '搜索该用户',
-    searchAccount: '搜索该邮箱',
-    searchSender: '搜索该发件人',
+    searchUser: '按此用户筛选',
+    searchAccount: '按此邮箱筛选',
+    searchSender: '按此发件人筛选',
+    searchAddress: '按此发件地址筛选',
+    searchRecipient: '按此收件地址筛选',
     more: '更多操作',
     delete: '删除',
     delOneConfirm: '确定要永久删除这封邮件吗？',
@@ -145,19 +175,44 @@ const DICT = {
     live: 'Live',
     connecting: 'Connecting',
     liveOff: 'Auto refresh off',
+    livePaused: 'Filtered · manual refresh',
+    search: 'Search',
+    clearSearch: 'Clear current keyword',
     searchBy: 'Search by {field}',
+    fieldHint: 'Switch fields to combine filters',
+    fAny: 'General',
+    anyPlaceholder: 'Subject, sender, addresses or code',
     fSubject: 'Subject',
-    fSender: 'Sender',
-    fSenderAddress: 'Sender address',
-    fUser: 'User',
+    fSender: 'Sender name',
+    fSenderAddress: 'From address',
+    fRecipientAddress: 'To address',
+    fUser: 'Owner',
     fAccount: 'Mailbox',
-    sAll: 'All',
+    fContent: 'Body',
+    sAll: 'All statuses',
     sReceive: 'Received',
+    sUnread: 'Unread',
     sSend: 'Sent',
     sDelete: 'Deleted',
     sNoone: 'No recipient',
+    delivery: 'Delivery status',
+    hasCode: 'With code',
+    hasAttachment: 'Attachment',
+    combined: 'Filters',
+    combinedHint: 'All filters must match. The match mode applies to all text fields.',
+    apply: 'Apply filters',
+    clear: 'Clear',
+    removeFilter: 'Remove filter: {filter}',
     sortDesc: 'Newest first',
     sortAsc: 'Oldest first',
+    allTime: 'Any time',
+    today: 'Today',
+    yesterday: 'Yesterday',
+    lastWeek: 'Last 7 days',
+    lastMonth: 'Last 30 days',
+    thisMonth: 'This month',
+    customDate: 'Custom dates',
+    rangeHint: 'Local dates, both days inclusive. You can leave either date blank.',
     dateFrom: 'Start date',
     dateTo: 'End date',
     rangeTo: 'to',
@@ -178,9 +233,11 @@ const DICT = {
     copied: 'Copied',
     copyFail: 'Copy failed',
     copyCode: 'Copy code',
-    searchUser: 'Search this user',
-    searchAccount: 'Search this mailbox',
-    searchSender: 'Search this sender',
+    searchUser: 'Filter by owner',
+    searchAccount: 'Filter by mailbox',
+    searchSender: 'Filter by sender name',
+    searchAddress: 'Filter by sender address',
+    searchRecipient: 'Filter by recipient address',
     more: 'More actions',
     delete: 'Delete',
     delOneConfirm: 'Permanently delete this message?',
@@ -230,144 +287,18 @@ const DICT = {
 
 export type AllEmailT = (key: keyof typeof DICT.zh) => string
 
-type SearchType = 'subject' | 'sender' | 'senderAddress' | 'user' | 'account'
-type MailStatus = 'all' | 'receive' | 'send' | 'delete' | 'noone'
-
-interface ReportFilters {
-  metric?: Metric
-  match?: string
-  label?: string
-  since?: number
-  through?: number
-}
-
-interface SearchParams extends ReportFilters {
-  text: string
-  type: SearchType
-  status: MailStatus
-  /** UTC 'YYYY-MM-DD HH:mm:ss' */
-  startDate: string
-  endDate: string
-}
-
 // 跨用户汇总时 HTML 模板占比高，缩小首屏和滚动分页；实时补拉仍按服务端 50 封的游标协议。
 const PAGE_SIZE = 25
 const MAX_SELECT = 95
-const DEFAULT_SEARCH: SearchParams = { text: '', type: 'subject', status: 'all', startDate: '', endDate: '' }
-
-const SEARCH_TYPES: readonly SearchType[] = ['subject', 'sender', 'senderAddress', 'user', 'account']
-const MAIL_STATUSES: readonly MailStatus[] = ['all', 'receive', 'send', 'delete', 'noone']
-const LOCAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-
-interface HashFilters extends ReportFilters {
-  text: string
-  type: SearchType
-  status: MailStatus
-  /** 本地日期 YYYY-MM-DD */
-  from: string
-  to: string
-  timeSort: 0 | 1
-}
-
-/**
- * 筛选条件保存在地址里，刷新后保留：#/all-email?q=GitHub&field=sender&status=receive&from=2026-12-01&to=2026-12-09&sort=1。
- * 也兼容其他页面跳转用的旧写法：sender / senderAddress / account=关键字，date=某一天。
- */
-function readFiltersFromHash(): HashFilters {
-  const params = new URLSearchParams(window.location.hash.split('?')[1] || '')
-  const date = (key: string) => {
-    const value = params.get(key) || ''
-    return LOCAL_DATE_RE.test(value) ? value : ''
-  }
-  const rawField = params.get('field') as SearchType | null
-  let type: SearchType = rawField && SEARCH_TYPES.includes(rawField) ? rawField : 'subject'
-  let text = (params.get('q') || '').trim()
-  if (!text) {
-    const legacy = (['sender', 'senderAddress', 'account'] as const).find((key) => (params.get(key) || '').trim())
-    if (legacy) {
-      type = legacy
-      text = (params.get(legacy) || '').trim()
-    }
-  }
-  const rawStatus = params.get('status') as MailStatus | null
-  let from = date('from')
-  let to = date('to')
-  if (!from && !to) from = to = date('date')
-  if (from && to && to < from) to = ''
-  const metric = params.get('metric') || ''
-  const since = Number(params.get('since'))
-  const through = Number(params.get('through'))
-  const precise = since > 0 && through >= since && Number.isFinite(new Date(through).valueOf())
-  return {
-    text,
-    type,
-    status: rawStatus && MAIL_STATUSES.includes(rawStatus) ? rawStatus : 'all',
-    from,
-    to,
-    ...(Object.hasOwn(metricLabels.zh, metric) && {
-      metric: metric as Metric, match: params.get('match') || undefined, label: params.get('label') || undefined,
-    }),
-    ...(precise && { since, through }),
-    timeSort: params.get('sort') === '1' ? 1 : 0,
-  }
-}
-
-function writeFiltersToHash(f: HashFilters) {
-  const params = new URLSearchParams()
-  if (f.text) {
-    params.set('q', f.text)
-    if (f.type !== 'subject') params.set('field', f.type)
-  }
-  if (f.status !== 'all') params.set('status', f.status)
-  if (f.from) params.set('from', f.from)
-  if (f.to) params.set('to', f.to)
-  if (f.metric) params.set('metric', f.metric)
-  if (f.match) params.set('match', f.match)
-  if (f.label) params.set('label', f.label)
-  if (f.since && f.through) {
-    params.set('since', String(f.since))
-    params.set('through', String(f.through))
-  }
-  if (f.timeSort === 1) params.set('sort', '1')
-  const query = params.toString()
-  const hash = `#/all-email${query ? `?${query}` : ''}`
-  if (window.location.hash === hash) return
-  history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
-}
 
 export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageProps) {
   const tt = useMemo(() => pick(lang, DICT), [lang]) as AllEmailT
   const { confirm, confirmElement } = useConfirm(lang)
   const canDelete = hasPerm('all-email:delete')
 
-  const [initial] = useState(readFiltersFromHash)
-
-  // 已生效的筛选条件
-  const [search, setSearch] = useState<SearchParams>(() => ({
-    text: initial.text,
-    type: initial.text ? initial.type : 'subject',
-    status: initial.status,
-    startDate: initial.since ? new Date(initial.since).toISOString().slice(0, 19).replace('T', ' ') : localDateToUtc(initial.from),
-    endDate: initial.through ? new Date(initial.through).toISOString().slice(0, 19).replace('T', ' ') : localDateToUtc(initial.to, true),
-    since: initial.since, through: initial.through,
-    metric: initial.metric, match: initial.match, label: initial.label,
-  }))
-  const [timeSort, setTimeSort] = useState<0 | 1>(initial.timeSort)
-  // 输入中的草稿
-  const [textDraft, setTextDraft] = useState(initial.text)
-  const [typeDraft, setTypeDraft] = useState<SearchType>(initial.type)
-  const [startLocal, setStartLocal] = useState(initial.from)
-  const [endLocal, setEndLocal] = useState(initial.to)
-
-  // 已生效的筛选写回地址，刷新后保留
-  useEffect(() => {
-    writeFiltersToHash({
-      ...search,
-      from: search.startDate ? startLocal : '',
-      to: search.endDate ? endLocal : '',
-      timeSort,
-    })
-  }, [search, startLocal, endLocal, timeSort])
+  const controls = useMailFilters()
+  const { filters: search, getDraft, apply, toggleSort } = controls
+  const { terms, timeSort } = search
 
   const [items, setItems] = useState<AdminEmail[]>([])
   const [total, setTotal] = useState(0)
@@ -397,8 +328,6 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
   itemsRef.current = items
   const searchRef = useRef(search)
   searchRef.current = search
-  const timeSortRef = useRef(timeSort)
-  timeSortRef.current = timeSort
   const hasMoreRef = useRef(hasMore)
   hasMoreRef.current = hasMore
   const loadingRef = useRef(loading)
@@ -436,14 +365,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
         size: PAGE_SIZE,
         summary: 1,
         skipMeta: reset ? undefined : 1,
-        timeSort: timeSortRef.current,
-        type: s.status || 'all',
-        text: s.text,
-        searchType: s.type,
-        startDate: s.startDate,
-        endDate: s.endDate,
-        metric: s.metric,
-        match: s.match,
+        ...listParams(s),
       }, listController.current?.signal)
       if (seq !== seqRef.current) return
       const list = data?.list || []
@@ -456,12 +378,12 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
           return [...prev, ...list.filter((e) => !ids.has(e.emailId))]
         })
       }
-      setHasMore(list.length >= PAGE_SIZE)
-      hasMoreRef.current = list.length >= PAGE_SIZE
+      const more = list.length >= PAGE_SIZE && (!reset || data.total == null || data.total > list.length)
+      setHasMore(more)
+      hasMoreRef.current = more
       if (reset) {
         setTotal(Number(data?.total) || 0)
-        latestIdRef.current = !timeSortRef.current && !s.text && !s.startDate && !s.endDate && ['all', 'receive'].includes(s.status)
-          ? list[0]?.emailId ?? 0 : data.latestEmail?.emailId ?? 0
+        latestIdRef.current = canPullLatest(s) ? (s.timeSort ? data.latestEmail : list[0])?.emailId ?? 0 : null
       }
       firstLoadRef.current = false
     } catch (err) {
@@ -495,12 +417,13 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
 
   useEffect(() => {
     firstLoadRef.current = true
+    setSelected(prev => prev.size ? new Set() : prev)
     void load(true)
     return () => {
       seqRef.current++
       listController.current?.abort()
     }
-  }, [search, timeSort, load])
+  }, [search, load])
   useEffect(() => () => detailController.current?.abort(), [])
 
   // 滚动到底部自动加载更多
@@ -535,9 +458,8 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
     pullPending.current = false
     if (latestId === null) return
     const s = searchRef.current
-    if (s.text || s.metric || s.startDate || s.endDate || (s.status && s.status !== 'all' && s.status !== 'receive')) return
-
-    const curSort = timeSortRef.current
+    if (!canPullLatest(s)) return
+    const curSort = s.timeSort
     const curSeq = seqRef.current
     pulling.current = true
     try {
@@ -545,7 +467,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
         emailId: latestId, forward: 1, summary: 1,
       }, listController.current?.signal)
       if (!list?.length) return
-      if (timeSortRef.current !== curSort || seqRef.current !== curSeq) return
+      if (searchRef.current !== s || seqRef.current !== curSeq) return
 
       const cursor = Math.max(...list.map(e => e.emailId))
       if (cursor <= latestId) return
@@ -596,7 +518,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
     }
   }, [])
 
-  const autoRefresh = Number(config.autoRefresh) !== 1
+  const autoRefresh = Number(config.autoRefresh) !== 1 && canPullLatest(search)
 
   useEffect(() => {
     if (!autoRefresh) {
@@ -631,77 +553,16 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
 
   /* ---------------------------- 筛选 ---------------------------- */
 
-  // 清除按钮会在同一事件里先清空再提交，用 ref 读取最新输入
-  const textDraftRef = useRef(textDraft)
-  const changeTextDraft = (value: string) => {
-    textDraftRef.current = value
-    setTextDraft(value)
-  }
-
-  const applyText = () => {
-    const text = textDraftRef.current.trim()
-    if (text === search.text && typeDraft === search.type) return
-    setSearch((s) => ({ ...s, text, type: typeDraft }))
-  }
-
-  // 只有存在关键字时切换搜索字段才需要重新查询
-  const changeSearchType = (type: SearchType) => {
-    setTypeDraft(type)
-    const text = textDraft.trim()
-    if (text || search.text) setSearch((s) => ({ ...s, type, text }))
-  }
-
-  const changeDates = (start: string, end: string) => {
-    setSearch(s => ({
-      ...s, since: undefined, through: undefined,
-      ...(s.metric === 'hour' && { metric: undefined, match: undefined, label: undefined }),
-      startDate: localDateToUtc(start), endDate: localDateToUtc(end, true),
-    }))
-  }
-  const changeStart = (value: string) => {
-    setStartLocal(value)
-    let end = endLocal
-    if (value && end && end < value) {
-      end = ''
-      setEndLocal('')
-    }
-    changeDates(value, end)
-  }
-
-  const changeEnd = (value: string) => {
-    setEndLocal(value)
-    changeDates(startLocal, value)
-  }
-
-  const isFiltered =
-    Boolean(search.metric) ||
-    Boolean(search.text) ||
-    Boolean(textDraft) ||
-    search.status !== 'all' ||
-    Boolean(search.startDate) ||
-    Boolean(search.endDate) ||
-    typeDraft !== 'subject'
-
-  const resetFilters = () => {
-    changeTextDraft('')
-    setTypeDraft('subject')
-    setStartLocal('')
-    setEndLocal('')
-    setSearch(DEFAULT_SEARCH)
-  }
-
-  // 行内快捷搜索：与旧版 rightSearch 一致，清空日期、保留状态
-  const quickSearch = (kind: 'name' | 'user' | 'account', value?: string | null) => {
-    const typeMap = { name: 'sender', user: 'user', account: 'account' } as const
-    const text = (value || '').trim()
-    changeTextDraft(text)
-    setTypeDraft(typeMap[kind])
-    setStartLocal('')
-    setEndLocal('')
-    setSearch((s) => ({ ...DEFAULT_SEARCH, status: s.status, text, type: typeMap[kind] }))
+  const quickSearch = (field: SearchField, value: string) => {
+    apply(withTerm(getDraft(), field, value), field)
   }
 
   const refresh = () => {
+    const current = getDraft()
+    if (current !== search) {
+      apply(current)
+      return
+    }
     void load(true)
     realtimeRef.current?.retryNow()
   }
@@ -837,24 +698,72 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
 
   /* ---------------------------- 渲染 ---------------------------- */
 
-  const searchOptions: Array<{ value: SearchType; label: string }> = [
-    { value: 'subject', label: tt('fSubject') },
-    { value: 'sender', label: tt('fSender') },
-    { value: 'senderAddress', label: tt('fSenderAddress') },
-    { value: 'user', label: tt('fUser') },
-    { value: 'account', label: tt('fAccount') },
-  ]
-  const statusOptions: Array<{ value: MailStatus; label: string }> = [
-    { value: 'all', label: tt('sAll') },
-    { value: 'receive', label: tt('sReceive') },
-    { value: 'send', label: tt('sSend') },
-    { value: 'delete', label: tt('sDelete') },
-    { value: 'noone', label: tt('sNoone') },
-  ]
-  const fieldLabel = searchOptions.find((o) => o.value === typeDraft)?.label || tt('fSubject')
-  const activeFieldLabel = searchOptions.find((o) => o.value === search.type)?.label || tt('fSubject')
-  const kw = search.text
   const colCount = 7
+  const nextSortLabel = tt(timeSort ? 'sortDesc' : 'sortAsc')
+  const senderKeyword = terms.senderAddress || terms.account || terms.any
+  const recipientKeyword = terms.recipientAddress || terms.account || terms.any
+
+  const renderRecipients = (addresses: string[]) => {
+    const match = recipientKeyword && addresses.find(address => address.toLowerCase().includes(recipientKeyword.toLowerCase()))
+    return <>
+      <span className="truncate" title={addresses.join(', ')}>
+        <Highlight text={match || addresses[0] || '—'} keyword={recipientKeyword} />
+      </span>
+      {addresses.length > 1 && <span className="shrink-0 text-xs text-fg-3">+{addresses.length - 1}</span>}
+    </>
+  }
+
+  const rowMenu = (row: AdminEmail, recipients: string[], mobile = false) => {
+    const mailbox = Number(row.type) === 0 ? row.toEmail : row.sendEmail
+    return (
+      <Dropdown open={mobile ? undefined : menuFor === row.emailId}
+        onOpenChange={mobile ? undefined : open => setMenuFor(open ? row.emailId : null)}>
+        <DropdownTrigger asChild>
+          <button type="button" title={tt('more')} aria-label={tt('more')}
+            className="cursor-pointer rounded-full p-1.5 text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg">
+            <MoreHorizontal className="size-4" />
+          </button>
+        </DropdownTrigger>
+        <DropdownContent>
+          {row.code && <>
+            <DropdownItem onSelect={() => void copyCode(row.code)}>
+              <Copy className="size-4 text-fg-3" />{tt('copyCode')}
+            </DropdownItem>
+            <DropdownSeparator />
+          </>}
+          {row.sendEmail && <DropdownItem onSelect={() => quickSearch('senderAddress', row.sendEmail)}>
+            <AtSign className="size-4 text-fg-3" />{tt('searchAddress')}
+          </DropdownItem>}
+          {recipients.length === 1 && <DropdownItem onSelect={() => quickSearch('recipientAddress', recipients[0])}>
+            <Mail className="size-4 text-fg-3" />{tt('searchRecipient')}
+          </DropdownItem>}
+          {recipients.length > 1 && <DropdownSub>
+            <DropdownSubTrigger><Mail className="size-4 text-fg-3" />{tt('searchRecipient')}</DropdownSubTrigger>
+            <DropdownSubContent className="max-w-[min(20rem,80vw)]">
+              {recipients.map((address, index) => <DropdownItem key={index} onSelect={() => quickSearch('recipientAddress', address)}>
+                <span className="truncate" title={address}>{address}</span>
+              </DropdownItem>)}
+            </DropdownSubContent>
+          </DropdownSub>}
+          {row.name && <DropdownItem onSelect={() => quickSearch('sender', row.name)}>
+            <Search className="size-4 text-fg-3" />{tt('searchSender')}
+          </DropdownItem>}
+          {mailbox && <DropdownItem onSelect={() => quickSearch('account', mailbox)}>
+            <AtSign className="size-4 text-fg-3" />{tt('searchAccount')}
+          </DropdownItem>}
+          {row.userEmail && <DropdownItem onSelect={() => quickSearch('user', row.userEmail!)}>
+            <CircleUser className="size-4 text-fg-3" />{tt('searchUser')}
+          </DropdownItem>}
+          {canDelete && <>
+            <DropdownSeparator />
+            <DropdownItem danger onSelect={() => void deleteEmails([row.emailId])}>
+              <Trash2 className="size-4" />{tt('delete')}
+            </DropdownItem>
+          </>}
+        </DropdownContent>
+      </Dropdown>
+    )
+  }
 
   const liveBadge = autoRefresh ? (
     <span
@@ -870,98 +779,9 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
       {wsConnected ? tt('live') : tt('connecting')}
     </span>
   ) : (
-    <span className="inline-flex items-center rounded-full bg-surface-2 px-2.5 py-1 text-xs text-fg-3">{tt('liveOff')}</span>
-  )
-
-  const toolbar = (
-    <>
-      <div className="flex h-9 w-full min-w-0 items-center rounded-xl border border-line-strong bg-surface transition-[border-color,box-shadow] hover:border-fg-3/50 focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/15 sm:w-[22rem]">
-        <Select<SearchType>
-          value={typeDraft}
-          onChange={changeSearchType}
-          options={searchOptions}
-          className="h-full w-[6.75rem] shrink-0 rounded-l-xl rounded-r-none border-0 bg-transparent shadow-none hover:bg-surface-2/70 focus-visible:ring-0 data-[state=open]:ring-0"
-        />
-        <span className="h-4 w-px shrink-0 bg-line-strong" />
-        <div className="relative h-full min-w-0 flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-3" />
-          <input
-            value={textDraft}
-            onChange={(e) => changeTextDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') applyText()
-            }}
-            placeholder={tt('searchBy').replace('{field}', fieldLabel)}
-            className="h-full w-full rounded-r-xl bg-transparent pl-8 pr-8 text-[13px] text-fg placeholder:text-fg-3 focus:outline-none"
-          />
-          {textDraft && (
-            <button
-              type="button"
-              onClick={() => {
-                changeTextDraft('')
-                applyText()
-              }}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-fg-3 hover:bg-surface-3 hover:text-fg cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
-      <Select<MailStatus>
-        value={search.status}
-        onChange={(status) => setSearch((s) => ({ ...s, status, metric: undefined, match: undefined, label: undefined }))}
-        options={statusOptions}
-        className="w-[calc(50%-4px)] shrink-0 sm:w-32"
-      />
-      <Select<'0' | '1'>
-        value={String(timeSort) as '0' | '1'}
-        onChange={(v) => setTimeSort(v === '1' ? 1 : 0)}
-        options={[
-          { value: '0', label: tt('sortDesc') },
-          { value: '1', label: tt('sortAsc') },
-        ]}
-        className="w-[calc(50%-4px)] shrink-0 sm:w-32"
-      />
-      <div className="flex h-9 w-full shrink-0 items-center rounded-xl border border-line-strong bg-surface sm:w-auto transition-[border-color,box-shadow] hover:border-fg-3/50 focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/15">
-        <input
-          type="date"
-          value={startLocal}
-          onChange={(e) => changeStart(e.target.value)}
-          title={tt('dateFrom')}
-          aria-label={tt('dateFrom')}
-          className="h-full min-w-0 flex-1 bg-transparent px-3 text-[13px] sm:w-[8.5rem] sm:flex-none text-fg tabular-nums focus:outline-none"
-        />
-        <span className="text-xs text-fg-3">{tt('rangeTo')}</span>
-        <input
-          type="date"
-          value={endLocal}
-          min={startLocal || undefined}
-          onChange={(e) => changeEnd(e.target.value)}
-          title={tt('dateTo')}
-          aria-label={tt('dateTo')}
-          className="h-full min-w-0 flex-1 bg-transparent px-3 text-[13px] sm:w-[8.5rem] sm:flex-none text-fg tabular-nums focus:outline-none"
-        />
-      </div>
-      {search.since && search.through && (
-        <span className="text-xs tabular-nums text-fg-2">
-          {dayjs(search.since).format('MM/DD HH:mm:ss')} – {dayjs(search.through).format('MM/DD HH:mm:ss')}
-        </span>
-      )}
-      {search.metric && (
-        <button type="button" className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft px-3 py-1.5 text-xs text-accent-ink"
-          onClick={() => setSearch(s => ({ ...s, metric: undefined, match: undefined, label: undefined }))}>
-          <span className="truncate">{metricLabels[lang][search.metric]}{search.match && ` · ${search.label || search.match}`}</span>
-          <X className="size-3 shrink-0" />
-        </button>
-      )}
-      {isFiltered && (
-        <Button variant="ghost" size="sm" onClick={resetFilters}>
-          <X className="h-3.5 w-3.5" />
-          {tt('reset')}
-        </Button>
-      )}
-    </>
+    <span className="inline-flex items-center rounded-full bg-surface-2 px-2.5 py-1 text-xs text-fg-3">
+      {tt(Number(config.autoRefresh) === 1 ? 'liveOff' : 'livePaused')}
+    </span>
   )
 
   const failure = loadError && (
@@ -988,9 +808,9 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
           )}
         </>
       }
-      toolbar={toolbar}
+      toolbar={<MailFilterBar controls={controls} tt={tt} lang={lang} />}
     >
-      <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-2">
+      <div className="@container mb-3 flex min-h-8 flex-wrap items-center gap-2">
         {visibleSelectedCount > 0 ? (
           <div className="flex flex-wrap items-center gap-2 rounded-full bg-accent-soft py-1 pl-3.5 pr-1 text-[13px] text-accent-ink">
             <span className="font-medium">{tt('selected').replace('{n}', String(visibleSelectedCount))}</span>
@@ -1010,14 +830,11 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
             </Button>
           </div>
         ) : (
-          <span className="text-xs text-fg-3">{!loading && total > 0 ? tt('count').replace('{n}', String(total)) : ''}</span>
-        )}
-        {kw && (
-          <span className="inline-flex items-center gap-1 text-xs text-fg-3">
-            <Search className="h-3.5 w-3.5" />
-            {activeFieldLabel}: <span className="font-medium text-fg-2">{kw}</span>
+          <span role="status" className="shrink-0 text-xs tabular-nums text-fg-2">
+            {!loading && !loadError ? tt('count').replace('{n}', total.toLocaleString()) : ''}
           </span>
         )}
+        <ActiveFilters controls={controls} tt={tt} lang={lang} />
       </div>
 
       <Table className="hidden md:block" tableClassName="table-fixed min-w-[960px]">
@@ -1039,10 +856,11 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
           <TH>{tt('colSubject')}</TH>
           <TH>{tt('colTo')}</TH>
           <TH className="text-right">
-            <span className="inline-flex items-center gap-1">
+            <button type="button" title={nextSortLabel} onClick={toggleSort}
+              className="inline-flex cursor-pointer items-center gap-1 hover:text-accent-ink">
               {tt('colTime')}
-              {timeSort === 1 && <ArrowDownWideNarrow className="h-3 w-3 rotate-180" />}
-            </span>
+              <ArrowDownWideNarrow className={cn('size-3', timeSort === 1 && 'rotate-180')} />
+            </button>
           </TH>
           <TH />
         </THead>
@@ -1052,7 +870,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
         </TBody>
         {!loading && <WindowedRows items={items} columns={colCount} estimate={69}>{(row) => {
               const isSelected = selected.has(row.emailId)
-              const accountEmail = Number(row.type) === 0 ? row.toEmail : row.sendEmail
+              const recipients = recipientAddresses(row)
               const { link } = getMailInsight(row)
               return (
                 <tr
@@ -1081,10 +899,10 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
                   </TD>
                   <TD>
                     <div className="truncate font-medium text-fg">
-                      <Highlight text={row.name || row.sendEmail} keyword={kw} />
+                      <Highlight text={row.name || row.sendEmail} keyword={row.name ? terms.sender || terms.any : senderKeyword} />
                     </div>
                     <div className="truncate text-xs text-fg-3">
-                      <Highlight text={row.sendEmail} keyword={kw} />
+                      <Highlight text={row.sendEmail} keyword={senderKeyword} />
                     </div>
                   </TD>
                   <TD>
@@ -1099,7 +917,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
                           }}
                           className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-ink transition-colors hover:bg-accent-tint cursor-pointer"
                         >
-                          {tt('codeTag')} {row.code}
+                          {tt('codeTag')} <Highlight text={row.code} keyword={terms.code || terms.any} />
                         </button>
                       )}
                       {link && (
@@ -1108,26 +926,25 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
                         </span>
                       )}
                       <span className={cn('truncate font-medium', row.subject ? 'text-fg' : 'text-fg-3')}>
-                        {row.subject ? <Highlight text={row.subject} keyword={kw} /> : tt('noSubject')}
+                        {row.subject ? <Highlight text={row.subject} keyword={terms.subject || terms.any} /> : tt('noSubject')}
                       </span>
+                      {!!row.attCount && <Paperclip className="size-3.5 shrink-0 text-fg-3" aria-label={tt('hasAttachment')} />}
                     </div>
                     {(row.listText || row.text) && (
                       <div className="mt-0.5 truncate text-xs text-fg-3">
-                        <Highlight text={row.listText || row.text} keyword={kw} />
+                        <Highlight text={row.listText || row.text} keyword={terms.content} />
                       </div>
                     )}
                   </TD>
                   <TD>
                     <div className="flex min-w-0 items-center gap-1 text-fg-2">
                       <AtSign className="h-3.5 w-3.5 shrink-0 text-fg-3" />
-                      <span className="truncate">
-                        <Highlight text={accountEmail} keyword={kw} />
-                      </span>
+                      {renderRecipients(recipients)}
                     </div>
                     <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-fg-3">
                       <CircleUser className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">
-                        {row.userEmail ? <Highlight text={row.userEmail} keyword={kw} /> : tt('noUser')}
+                        {row.userEmail ? <Highlight text={row.userEmail} keyword={terms.user} /> : tt('noUser')}
                       </span>
                     </div>
                   </TD>
@@ -1143,49 +960,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
                           </IconAction>
                         </span>
                       )}
-                      <Dropdown open={menuFor === row.emailId} onOpenChange={(o) => setMenuFor(o ? row.emailId : null)}>
-                        <DropdownTrigger asChild>
-                          <button
-                            type="button"
-                            title={tt('more')}
-                            className="rounded-full p-1.5 text-fg-3 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer"
-                          >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </button>
-                        </DropdownTrigger>
-                        <DropdownContent>
-                          {row.code && (
-                            <>
-                              <DropdownItem onSelect={() => void copyCode(row.code)}>
-                                <Copy className="h-4 w-4 text-fg-3" />
-                                {tt('copyCode')}
-                              </DropdownItem>
-                              <DropdownSeparator />
-                            </>
-                          )}
-                          <DropdownItem onSelect={() => quickSearch('user', row.userEmail)}>
-                            <CircleUser className="h-4 w-4 text-fg-3" />
-                            {tt('searchUser')}
-                          </DropdownItem>
-                          <DropdownItem onSelect={() => quickSearch('account', row.toEmail)}>
-                            <AtSign className="h-4 w-4 text-fg-3" />
-                            {tt('searchAccount')}
-                          </DropdownItem>
-                          <DropdownItem onSelect={() => quickSearch('name', row.name)}>
-                            <Search className="h-4 w-4 text-fg-3" />
-                            {tt('searchSender')}
-                          </DropdownItem>
-                          {canDelete && (
-                            <>
-                              <DropdownSeparator />
-                              <DropdownItem danger onSelect={() => void deleteEmails([row.emailId])}>
-                                <Trash2 className="h-4 w-4" />
-                                {tt('delete')}
-                              </DropdownItem>
-                            </>
-                          )}
-                        </DropdownContent>
-                      </Dropdown>
+                      {rowMenu(row, recipients)}
                     </div>
                   </TD>
                 </tr>
@@ -1202,7 +977,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
         ) : (
           <WindowedRows items={items} estimate={147} gap="space-y-2.5">{(row) => {
             const isSelected = selected.has(row.emailId)
-            const accountEmail = Number(row.type) === 0 ? row.toEmail : row.sendEmail
+            const recipients = recipientAddresses(row)
             const { link } = getMailInsight(row)
             return (
               <div
@@ -1221,12 +996,15 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="truncate font-medium text-fg">
-                        <Highlight text={row.name || row.sendEmail} keyword={kw} />
+                        <Highlight text={row.name || row.sendEmail} keyword={row.name ? terms.sender || terms.any : senderKeyword} />
                       </span>
                       <span className="shrink-0 text-[11px] tabular-nums text-fg-3" title={formatFullDate(row.createTime)}>
                         {formatEmailTime(row.createTime, lang)}
                       </span>
                     </div>
+                    {row.name && senderKeyword && <div className="truncate text-xs text-fg-3">
+                      <Highlight text={row.sendEmail} keyword={senderKeyword} />
+                    </div>}
                     <div className="mt-1 flex min-w-0 items-center gap-1.5">
                       {row.code && (
                         <button
@@ -1237,7 +1015,7 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
                           }}
                           className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-ink cursor-pointer"
                         >
-                          {row.code}
+                          <Highlight text={row.code} keyword={terms.code || terms.any} />
                         </button>
                       )}
                       {link && (
@@ -1246,21 +1024,26 @@ export default function AllEmailPage({ lang, config, hasPerm, user }: AdminPageP
                         </span>
                       )}
                       <span className={cn('truncate text-[13px]', row.subject ? 'text-fg' : 'text-fg-3')}>
-                        {row.subject ? <Highlight text={row.subject} keyword={kw} /> : tt('noSubject')}
+                        {row.subject ? <Highlight text={row.subject} keyword={terms.subject || terms.any} /> : tt('noSubject')}
                       </span>
+                      {!!row.attCount && <Paperclip className="size-3.5 shrink-0 text-fg-3" aria-label={tt('hasAttachment')} />}
                     </div>
                     {(row.listText || row.text) && (
                       <div className="mt-0.5 line-clamp-2 text-xs text-fg-3">
-                        <Highlight text={row.listText || row.text} keyword={kw} />
+                        <Highlight text={row.listText || row.text} keyword={terms.content} />
                       </div>
                     )}
                     <div className="mt-2.5 flex min-w-0 items-center gap-2">
                       <StatusBadges email={row} tt={tt} />
                       <span className="flex min-w-0 items-center gap-1 text-[11px] text-fg-3">
                         <AtSign className="h-3 w-3 shrink-0" />
-                        <span className="truncate">{accountEmail}</span>
+                        {renderRecipients(recipients)}
                       </span>
+                      <span className="ml-auto shrink-0" onClick={e => e.stopPropagation()}>{rowMenu(row, recipients, true)}</span>
                     </div>
+                    {terms.user && <div className="truncate text-xs text-fg-3">
+                      <Highlight text={row.userEmail} keyword={terms.user} />
+                    </div>}
                   </div>
                 </div>
               </div>

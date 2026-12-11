@@ -1,16 +1,78 @@
 import { or, sql } from 'drizzle-orm';
 import email from '../entity/email';
-import { attConst } from '../const/entity-const';
+import user from '../entity/user';
+import { attConst, emailConst } from '../const/entity-const';
 import BizError from '../error/biz-error';
 
 const attachment = sql`EXISTS (SELECT 1 FROM attachments a WHERE a.email_id = ${email.emailId} AND a.type = ${attConst.type.ATT})`;
 const code = sql`${email.code} != ''`;
 const unread = sql`${email.unread} = 0`;
+const adminFields = { subject: email.subject, sender: email.name, senderAddress: email.sendEmail, user: user.email, code: email.code };
 
 // 标识符固定；用户输入（包括 LIKE 的通配符）一律作为字面量绑定。
-function contains(column, value) {
-	const pattern = '%' + value.replace(/[!%_]/g, '!$&') + '%';
+const escapeLike = value => value.replace(/[!%_]/g, '!$&');
+
+function matches(column, pattern) {
 	return sql`${column} LIKE ${pattern} ESCAPE '!'`;
+}
+
+function contains(column, value) {
+	return matches(column, `%${escapeLike(value)}%`);
+}
+
+// 发信的收件人是 JSON 数组，旧数据也可能用逗号或分号分隔。逐个地址匹配，排除显示名和 JSON 键名。
+function recipientAddress(pattern) {
+	const recipients = sql`CASE WHEN json_valid(${email.recipient}) THEN ${email.recipient}
+		ELSE '[' || replace(json_quote(replace(${email.recipient}, ';', ',')), ',', '","') || ']' END`;
+	const address = sql`trim(CASE WHEN r.type = 'object' THEN json_extract(r.value, '$.address') ELSE r.value END)`;
+	return or(matches(email.toEmail, pattern), sql`(${email.type} = ${emailConst.type.SEND} AND EXISTS (
+		SELECT 1 FROM json_each(${recipients}) AS r WHERE ${matches(address, pattern)}
+	))`);
+}
+
+// 站内邮箱的收、发地址分别扫描窄索引。UNION 去重，避免同时命中时重复计数。
+function mailboxAddress(pattern) {
+	return sql`${email.emailId} IN (
+		SELECT e.email_id FROM email AS e INDEXED BY idx_email_to_email_nocase WHERE e.to_email COLLATE NOCASE LIKE ${pattern} ESCAPE '!'
+		UNION
+		SELECT e.email_id FROM email AS e INDEXED BY idx_email_send_email_nocase WHERE e.send_email COLLATE NOCASE LIKE ${pattern} ESCAPE '!'
+	)`;
+}
+
+/** 全部邮件：保留原有单字段和前缀查询，额外字段用 q.<field> 叠加。列表和总数共用条件。 */
+export function adminMailSearch(params) {
+	const conditions = [];
+	const patternFor = field => {
+		const value = (params.searchType === field ? params.text : params[`q.${field}`])?.trim();
+		if (!value) return '';
+		const literal = escapeLike(value);
+		if (params.textMatch === 'eq') return literal;
+		if (params.textMatch === 'left') return `${literal}%`;
+		return `%${literal}%`;
+	};
+	for (const [field, column] of Object.entries(adminFields)) {
+		const pattern = patternFor(field);
+		if (pattern) conditions.push(matches(column, pattern));
+	}
+	const any = patternFor('any');
+	// 正文可能包含大段 HTML，只有明确选择正文时才扫描。
+	if (any) conditions.push(or(matches(email.subject, any), matches(email.name, any),
+		matches(email.sendEmail, any), matches(email.code, any), recipientAddress(any)));
+	const to = patternFor('recipientAddress');
+	if (to) conditions.push(recipientAddress(to));
+	const body = patternFor('content');
+	if (body) conditions.push(or(matches(email.text, body), matches(email.content, body)));
+	const account = patternFor('account');
+	if (account) conditions.push(mailboxAddress(account));
+	if (Number(params.hasCode) === 1) conditions.push(code);
+	if (Number(params.hasAttachment) === 1) conditions.push(attachment);
+	if (params.type === 'unread') conditions.push(unread);
+
+	if (params.userEmail) conditions.push(matches(user.email, escapeLike(params.userEmail) + '%'));
+	if (params.accountEmail) conditions.push(mailboxAddress(escapeLike(params.accountEmail) + '%'));
+	if (params.name) conditions.push(matches(email.name, escapeLike(params.name) + '%'));
+	if (params.subject) conditions.push(matches(email.subject, escapeLike(params.subject) + '%'));
+	return { conditions, needsUser: Boolean(params.userEmail || patternFor('user')) };
 }
 
 export function mailSearch(text, quick) {

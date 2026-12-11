@@ -283,6 +283,7 @@ export function Select<V extends string | number>({
   searchPlaceholder,
   emptyText,
   label,
+  focusAfterSelect,
   align = 'start',
 }: {
   value: V | '' | null | undefined
@@ -296,12 +297,15 @@ export function Select<V extends string | number>({
   searchPlaceholder?: string
   emptyText?: string
   label?: string
+  /** 选中后转到关联输入框；直接取消菜单时仍归还焦点给触发按钮。 */
+  focusAfterSelect?: React.RefObject<HTMLElement | null>
   align?: 'start' | 'center' | 'end'
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const picked = useRef(false)
 
   const current = options.find((o) => String(o.value) === String(value ?? ''))
   const showSearch = searchable ?? options.length > 8
@@ -333,6 +337,7 @@ export function Select<V extends string | number>({
   }, [open])
 
   const pick = (next: V) => {
+    picked.current = true
     onChange(next)
     setOpen(false)
   }
@@ -358,6 +363,13 @@ export function Select<V extends string | number>({
           align={align}
           sideOffset={6}
           collisionPadding={8}
+          onCloseAutoFocus={event => {
+            if (picked.current && focusAfterSelect?.current) {
+              event.preventDefault()
+              focusAfterSelect.current.focus()
+            }
+            picked.current = false
+          }}
           className="z-[60] outline-none"
           style={{ minWidth: 'var(--radix-dropdown-menu-trigger-width)' }}
         >

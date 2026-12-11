@@ -5,7 +5,7 @@ import { EmailDetail } from '@/components/EmailDetail'
 import type { Lang } from '@/lib/i18n'
 import type { EmailTranslator } from '@/lib/translate'
 import type { AllEmailT } from '../AllEmailPage'
-import { StatusBadges, type AdminEmail } from './shared'
+import { recipientAddresses, StatusBadges, type AdminEmail } from './shared'
 
 /** 右侧抽屉：头部展示管理员关心的元信息，正文复用 EmailDetail */
 export function EmailDrawer({
@@ -75,7 +75,7 @@ export function EmailDrawer({
                         <span className="inline-flex min-w-0 items-center gap-1">
                           <AtSign className="h-3.5 w-3.5 shrink-0" />
                           <span className="shrink-0">{tt('colTo')}:</span>
-                          <span className="truncate text-fg-2">{meta.toEmail || '—'}</span>
+                          <span className="truncate text-fg-2">{recipientAddresses(meta).join(', ') || '—'}</span>
                         </span>
                       </div>
                     )}
