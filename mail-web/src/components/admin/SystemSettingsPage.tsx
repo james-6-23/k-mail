@@ -371,6 +371,20 @@ export default function SystemSettingsPage({
     [save, markRow]
   )
 
+  /** 删除某个域名的 Resend Token：后端会去掉值为空的 Token */
+  const deleteResendToken = async (domain: string) => {
+    const ok = await confirm({
+      title: fmt(tt('deleteTokenConfirm'), { domain }),
+      description: tt('deleteTokenDesc'),
+      confirmText: tt('delete'),
+      danger: true,
+    })
+    if (!ok) return
+    if (await save({ resendTokens: { [domain]: '' } }, { close: false, silentSuccess: true })) {
+      toast.success(tt('delSuccess'))
+    }
+  }
+
   /** 高风险开关：切换前二次确认 */
   const dangerConfirm = (key: NumberKey, value: number) => {
     if (key === 'syncDelete' && value === 0) {
@@ -627,6 +641,7 @@ export default function SystemSettingsPage({
               tt={tt}
               canSet={canSet}
               onEdit={(domain) => setDialog({ type: 'resend', domain })}
+              onDelete={deleteResendToken}
             />
           ),
         }

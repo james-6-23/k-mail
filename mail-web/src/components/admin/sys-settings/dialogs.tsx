@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ChevronDown, ImagePlus, Loader2, Pencil, Upload } from 'lucide-react'
+import { ChevronDown, ImagePlus, Loader2, Pencil, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { http } from '@/lib/api'
 import { Button, Input } from '@/components/ui'
@@ -220,8 +220,12 @@ export function BackgroundForm({
 /* -------------------------------- Resend -------------------------------- */
 
 export function ResendForm({ setting, saving, onSave, tt, canSet, initialDomain }: BaseProps & { initialDomain?: string }) {
-  const domains = setting.domainList || []
-  const [domain, setDomain] = useState(initialDomain && domains.includes(initialDomain) ? initialDomain : domains[0] || '')
+  // 编辑已删除域名留下的 Token 时，该域名不在当前域名列表里，也要能选中
+  const domains = [
+    ...(setting.domainList || []),
+    ...(initialDomain && !(setting.domainList || []).includes(initialDomain) ? [initialDomain] : []),
+  ]
+  const [domain, setDomain] = useState(initialDomain || domains[0] || '')
   const [token, setToken] = useState('')
   const submit = () => {
     if (!domain) return
@@ -252,27 +256,54 @@ export function ResendForm({ setting, saving, onSave, tt, canSet, initialDomain 
   )
 }
 
-export function ResendList({ setting, tt, canSet, onEdit }: { setting: SettingData; tt: Tt; canSet: boolean; onEdit: (domain: string) => void }) {
+export function ResendList({
+  setting,
+  tt,
+  canSet,
+  onEdit,
+  onDelete,
+}: {
+  setting: SettingData
+  tt: Tt
+  canSet: boolean
+  onEdit: (domain: string) => void
+  onDelete: (domain: string) => void
+}) {
   const list = Object.entries(setting.resendTokens || {})
+  const active = new Set((setting.domainList || []).map((d) => d.replace(/^@/, '')))
   return (
     <div className="max-h-[60vh] overflow-y-auto">
       <Table>
         <THead>
           <TH>{tt('domain')}</TH>
           <TH>{tt('token')}</TH>
-          {canSet && <TH className="w-12" />}
+          {canSet && <TH className="w-20" />}
         </THead>
         <TBody>
           <TableState colSpan={canSet ? 3 : 2} loading={false} empty={list.length === 0} emptyText={tt('noTokens')} />
           {list.map(([key, value]) => (
             <TR key={key}>
-              <TD className="font-medium">{key}</TD>
+              <TD className="font-medium">
+                <span className="inline-flex items-center gap-1.5">
+                  {key}
+                  {!active.has(key) && (
+                    <span title={tt('tokenDomainGoneHint')} className="rounded bg-surface-3 px-1 py-px text-[10.5px] font-normal text-fg-3">
+                      {tt('tokenDomainGone')}
+                    </span>
+                  )}
+                </span>
+              </TD>
               <TD className="font-mono text-xs text-fg-2">{value}</TD>
               {canSet && (
                 <TD className="text-right">
-                  <IconAction title={tt('edit')} onClick={() => onEdit('@' + key)}>
-                    <Pencil className="h-4 w-4" />
-                  </IconAction>
+                  <div className="inline-flex items-center gap-0.5">
+                    <IconAction title={tt('edit')} onClick={() => onEdit('@' + key)}>
+                      <Pencil className="h-4 w-4" />
+                    </IconAction>
+                    <IconAction title={tt('delete')} danger onClick={() => onDelete(key)}>
+                      <Trash2 className="h-4 w-4" />
+                    </IconAction>
+                  </div>
                 </TD>
               )}
             </TR>
