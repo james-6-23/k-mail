@@ -234,18 +234,23 @@ const PAGE_SIZE = 50
 const MAX_SELECT = 95
 const DEFAULT_SEARCH: SearchParams = { text: '', type: 'subject', status: 'all', startDate: '', endDate: '' }
 
-/** 读取其他页面跳转带来的初始筛选，如 #/all-email?sender=GitHub&date=2026-12-09&status=receive */
-function readInitialFilters(): { sender: string; date: string; status: MailStatus } | null {
+/**
+ * 读取其他页面跳转带来的初始筛选，如 #/all-email?sender=GitHub&date=2026-12-09&status=receive。
+ * 文本筛选依次支持 sender（发件人）、senderAddress（发件地址）、account（邮箱地址）。
+ */
+function readInitialFilters(): { text: string; type: SearchType; date: string; status: MailStatus } | null {
   const query = window.location.hash.split('?')[1]
   if (!query) return null
   const params = new URLSearchParams(query)
-  const sender = (params.get('sender') || '').trim()
+  const textTypes = ['sender', 'senderAddress', 'account'] as const
+  const type: SearchType = textTypes.find((key) => (params.get(key) || '').trim()) ?? 'subject'
+  const text = type === 'subject' ? '' : (params.get(type) || '').trim()
   const rawDate = params.get('date') || ''
   const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : ''
   const rawStatus = params.get('status')
   const status: MailStatus = rawStatus === 'receive' || rawStatus === 'send' ? rawStatus : 'all'
-  if (!sender && !date && status === 'all') return null
-  return { sender, date, status }
+  if (!text && !date && status === 'all') return null
+  return { text, type, date, status }
 }
 
 export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) {
@@ -260,8 +265,8 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
     initial
       ? {
           ...DEFAULT_SEARCH,
-          text: initial.sender,
-          type: initial.sender ? 'sender' : 'subject',
+          text: initial.text,
+          type: initial.type,
           status: initial.status,
           startDate: localDateToUtc(initial.date),
           endDate: localDateToUtc(initial.date, true),
@@ -270,8 +275,8 @@ export default function AllEmailPage({ lang, config, hasPerm }: AdminPageProps) 
   )
   const [timeSort, setTimeSort] = useState<0 | 1>(0)
   // 输入中的草稿
-  const [textDraft, setTextDraft] = useState(initial?.sender ?? '')
-  const [typeDraft, setTypeDraft] = useState<SearchType>(initial?.sender ? 'sender' : 'subject')
+  const [textDraft, setTextDraft] = useState(initial?.text ?? '')
+  const [typeDraft, setTypeDraft] = useState<SearchType>(initial?.type ?? 'subject')
   const [startLocal, setStartLocal] = useState(initial?.date ?? '')
   const [endLocal, setEndLocal] = useState(initial?.date ?? '')
 

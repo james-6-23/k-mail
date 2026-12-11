@@ -6,9 +6,15 @@ import { emailConst } from '../const/entity-const';
 import kvConst from '../const/kv-const';
 import dayjs from 'dayjs';
 import { toUtc } from '../utils/date-uitil';
+
+/** 允许的趋势统计天数，第一个为默认值 */
+const RANGE_DAYS = [15, 7, 30, 90];
+
 const analysisService = {
 
 	async echarts(c, params) {
+		params = { ...params, days: this.normalizeDays(params?.days) };
+
 		if (!this.analysisCacheEnabled(c)) {
 			return await this.queryEcharts(c, params);
 		}
@@ -43,6 +49,7 @@ const analysisService = {
 	async queryEcharts(c, params) {
 
 		const { timeZone } = params;
+		const days = this.normalizeDays(params.days);
 
 		let utcDate = toUtc().startOf('day');
 
@@ -60,9 +67,17 @@ const analysisService = {
 			numberCount,
 			nameRatio,
 			userDayCountRaw,
+			accountDayCountRaw,
 			receiveDayCountRaw,
 			sendDayCountRaw,
-			daySendTotalRaw
+			daySendTotalRaw,
+			userBaseTotal,
+			today,
+			receiveSummary,
+			senderNameRank,
+			senderDomainRank,
+			accountRank,
+			hourHeatmap
 		] = await Promise.all([
 			analysisDao.numberCount(c),
 
@@ -75,23 +90,36 @@ const analysisService = {
 				.limit(6),
 
 
-			analysisDao.userDayCount(c, diffHours),
-			analysisDao.receiveDayCount(c, diffHours),
-			analysisDao.sendDayCount(c, diffHours),
+			analysisDao.userDayCount(c, diffHours, days),
+			analysisDao.accountDayCount(c, diffHours, days),
+			analysisDao.receiveDayCount(c, diffHours, days),
+			analysisDao.sendDayCount(c, diffHours, days),
 
 			c.env.kv.get(kvConst.SEND_DAY_COUNT + dayjs().format('YYYY-MM-DD')),
+
+			analysisDao.userBaseTotal(c, diffHours, days),
+			analysisDao.todayCount(c, diffHours),
+			analysisDao.receiveSummary(c, diffHours, days),
+			analysisDao.senderNameRank(c, diffHours, days),
+			analysisDao.senderDomainRank(c, diffHours, days),
+			analysisDao.accountRank(c, diffHours, days),
+			analysisDao.receiveHourHeatmap(c, diffHours, days),
 		]);
 
 
-		const userDayCount = this.filterEmptyDay(userDayCountRaw, timeZone);
-		const receiveDayCount = this.filterEmptyDay(receiveDayCountRaw, timeZone);
-		const sendDayCount = this.filterEmptyDay(sendDayCountRaw, timeZone);
+		const userDayCount = this.filterEmptyDay(userDayCountRaw, timeZone, days);
+		const accountDayCount = this.filterEmptyDay(accountDayCountRaw, timeZone, days);
+		const receiveDayCount = this.filterEmptyDay(receiveDayCountRaw, timeZone, days);
+		const sendDayCount = this.filterEmptyDay(sendDayCountRaw, timeZone, days);
 
 		const daySendTotal = daySendTotalRaw || 0;
 
 		return {
+			days,
 			numberCount,
 			userDayCount,
+			accountDayCount,
+			userBaseTotal,
 			receiveRatio: {
 				nameRatio
 			},
@@ -99,31 +127,53 @@ const analysisService = {
 				receiveDayCount,
 				sendDayCount
 			},
-			daySendTotal: Number(daySendTotal)
+			// 发件接口按 UTC 日期累计的投递人数，保留给旧版前端
+			daySendTotal: Number(daySendTotal),
+			// 以下为统计窗口（截至昨天的最近 days 天）内的数据
+			today,
+			receiveSummary,
+			sourceRank: {
+				name: senderNameRank.map(item => ({ name: item.name, total: Number(item.total) })),
+				domain: senderDomainRank.map(item => ({ name: item.name, total: Number(item.total) }))
+			},
+			accountRank: accountRank.map(item => ({
+				accountId: Number(item.accountId),
+				email: item.email || '',
+				total: Number(item.total),
+				isTemp: Number(item.isTemp) === 1,
+				isDel: Number(item.isDel) === 1
+			})),
+			hourHeatmap: hourHeatmap.map(item => [Number(item.weekday), Number(item.hour), Number(item.total)])
 		};
 	},
 
-	filterEmptyDay(data, timeZone) {
+	filterEmptyDay(data, timeZone, days = RANGE_DAYS[0]) {
 		const today = toUtc().tz(timeZone).subtract(1, 'day');
-		const previousDays = Array.from({ length: 15 }, (_, i) => {
+		const previousDays = Array.from({ length: days }, (_, i) => {
 			return today.subtract(i, 'day').format('YYYY-MM-DD');
 		}).reverse();
 
-		return  previousDays.map(day => {
-			const index = data.findIndex(item => item.date === day)
-			const total = index > - 1 ? data[index].total : 0
-			return {date: day,total}
-		})
-
+		const totals = new Map(data.map(item => [item.date, Number(item.total)]));
+		return previousDays.map(day => ({ date: day, total: totals.get(day) || 0 }));
 	},
 
+	normalizeDays(days) {
+		const n = Number(days);
+		return RANGE_DAYS.includes(n) ? n : RANGE_DAYS[0];
+	},
+
+	/** 默认天数沿用旧的缓存 key，其余天数追加 `:天数` */
 	echartsCacheKey(params = {}) {
-		return kvConst.ANALYSIS_ECHARTS + encodeURIComponent(params.timeZone || 'UTC');
+		const days = this.normalizeDays(params.days);
+		const key = kvConst.ANALYSIS_ECHARTS + encodeURIComponent(params.timeZone || 'UTC');
+		return days === RANGE_DAYS[0] ? key : `${key}:${days}`;
 	},
 
 	echartsParamsByCacheKey(cacheKey) {
+		const [timeZone, days] = cacheKey.replace(kvConst.ANALYSIS_ECHARTS, '').split(':');
 		return {
-			timeZone: decodeURIComponent(cacheKey.replace(kvConst.ANALYSIS_ECHARTS, ''))
+			timeZone: decodeURIComponent(timeZone),
+			days: this.normalizeDays(days)
 		};
 	},
 
