@@ -1,6 +1,7 @@
 import orm from '../entity/orm';
 import email from '../entity/email';
-import { emailListColumns, emailBriefColumns, EMAIL_LIST_TEXT_LEN } from '../lib/email-list-columns';
+import { emailListColumns, emailBriefColumns } from '../lib/email-list-columns';
+import { summaryColumns, summarize, listText } from './mail-summary';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
 import { and, desc, eq, gt, inArray, notInArray, lt, count, asc, sql, ne, or, like, lte, gte } from 'drizzle-orm';
 import { star } from '../entity/star';
@@ -111,7 +112,10 @@ const emailService = {
 			senderName,
 			senderDomain,
 		});
-		const columns = full ? emailListColumns : emailBriefColumns;
+		const summary = Number(params.summary) === 1;
+		const columns = summary ? summaryColumns : full ? emailListColumns : emailBriefColumns;
+		const latestFromList = summary && !timeSort && !emailId && !text && !startDate && !endDate
+			&& !senderName && !senderDomain && unreadFilter === null;
 
 		const query = orm(c)
 			.select({
@@ -177,7 +181,7 @@ const emailService = {
 					.get();
 			}
 
-			latestEmailQuery = orm(c).select({
+			if (!latestFromList) latestEmailQuery = orm(c).select({
 				emailId: email.emailId,
 				accountId: email.accountId,
 				userId: email.userId,
@@ -198,7 +202,12 @@ const emailService = {
 			isStar: item.starId != null ? 1 : 0
 		}));
 
-		if (full) {
+		if (latestFromList && list.length) {
+			latestEmail = { emailId: list[0].emailId, accountId: list[0].accountId, userId };
+		}
+		if (summary) {
+			summarize(list);
+		} else if (full) {
 			await this.emailAddAtt(c, list);
 		} else {
 			this.applyListText(list);
@@ -219,10 +228,7 @@ const emailService = {
 		return { list, total: totalRow.total, unreadTotal: unreadRow ? unreadRow.total : 0, latestEmail };
 	},
 
-	toListText(item) {
-		const raw = emailUtils.formatText(emailUtils.decodeEntities(item.text)) || emailUtils.htmlToListText(item.content);
-		return raw.replace(/\s+/g, ' ').trim().slice(0, EMAIL_LIST_TEXT_LEN);
-	},
+	toListText: listText,
 
 	applyListText(list) {
 		for (const item of list) {
@@ -474,11 +480,6 @@ const emailService = {
 				eq(email.userId, userId),
 				inArray(email.emailId, emailIdList)))
 			.run();
-	},
-
-	receive(c, params, cidAttList, r2domain) {
-		params.content = this.imgReplace(params.content, cidAttList, r2domain)
-		return orm(c).insert(email).values({ ...params }).returning().get();
 	},
 
 	normalizeAddressList(value) {
@@ -1313,6 +1314,16 @@ const emailService = {
 			.get();
 	},
 
+	async detail(c, emailId, userId) {
+		const row = await orm(c).select(emailListColumns).from(email)
+			.innerJoin(account, eq(account.accountId, email.accountId))
+			.where(and(eq(email.emailId, Number(emailId)), eq(email.userId, userId), eq(account.userId, userId),
+				eq(email.isDel, isDel.NORMAL), eq(account.isDel, isDel.NORMAL))).get();
+		if (!row) throw new BizError(t('translateEmailNotExist'), 404);
+		await this.emailAddAtt(c, [row]);
+		return row;
+	},
+
 	async latest(c, params, userId) {
 		let { emailId, accountId, allReceive } = params;
 		allReceive = Number(allReceive);
@@ -1322,7 +1333,8 @@ const emailService = {
 			allReceive = accountRow.allReceive;
 		}
 
-		const list = await orm(c).select({ ...emailListColumns }).from(email)
+		const summary = Number(params.summary) === 1;
+		const list = await orm(c).select(summary ? summaryColumns : emailListColumns).from(email)
 			.innerJoin(
 				account,
 				eq(account.accountId, email.accountId)
@@ -1336,9 +1348,10 @@ const emailService = {
 					allReceive ? undefined : eq(email.accountId, accountId),
 					eq(email.type, emailConst.type.RECEIVE)
 				))
-			.orderBy(desc(email.emailId))
+			.orderBy(Number(params.forward) === 1 ? asc(email.emailId) : desc(email.emailId))
 			.limit(50);
 
+		if (summary) return summarize(list);
 		await this.emailAddAtt(c, list);
 		for (const item of list) {
 			item.listText = this.toListText(item);
@@ -1500,38 +1513,18 @@ const emailService = {
 
 			const attList = await attService.selectByEmailIds(c, emailIds);
 
-			list.forEach(emailRow => {
-				const atts = attList.filter(attRow => attRow.emailId === emailRow.emailId);
-				emailRow.attList = atts;
-			});
+			const byId = new Map();
+			for (const item of attList) {
+				if (!byId.has(item.emailId)) byId.set(item.emailId, []);
+				byId.get(item.emailId).push(item);
+			}
+			for (const row of list) row.attList = byId.get(row.emailId) || [];
 		}
 
 	},
 
 	async restoreByUserId(c, userId) {
 		await orm(c).update(email).set({ isDel: isDel.NORMAL }).where(eq(email.userId, userId)).run();
-	},
-
-	async completeReceive(c, status, emailId) {
-		return await orm(c).update(email).set({
-			isDel: isDel.NORMAL,
-			status: status
-		}).where(eq(email.emailId, emailId)).returning().get();
-	},
-
-	async completeReceiveAll(c) {
-		// 用 EXISTS 走 status=6 部分索引 + account 主键；避免 IN (SELECT account_id FROM account) 触发全盘扫描
-		await c.env.db.prepare(
-			`UPDATE email
-			 SET status = ${emailConst.status.RECEIVE}
-			 WHERE status = ${emailConst.status.SAVING}
-			   AND EXISTS (SELECT 1 FROM account WHERE account.account_id = email.account_id)`
-		).run();
-		await c.env.db.prepare(
-			`UPDATE email
-			 SET status = ${emailConst.status.NOONE}
-			 WHERE status = ${emailConst.status.SAVING}`
-		).run();
 	},
 
 	async autoClean(c) {

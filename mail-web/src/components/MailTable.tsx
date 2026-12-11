@@ -14,6 +14,7 @@ import {
   getMailboxSquircleTone,
 } from '@/lib/utils'
 import { Checkbox } from '@/components/admin/kit'
+import { WindowedRows } from './workspace/WindowedRows'
 
 export interface MailListFooterProps {
   lang: Lang
@@ -307,14 +308,14 @@ export function MailTable({
             </span>
           </div>
 
-          {group.items.map((item) => {
+          <WindowedRows items={group.items} estimate={50}>{(item) => {
             const selected = item.emailId === selectedId
             const checked = batchIds.has(item.emailId)
             const unread = trackUnread && item.unread === 0
             const { summary, link } = getMailInsight(item)
             const sender = item.name || item.sendEmail
             const subject = item.subject || t('noSubject')
-            const attCount = item.attList?.length ?? 0
+            const attCount = item.attCount ?? item.attList?.length ?? 0
             const starred = Boolean(item.isStar)
             const clock = formatClockTime(item.createTime)
 
@@ -512,7 +513,7 @@ export function MailTable({
                 </div>
               </div>
             )
-          })}
+          }}</WindowedRows>
         </section>
       ))}
 

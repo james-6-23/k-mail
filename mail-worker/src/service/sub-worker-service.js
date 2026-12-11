@@ -1,7 +1,7 @@
 import PostalMime from 'postal-mime';
 import BizError from '../error/biz-error';
 import { t } from '../i18n/i18n';
-import KvConst from '../const/kv-const';
+import { forEachLimit } from '../utils/concurrency';
 import { settingConst } from '../const/entity-const';
 import cryptoUtils from '../utils/crypto-utils';
 import subWorkerStore from '../utils/sub-worker-store';
@@ -22,8 +22,6 @@ const PAGE_SIZE = 20;
 const LOCK_TTL = 3 * 60_000;
 // 打开收件箱触发的同步，距上次不到这么久就跳过
 const LIST_SYNC_INTERVAL = 20_000;
-// 同一封邮件导入失败这么多次后跳过，避免一封坏信卡住后面的邮件
-const MAX_ITEM_FAILURES = 3;
 const MIN_TOKEN_LENGTH = 32;
 
 function executionCtx(c) {
@@ -214,13 +212,14 @@ const subWorkerService = {
 			return { skipped: true, reason: 'receiveClosed' };
 		}
 
-		if (!(await subWorkerStore.tryLock(c, id, LOCK_TTL, minInterval))) {
+		const owner = await subWorkerStore.tryLock(c, id, LOCK_TTL, minInterval);
+		if (!owner) {
 			return { skipped: true };
 		}
 
 		const stats = { imported: 0, rejected: 0, skipped: 0, pending: 0 };
-		const row = await subWorkerStore.get(c, id);
 		try {
+			const row = await subWorkerStore.get(c, id);
 			let cursor = row.cursor;
 			let domains = row.domains;
 			await subWorkerStore.takeDirty(c, id);
@@ -238,10 +237,11 @@ const subWorkerService = {
 
 				const items = (data.items || []).filter(item => Number(item.id) > cursor);
 				for (const item of items) {
-					const outcome = await this.importItem(c, row, domains, item, setting, ctx);
+					if (!Number.isSafeInteger(Number(item.id)) || Number(item.id) <= cursor) throw new Error('Invalid mail cursor');
+					const outcome = await this.importItem(c, row, domains, item, setting, ctx, owner);
 					stats[outcome]++;
 					cursor = Number(item.id);
-					await subWorkerStore.advance(c, id, cursor, outcome === 'imported' ? 1 : 0);
+					if (outcome !== 'imported') await subWorkerStore.advance(c, id, cursor, owner);
 				}
 
 				if (items.length) {
@@ -263,16 +263,16 @@ const subWorkerService = {
 			await subWorkerStore.update(c, id, { lastError: String(e.message || e).slice(0, 300) }).catch(() => {});
 			throw e;
 		} finally {
-			await subWorkerStore.unlock(c, id).catch(() => {});
+			await subWorkerStore.unlock(c, id, owner).catch(() => {});
 		}
 		return stats;
 	},
 
 	/**
-	 * 导入一封：返回 imported（入库）、rejected（被收信规则拒收）、skipped（不属于该子服务器的域名或多次失败）。
+	 * 导入一封：返回 imported（入库）、rejected（被收信规则拒收）、skipped（不属于该子服务器的域名）。
 	 * 入库失败会抛出，进度不前移，下次重试。
 	 */
-	async importItem(c, row, domains, item, setting, ctx) {
+	async importItem(c, row, domains, item, setting, ctx, owner) {
 		const to = String(item.to || '').trim().toLowerCase();
 		const domain = to.split('@').pop();
 		// 只接收子服务器自己域名下的邮件，避免子服务器往主站的其他域名里塞信
@@ -281,25 +281,19 @@ const subWorkerService = {
 			return 'skipped';
 		}
 
-		const failKey = `${KvConst.SUB_WORKER_FAIL}${row.id}:${item.id}`;
 		try {
 			const email = item.raw ? await PostalMime.parse(base64ToBytes(item.raw)) : { attachments: [], ...(item.parsed || {}) };
 			const outcome = await deliverEmail(c.env, ctx, {
 				email,
 				to,
 				envelopeFrom: item.from || '',
-				setting
+				setting,
+				source: { id: row.id, cursor: Number(item.id), owner }
 			});
 			return outcome.rejected ? 'rejected' : 'imported';
 		} catch (e) {
-			const failures = Number(await c.env.kv.get(failKey)) + 1;
-			if (failures >= MAX_ITEM_FAILURES) {
-				console.error(`sub worker ${row.id}: give up mail ${item.id} after ${failures} failures:`, e);
-				await c.env.kv.delete(failKey);
-				return 'skipped';
-			}
-			await c.env.kv.put(failKey, String(failures), { expirationTtl: 86400 });
-			throw e;
+			// 未保存原件时不能前移游标，否则下次累计 ACK 会删除这封邮件。
+			throw new Error(`Mail #${item.id}: ${e.message}`, { cause: e });
 		}
 	},
 
@@ -307,7 +301,8 @@ const subWorkerService = {
 	async syncAll(c, options = {}) {
 		const setting = await settingService.query(c);
 		const rows = setting.subWorkers || [];
-		await Promise.all(rows.map(row => this.syncWorker(c, row.id, options).catch(() => {})));
+		await forEachLimit(rows, 3, row => this.syncWorker(c, row.id, options)
+			.catch(error => console.warn('Sync failed', row.id, error.message)));
 	},
 
 	/** 打开收件箱时顺手拉一次，不阻塞接口返回 */
@@ -324,7 +319,7 @@ const subWorkerService = {
 		if (row.status !== 1) throw new BizError(t('subWorkerDisabled'));
 		const result = await this.syncWorker(c, row.id, { ctx: executionCtx(c), maxPages: 10 });
 		if (result.reason === 'receiveClosed') throw new BizError(t('subWorkerReceiveClosed'));
-		if (result.skipped) throw new BizError(t('subWorkerBusy'));
+		if (result.skipped === true) throw new BizError(t('subWorkerBusy'));
 		return result;
 	},
 

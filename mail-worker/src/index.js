@@ -3,6 +3,7 @@ import { email } from './email/email';
 import userService from './service/user-service';
 import verifyRecordService from './service/verify-record-service';
 import emailService from './service/email-service';
+import { recoverReceived } from './service/receive-service';
 import r2Service from './service/r2-service';
 import oauthService from './service/oauth-service';
 import analysisService from './service/analysis-service';
@@ -65,17 +66,26 @@ export default {
 			return;
 		}
 
-		await verifyRecordService.clearRecord({ env })
-		await userService.resetDaySendCount({ env })
-		await emailService.completeReceiveAll({ env })
-		await emailService.autoClean({ env })
-		await accountService.cleanExpired({ env })
-		await analysisService.refreshEchartsCache({ env })
-		await oauthService.clearNoBindOathUser({ env })
-		await securityRateLimit.cleanup({ env })
-		await mailShareService.cleanup({ env })
-		await translateService.cleanupCache({ env }).catch(e => console.warn('translate cache cleanup skip:', e.message))
-		await codeBackfillService.run({ env }, { limit: 200, maxBatches: 3 }).catch(e => console.warn('code backfill skip:', e.message))
-		await subWorkerService.syncAll({ env }, { ctx, maxPages: 10 }).catch(e => console.warn('sub worker sync skip:', e.message))
+		const jobs = {
+			recover: () => recoverReceived({ env }),
+			verify: () => verifyRecordService.clearRecord({ env }),
+			quota: () => userService.resetDaySendCount({ env }),
+			expiry: () => accountService.cleanExpired({ env }),
+			oauth: () => oauthService.clearNoBindOathUser({ env }),
+			rateLimit: () => securityRateLimit.cleanup({ env }),
+			shares: () => mailShareService.cleanup({ env }),
+			translation: () => translateService.cleanupCache({ env }),
+			sync: () => subWorkerService.syncAll({ env }, { ctx, maxPages: 10 }),
+			clean: () => emailService.autoClean({ env }),
+			analytics: () => analysisService.refreshEchartsCache({ env }),
+			backfill: () => codeBackfillService.run({ env }, { limit: 200, maxBatches: 3 }),
+		};
+		for (const [name, run] of Object.entries(jobs)) {
+			try {
+				await run();
+			} catch (error) {
+				console.error(`Scheduled job ${name} failed`, error);
+			}
+		}
 	},
 };

@@ -670,6 +670,11 @@ export function EmailDetail({
             </div>
 
             {/* 退信、发送失败时直接给出原因 */}
+            {!sent && email.message === 'attachment_upload_failed' && (
+              <p role="alert" className="text-sm text-amber-600">
+                {lang === 'zh' ? '部分或全部附件保存失败，邮件正文已保留。' : 'Some attachments could not be saved. The message body was retained.'}
+              </p>
+            )}
             {sendStatus?.tone === 'danger' && sendFailure && (
               <div className="mt-3 rounded-lg border border-red-500/15 bg-red-500/[0.06] px-3 py-2 text-[12px] leading-relaxed text-red-600 dark:text-red-400">
                 {sendFailure.summaryKey && <div className="font-medium">{t(sendFailure.summaryKey)}</div>}

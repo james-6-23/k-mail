@@ -11,33 +11,41 @@ import domainUtils from '../utils/domain-uitls';
 import settingService from "./setting-service";
 import proxyService from './proxy-service';
 import { ATT_CACHE_CONTROL, isDangerousAttType, isSafeInlineAtt } from '../utils/att-headers';
+import { forEachLimit } from '../utils/concurrency';
 
 const attService = {
 
-	async addAtt(c, attachments) {
-
-		for (let attachment of attachments) {
-
-			let metadate = {
+	async uploadReceived(c, attachments) {
+		const unique = new Map(attachments.map(item => [item.key, item]));
+		const failed = new Set();
+		await forEachLimit([...unique.values()], 3, async attachment => {
+			const metadata = {
 				contentType: isDangerousAttType(attachment.mimeType)
 					? 'application/octet-stream'
 					: attachment.mimeType,
 			}
 
 			if (attachment.contentId) {
-				metadate.cacheControl = ATT_CACHE_CONTROL
-				metadate.contentDisposition = isSafeInlineAtt(attachment.mimeType)
+				metadata.cacheControl = ATT_CACHE_CONTROL
+				metadata.contentDisposition = isSafeInlineAtt(attachment.mimeType)
 					? `inline;filename=${attachment.filename}`
 					: `attachment;filename=${attachment.filename}`
 			} else {
-				metadate.contentDisposition = `attachment;filename=${attachment.filename}`
+				metadata.contentDisposition = `attachment;filename=${attachment.filename}`
 			}
 
-			await r2Service.putObj(c, attachment.key, attachment.content, metadate);
-
-		}
-
-		await orm(c).insert(att).values(attachments).run();
+			const put = () => r2Service.putObj(c, attachment.key, attachment.content, metadata);
+			try {
+				await put();
+			} catch {
+				await new Promise(resolve => setTimeout(resolve, 1100));
+				await put().catch(error => {
+					failed.add(attachment.key);
+					console.error('Attachment storage failed', error);
+				});
+			}
+		});
+		return failed;
 	},
 
 	list(c, params, userId) {
@@ -180,12 +188,12 @@ const attService = {
 
 		await orm(c).insert(att).values(attDataList).run();
 
-		for (let att of attList) {
+		await forEachLimit([...new Map(attList.map(item => [item.key, item])).values()], 3, async att => {
 			await r2Service.putObj(c, att.key, att.buff, {
 				contentType: att.type,
 				contentDisposition: `attachment;filename=${att.filename}`
 			});
-		}
+		});
 
 	},
 

@@ -1,3 +1,5 @@
+import type { ActionLink } from '../../../shared/action-link'
+
 const BASE_URL = import.meta.env.VITE_BASE_URL || '/api'
 
 export interface WebsiteConfig {
@@ -84,6 +86,10 @@ export interface AttachmentItem {
 }
 
 export interface EmailItem {
+  summaryOnly?: boolean
+  listText?: string
+  actionLink?: ActionLink | null
+  attCount?: number
   emailId: number
   sendEmail: string
   name: string
@@ -193,6 +199,8 @@ async function request<T>(
     body?: unknown
     silent?: boolean
     keepalive?: boolean
+    signal?: AbortSignal
+    timeout?: number
   } = {}
 ): Promise<T> {
   const { method = 'GET', params, body, silent = false, keepalive } = options
@@ -218,21 +226,29 @@ async function request<T>(
     headers['Content-Type'] = 'application/json'
   }
 
+  const timeout = options.timeout ? AbortSignal.timeout(options.timeout) : undefined
   const resp = await fetch(url.toString(), {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
     keepalive,
+    signal: timeout && options.signal ? AbortSignal.any([options.signal, timeout]) : timeout || options.signal,
   })
 
+  function expireSession() {
+    if (token && token === localStorage.getItem('token')) {
+      localStorage.removeItem('token')
+      if (!silent) onUnauthorized?.()
+    }
+  }
   if (!resp.ok) {
+    if (resp.status === 401) expireSession()
     throw new ApiError(`HTTP ${resp.status}`, resp.status)
   }
 
   const json = await resp.json()
   if (json.code === 401) {
-    localStorage.removeItem('token')
-    if (!silent && onUnauthorized) onUnauthorized()
+    expireSession()
     throw new ApiError(json.message || 'Unauthorized', 401)
   }
 
@@ -244,7 +260,7 @@ async function request<T>(
 }
 
 export const api = {
-  getWebsiteConfig: () => request<WebsiteConfig>('/setting/websiteConfig'),
+  getWebsiteConfig: () => request<WebsiteConfig>('/setting/websiteConfig', { timeout: 15000 }),
 
   login: (email: string, password: string, token?: string) =>
     request<{ token: string }>('/login', {
@@ -260,11 +276,17 @@ export const api = {
 
   logout: () => request('/logout', { method: 'DELETE', silent: true }),
 
-  getUserInfo: () => request<UserInfo>('/my/loginUserInfo'),
+  getUserInfo: () => request<UserInfo>('/my/loginUserInfo', { timeout: 15000 }),
 
-  getAccounts: (accountId = 0, size = 30, lastSort = 9999999999) =>
-    request<AccountItem[]>('/account/list', {
-      params: { accountId, size, lastSort },
+  getAccounts: (cursor: AccountItem | null, focus: number, signal: AbortSignal) =>
+    request<{
+      list: AccountItem[]
+      more: boolean
+      counts?: { all: number; temp: number }
+      selected?: AccountItem
+    }>('/account/list', {
+      params: { paged: 1, accountId: cursor?.accountId ?? 0, size: cursor ? 200 : 30, lastSort: cursor?.sort, focus },
+      signal, timeout: 20000,
     }),
 
   addAccount: (email: string, ttlMinutes = 0, token?: string) =>
@@ -332,6 +354,7 @@ export const api = {
     }),
 
   getEmails: (params: {
+    signal?: AbortSignal
     accountId: number
     allReceive?: number
     emailId?: number
@@ -352,6 +375,7 @@ export const api = {
       unreadTotal?: number | null
       latestEmail?: { emailId: number } | null
     }>('/email/list', {
+      signal: params.signal, timeout: 30000,
       params: {
         accountId: params.accountId,
         allReceive: params.allReceive ?? 0,
@@ -359,7 +383,7 @@ export const api = {
         timeSort: 0,
         size: params.size ?? 30,
         type: params.type ?? 0,
-        full: 1,
+        summary: 1,
         searchType: params.searchType,
         text: params.text,
         unread: params.unread,
@@ -374,10 +398,13 @@ export const api = {
       params: { accountId, allReceive },
     }),
 
-  getLatestEmails: (emailId: number, accountId: number, allReceive = 0) =>
+  getEmailDetail: (emailId: number, signal: AbortSignal) =>
+    request<EmailItem>('/email/detail', { params: { emailId }, signal, timeout: 30000 }),
+
+  getLatestEmails: (emailId: number, accountId: number, allReceive: number, signal: AbortSignal) =>
     request<EmailItem[]>('/email/latest', {
-      params: { emailId, accountId, allReceive },
-      silent: true,
+      params: { emailId, accountId, allReceive, forward: 1, summary: 1 },
+      signal, timeout: 20000,
     }),
 
   markRead: (emailIds: number[]) =>
@@ -420,9 +447,10 @@ export const api = {
   translateEmail: (emailId: number, lang: string, format: TranslateFormat) =>
     request<TranslateResult>('/email/translate', { method: 'POST', body: { emailId, lang, format } }),
 
-  getStarredEmails: (emailId = 0, size = 30) =>
+  getStarredEmails: (emailId = 0, size = 30, signal?: AbortSignal, text?: string) =>
     request<{ list: EmailItem[]; total: number }>('/star/list', {
-      params: { emailId, size, full: 1 },
+      params: { emailId, size, summary: 1, text },
+      signal, timeout: 30000,
     }),
 
   addStar: (emailId: number) =>

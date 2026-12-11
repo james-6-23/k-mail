@@ -58,6 +58,11 @@ jobs:
       - name: 📦 Install dependencies
         run: pnpm install --frozen-lockfile --filter mail-worker --filter mail-web
 
+      - name: Check frontend types and run unit tests
+        run: |
+          pnpm --filter mail-web run typecheck
+          pnpm --filter mail-worker run test:unit --silent
+
       - name: 📡 Disable wrangler telemetry
         working-directory: ./mail-worker
         run: pnpm wrangler telemetry disable

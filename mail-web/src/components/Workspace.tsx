@@ -1,5 +1,6 @@
 import {
   Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -51,7 +52,9 @@ import {
 } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { updateUiPreferences, useUiPreferences } from '@/lib/preferences'
-import { createRealtimeClient } from '@/lib/ws'
+import { useRealtimeMail } from './workspace/useRealtimeMail'
+import { useMailboxes } from './workspace/useMailboxes'
+import { WindowedRows } from './workspace/WindowedRows'
 import { getMailInsight } from '@/lib/mail-insight'
 import {
   cn,
@@ -77,7 +80,7 @@ import {
   DropdownSubTrigger,
   DropdownTrigger,
 } from '@/components/ui'
-import { EmailDetail } from '@/components/EmailDetail'
+import { MailReader } from './workspace/MailReader'
 import { translateOwnEmail } from '@/lib/translate'
 import { linkSourceOf } from '@/lib/link-guard'
 import { showMailToast } from '@/components/MailToast'
@@ -89,7 +92,6 @@ import {
   MailTable,
 } from '@/components/MailTable'
 import { CreateMailboxModal } from '@/components/Modals'
-import { ComposeModal } from '@/components/ComposeModal'
 import { DraftsPanel } from '@/components/DraftsPanel'
 import { useDrafts, type MailDraft } from '@/lib/drafts'
 import { ShareInboxModal } from '@/components/ShareInboxModal'
@@ -115,6 +117,7 @@ type MailQuickFilter = 'all' | 'unread' | 'code' | 'attachment'
 type MailboxKindFilter = 'all' | 'temp' | 'perm'
 
 const EMAIL_PAGE_SIZE = 30
+const ComposeModal = lazy(() => import('./ComposeModal').then(m => ({ default: m.ComposeModal })))
 // 切换范围后超过这个时长还没拿到数据，才把淡化的旧列表换成加载骨架；快的时候不闪
 const SLOW_LOAD_DELAY_MS = 250
 // 最近看过的若干个范围各缓存第一页，切回去时先显示缓存、后台再刷新
@@ -296,8 +299,6 @@ export function Workspace({
     scope: string
     value: SenderFilterValue
   } | null>(null)
-  const [accounts, setAccounts] = useState<AccountItem[]>([user.account])
-  const [accountsLoaded, setAccountsLoaded] = useState(false)
   const [activeAccountId, setActiveAccountId] = useState<number>(
     initialLocation.box ?? user.account.accountId
   )
@@ -322,7 +323,18 @@ export function Workspace({
   const [emailTotal, setEmailTotal] = useState<number | null>(null)
   const [emailUnreadTotal, setEmailUnreadTotal] = useState<number | null>(null)
   const [freshEmailIds, setFreshEmailIds] = useState<Set<number>>(() => new Set())
+  const [searchInput, setSearchInput] = useState('')
+  const [composing, setComposing] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  useEffect(() => {
+    if (composing) return
+    if (!searchInput.trim()) {
+      setSearchQuery('')
+      return
+    }
+    const timer = window.setTimeout(() => setSearchQuery(searchInput.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [searchInput, composing])
   const [searchFocused, setSearchFocused] = useState(false)
   const [wsConnected, setWsConnected] = useState(false)
   const [generatingRandom, setGeneratingRandom] = useState(false)
@@ -399,6 +411,7 @@ export function Workspace({
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<number>>(() => new Set())
   const latestEmailIdRef = useRef<number>(0)
   const emailRequestRef = useRef(0)
+  const listController = useRef<AbortController | null>(null)
   const listPendingRef = useRef(true)
   listPendingRef.current = listPending
   const listCacheRef = useRef(new Map<string, ListSnapshot>())
@@ -406,10 +419,9 @@ export function Workspace({
   const loadedCacheKeyRef = useRef<string | null>(null)
   const lastScopeIdRef = useRef<string | null>(null)
   const loadingMoreRef = useRef(false)
-  // 删除邮箱先从列表移除，Toast 关闭后才真正调用接口，期间可撤销
-  const pendingAccountDeletesRef = useRef(
-    new Map<number, { acc: AccountItem; index: number }>()
-  )
+  const directory = useMailboxes(user.account, activeAccountId, hasPerm('account:query'),
+    Boolean(mailboxQuery.trim()) || mailboxFilter !== 'all' || mailboxSelecting || composeOpen)
+  const { accounts, setAccounts, accountsLoaded, loadAccounts, pendingAccountDeletesRef, remaining } = directory
   // 删除邮件同理：按每次删除操作记录，撤销时放回原列表
   const pendingEmailDeletesRef = useRef(new Map<number, PendingEmailDelete>())
   const emailDeleteSeqRef = useRef(0)
@@ -440,7 +452,7 @@ export function Workspace({
     if (quickFilter === 'unread') return emails.filter((e) => e.unread === 0)
     if (quickFilter === 'code') return emails.filter((e) => Boolean(e.code))
     if (quickFilter === 'attachment') {
-      return emails.filter((e) => Boolean(e.attList && e.attList.length > 0))
+      return emails.filter((e) => (e.attCount ?? e.attList?.length ?? 0) > 0)
     }
     return emails
   }, [emails, quickFilter])
@@ -470,8 +482,10 @@ export function Workspace({
     for (const a of accounts) {
       if (a.expireTime) temp++
     }
-    return { all: accounts.length, temp, perm: accounts.length - temp }
-  }, [accounts])
+    const all = accounts.length + remaining.all
+    temp += remaining.temp
+    return { all, temp, perm: all - temp }
+  }, [accounts, remaining])
 
   const filteredAccounts = useMemo(() => {
     const base =
@@ -590,38 +604,6 @@ export function Workspace({
     return () => window.clearInterval(id)
   }, [])
 
-  const loadAccounts = useCallback(async () => {
-    if (!hasPerm('account:query')) {
-      setAccountsLoaded(true)
-      return
-    }
-    try {
-      const all: AccountItem[] = []
-      let cursorId = 0
-      let cursorSort = 9999999999
-      for (let page = 0; page < 100; page++) {
-        const list = await api.getAccounts(cursorId, 30, cursorSort)
-        if (!list || list.length === 0) break
-        all.push(...list)
-        if (list.length < 30) break
-        const last = list[list.length - 1]
-        cursorId = last.accountId
-        cursorSort = last.sort
-      }
-      const pending = pendingAccountDeletesRef.current
-      const visible = pending.size > 0 ? all.filter((a) => !pending.has(a.accountId)) : all
-      if (visible.length > 0) setAccounts(visible)
-    } catch {
-      /* keep default account */
-    } finally {
-      setAccountsLoaded(true)
-    }
-  }, [hasPerm])
-
-  useEffect(() => {
-    void loadAccounts()
-  }, [loadAccounts])
-
   // 列表范围对应的键（不含搜索词），用于缓存和统计待删除邮件
   const scopeMatchKey =
     tab === 'all'
@@ -669,9 +651,9 @@ export function Workspace({
   )
 
   const fetchEmailPage = useCallback(
-    async (cursor: number) => {
+    async (cursor: number, signal?: AbortSignal) => {
       if (tab === 'starred') {
-        const res = await api.getStarredEmails(cursor, EMAIL_PAGE_SIZE)
+        const res = await api.getStarredEmails(cursor, EMAIL_PAGE_SIZE, signal, searchQuery || undefined)
         const list = res.list || []
         return stripPendingDeletes({
           list,
@@ -682,6 +664,7 @@ export function Workspace({
         })
       }
       const res = await api.getEmails({
+        signal,
         accountId: tab === 'all' ? user.account.accountId : activeAccount.accountId,
         allReceive: tab === 'all' ? 1 : activeAccount.allReceive || 0,
         emailId: cursor,
@@ -763,9 +746,12 @@ export function Workspace({
   const loadEmails = useCallback(
     async (opts?: { silent?: boolean }) => {
       const requestId = ++emailRequestRef.current
+      listController.current?.abort()
+      const controller = new AbortController()
+      listController.current = controller
       if (!opts?.silent) setLoadingEmails(true)
       try {
-        const page = await fetchEmailPage(0)
+        const page = await fetchEmailPage(0, controller.signal)
         if (requestId !== emailRequestRef.current) return
         setEmails(page.list)
         setEmailTotal(page.total)
@@ -813,7 +799,7 @@ export function Workspace({
     loadingMoreRef.current = true
     setLoadingMore(true)
     try {
-      const page = await fetchEmailPage(emails[emails.length - 1].emailId)
+      const page = await fetchEmailPage(emails[emails.length - 1].emailId, listController.current?.signal)
       if (requestId !== emailRequestRef.current) return
       setEmails((prev) => {
         const known = new Set(prev.map((m) => m.emailId))
@@ -865,6 +851,11 @@ export function Workspace({
     return () => window.clearTimeout(timer)
   }, [listPending])
 
+  useEffect(() => () => {
+    emailRequestRef.current++
+    listController.current?.abort()
+  }, [listId])
+
   // 范围、搜索词变化时重新加载。切换范围不清空列表：
   // 看过的范围先用缓存即时显示再静默刷新；没看过的保留旧内容并淡化，新数据到达后一次性替换
   useEffect(() => {
@@ -872,6 +863,7 @@ export function Workspace({
     // 草稿箱是本地数据，不请求邮件列表
     if (tab === 'drafts') {
       setListPending(false)
+      setLoadingEmails(false)
       return
     }
     if (restoringAccount) return
@@ -934,93 +926,41 @@ export function Workspace({
     }
   }, [emails, emailTotal, emailUnreadTotal, hasMoreEmails, listCacheKey, listPending])
 
-  // 实时推送要用到的当前范围。放在 ref 里，切换邮箱 / 标签页时不必断开重连 WebSocket
-  const liveScope = {
-    key: `${tab}:${activeAccount.accountId}`,
+  const freshTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(freshTimer.current), [])
+  const liveScopeRef = useRealtimeMail(Number(config.autoRefresh) !== 1, {
+    key: listId,
     unified: tab === 'all' || Boolean(activeAccount.allReceive),
     accountId: tab === 'all' ? user.account.accountId : activeAccount.accountId,
     mergeIntoList: tab === 'inbox' || tab === 'all',
-    // 按发件人筛选时新邮件不一定属于当前列表，交给服务端重新筛一次
-    filtered: senderFilter !== null,
-    lang,
+    filtered: searchActive || serverUnreadOnly,
+    ready: !loadingEmails && !listPending,
+    generation: emailRequestRef.current,
+    cursor: latestEmailIdRef,
+    notify: item => showMailToast(item, lang, mail => markEmailReadRef.current(mail)),
+    merge: latest => {
+      const known = new Set(emailsRef.current.map(m => m.emailId))
+      for (const pending of pendingEmailDeletesRef.current.values()) {
+        for (const item of pending.items) known.add(item.emailId)
+      }
+      const fresh = latest.filter(item => {
+        if (known.has(item.emailId)) return false
+        known.add(item.emailId)
+        return true
+      })
+      if (!fresh.length) return
+      const unread = fresh.filter(item => item.unread === 0).length
+      setEmails(prev => [...fresh, ...prev])
+      setEmailTotal(prev => prev === null ? null : prev + fresh.length)
+      setEmailUnreadTotal(prev => prev === null ? null : prev + unread)
+      setFreshEmailIds(new Set(fresh.map(m => m.emailId)))
+      window.clearTimeout(freshTimer.current)
+      freshTimer.current = window.setTimeout(() => setFreshEmailIds(new Set()), 2600)
+    },
     reload: () => {
       if (tab !== 'drafts') void loadEmails({ silent: true })
     },
-  }
-  const liveScopeRef = useRef(liveScope)
-  liveScopeRef.current = liveScope
-
-  // WebSocket 实时新邮件推送
-  useEffect(() => {
-    const client = createRealtimeClient()
-    let pullTimer: number | null = null
-    let freshTimer: number | null = null
-
-    client.start({
-      enabled: Number(config.autoRefresh) !== 1,
-      onStatusChange: setWsConnected,
-      onMail: (event) => {
-        const current = liveScopeRef.current
-        if (
-          !current.unified &&
-          event.accountId != null &&
-          Number(event.accountId) !== Number(current.accountId)
-        ) {
-          return
-        }
-        if (pullTimer) window.clearTimeout(pullTimer)
-        pullTimer = window.setTimeout(async () => {
-          const scope = liveScopeRef.current
-          try {
-            const latest = await api.getLatestEmails(
-              latestEmailIdRef.current,
-              scope.accountId,
-              scope.unified ? 1 : 0
-            )
-            // 请求期间用户已切到别的邮箱 / 标签页，这批结果不属于当前列表
-            if (liveScopeRef.current.key !== scope.key) return
-            if (!latest || latest.length === 0) {
-              scope.reload()
-              return
-            }
-            latestEmailIdRef.current = Math.max(
-              latestEmailIdRef.current,
-              ...latest.map((m) => m.emailId)
-            )
-            showMailToast(latest[0], scope.lang, (mail) => markEmailReadRef.current(mail))
-
-            // 星标 / 已发送列表不混入新来信，只提醒
-            if (scope.filtered) {
-              scope.reload()
-              return
-            }
-            if (!scope.mergeIntoList) return
-            const freshUnread = latest.filter((m) => m.unread === 0).length
-            setEmails((prev) => {
-              const known = new Set(prev.map((m) => m.emailId))
-              const fresh = latest.filter((m) => !known.has(m.emailId))
-              return fresh.length === 0 ? prev : [...fresh, ...prev]
-            })
-            setEmailTotal((prev) => (prev === null ? prev : prev + latest.length))
-            if (freshUnread > 0) {
-              setEmailUnreadTotal((prev) => (prev === null ? prev : prev + freshUnread))
-            }
-            setFreshEmailIds(new Set(latest.map((m) => m.emailId)))
-            if (freshTimer) window.clearTimeout(freshTimer)
-            freshTimer = window.setTimeout(() => setFreshEmailIds(new Set()), 2600)
-          } catch {
-            if (liveScopeRef.current.key === scope.key) scope.reload()
-          }
-        }, 180)
-      },
-    })
-
-    return () => {
-      if (pullTimer) window.clearTimeout(pullTimer)
-      if (freshTimer) window.clearTimeout(freshTimer)
-      client.stop()
-    }
-  }, [config.autoRefresh])
+  }, setWsConnected)
 
   // 打开邮件、复制验证码都算已读；以列表里的最新状态为准，避免重复扣减未读数
   const markEmailRead = useCallback(
@@ -1711,8 +1651,8 @@ export function Workspace({
             </span>
             <span className="inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-full border border-black/[0.05] bg-white/65 px-1.5 font-mono text-[10.5px] font-semibold tabular-nums text-fg-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.8)] dark:border-white/[0.08] dark:bg-white/[0.08] dark:shadow-none">
               {mailboxQuery.trim() || mailboxFilter !== 'all'
-                ? `${filteredAccounts.length}/${accounts.length}`
-                : accounts.length}
+                ? `${filteredAccounts.length}/${mailboxCounts.all}`
+                : mailboxCounts.all}
             </span>
           </div>
 
@@ -1882,7 +1822,7 @@ export function Workspace({
             <div className="mt-1.5 flex flex-wrap items-center gap-1">
               <button
                 type="button"
-                disabled={selectableIds.length === 0}
+                disabled={selectableIds.length === 0 || directory.more}
                 onClick={() =>
                   setSelectedAccountIds((prev) => {
                     const next = new Set(prev)
@@ -1984,24 +1924,24 @@ export function Workspace({
                       {t('allMail')}
                     </span>
                     <span className="shrink-0 rounded-md bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-medium leading-3.5 tabular-nums text-accent-ink">
-                      {accounts.length}
+                      {mailboxCounts.all}
                     </span>
                   </div>
                   <div className="mt-0.5 truncate text-[11px] leading-4 text-fg-3">
-                    {accounts.length} {t('mailboxUnit')} · {t('newestFirst')}
+                    {mailboxCounts.all} {t('mailboxUnit')} · {t('newestFirst')}
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {filteredAccounts.length === 0 && (
+          {filteredAccounts.length === 0 && !directory.more && (
             <div className="px-3 py-7 text-center text-xs text-fg-3">
               {t('noMailboxMatch')}
             </div>
           )}
 
-          {filteredAccounts.map(({ acc, hits }, idx) => {
+          <WindowedRows items={filteredAccounts} estimate={58} gap="space-y-1">{({ acc, hits }, idx) => {
             const isCurrent =
               view === 'mail' && tab !== 'all' && acc.accountId === activeAccount.accountId
             const isPrimary = isPrimaryAccount(acc)
@@ -2294,7 +2234,15 @@ export function Workspace({
                 )}
               </div>
             )
-          })}
+          }}</WindowedRows>
+          {directory.failed ? (
+            <button className="rc-pill-btn px-3 py-2 text-xs" onClick={() => void directory.retry()}>
+              {lang === 'zh' ? '邮箱加载失败，重试' : 'Retry loading mailboxes'}
+            </button>
+          ) : directory.more && (
+            <MailListFooter lang={lang} shown={accounts.length} total={mailboxCounts.all}
+              hasMore loading={directory.busy} onLoadMore={() => void loadAccounts(true)} />
+          )}
         </div>
       </div>
     )
@@ -2584,12 +2532,11 @@ export function Workspace({
   ) : (
     <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
       <div key={listEpoch} className="space-y-1.5">
-        <AnimatePresence initial={false}>
-          {filteredEmails.map((item) => {
+          <WindowedRows items={filteredEmails} estimate={98} gap="space-y-1.5">{(item) => {
             const selected = item.emailId === selectedEmailId
             const unread = item.unread === 0 && inboxLike
             const { summary, link } = getMailInsight(item)
-            const attCount = item.attList?.length ?? 0
+            const attCount = item.attCount ?? item.attList?.length ?? 0
             const batchChecked = batchIds.has(item.emailId)
             // 已发送邮件显示收件人，而不是自己
             const sentTo = isSentEmail(item) ? parseAddressList(item.recipient) : null
@@ -2600,8 +2547,8 @@ export function Workspace({
               <motion.div
                 key={item.emailId}
                 data-email-id={item.emailId}
-                layout="position"
-                initial={{ opacity: 0, y: -4 }}
+                layout={filteredEmails.length <= 60 ? 'position' : false}
+                initial={freshEmailIds.has(item.emailId) ? { opacity: 0, y: -4 } : false}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, height: 0 }}
                 transition={{ duration: 0.16 }}
@@ -2788,8 +2735,7 @@ export function Workspace({
                 </div>
               </motion.div>
             )
-          })}
-        </AnimatePresence>
+          }}</WindowedRows>
       </div>
       {emailListFooter}
     </div>
@@ -2904,7 +2850,7 @@ export function Workspace({
                         ) : (
                           <PanelLeftOpen className="h-3.5 w-3.5" />
                         )}
-                        <span className="font-mono text-[11px]">{accounts.length}</span>
+                         <span className="font-mono text-[11px]">{mailboxCounts.all}</span>
                       </button>
 
                       {/* 全部收件范围标识 / 当前邮箱一键复制胶囊 */}
@@ -2915,7 +2861,7 @@ export function Workspace({
                             <span>{t('allMail')}</span>
                           </span>
                           <span className="hidden truncate text-[11.5px] text-fg-3 sm:inline">
-                            {accounts.length} {t('mailboxUnit')} · {t('newestFirst')}
+                            {mailboxCounts.all} {t('mailboxUnit')} · {t('newestFirst')}
                           </span>
                         </div>
                       ) : (
@@ -3084,23 +3030,25 @@ export function Workspace({
                         />
                         <input
                           ref={searchInputRef}
-                          value={searchQuery}
-                          onChange={(e) => setSearchQuery(e.target.value)}
+                          value={searchInput}
+                          onChange={(e) => setSearchInput(e.target.value)}
+                          onCompositionStart={() => setComposing(true)}
+                          onCompositionEnd={() => setComposing(false)}
                           onFocus={() => setSearchFocused(true)}
                           onBlur={() => setSearchFocused(false)}
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') {
-                              if (searchQuery) setSearchQuery('')
+                              if (searchInput) setSearchInput('')
                               else searchInputRef.current?.blur()
                             }
                           }}
                           placeholder={t('searchPlaceholder')}
                           className="rc-search-input h-[30px] rounded-full pl-8 pr-7 text-[12px]"
                         />
-                        {searchQuery && (
+                        {searchInput && (
                           <button
                             type="button"
-                            onClick={() => setSearchQuery('')}
+                            onClick={() => setSearchInput('')}
                             className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-fg-3 hover:text-fg cursor-pointer"
                           >
                             <X className="h-3 w-3" />
@@ -3298,7 +3246,7 @@ export function Workspace({
                         drafts={drafts}
                         userId={user.userId}
                         lang={lang}
-                        searchQuery={searchQuery}
+                        searchQuery={searchInput}
                         onOpen={(d) => openCompose(d)}
                         onCompose={() => openCompose()}
                       />
@@ -3331,7 +3279,7 @@ export function Workspace({
                                 }}
                                 className="rc-frosted-popover absolute inset-y-0 right-0 z-30 flex w-full max-w-2xl flex-col overflow-hidden border-l border-line-strong"
                               >
-                                <EmailDetail
+                                <MailReader
                                   email={selectedEmail}
                                   lang={lang}
                                   canDelete={canDeleteEmail}
@@ -3386,7 +3334,7 @@ export function Workspace({
                             !selectedEmail && 'hidden lg:flex'
                           )}
                         >
-                          <EmailDetail
+                          <MailReader
                             email={selectedEmail}
                             lang={lang}
                             canDelete={canDeleteEmail}
@@ -3506,6 +3454,17 @@ export function Workspace({
         lang={lang}
       />
 
+      {composeOpen && (directory.more || !accountsLoaded) && (
+        <div className="fixed inset-0 z-50 grid place-content-center gap-2 bg-black/20">
+          {directory.failed && <button className="rc-pill-btn bg-surface px-4 py-2" onClick={() => void directory.retry()}>
+            {lang === 'zh' ? '加载失败，重试' : 'Loading failed · Retry'}
+          </button>}
+          <button className="rc-pill-btn bg-surface px-4 py-2" onClick={() => setComposeOpen(false)}>
+            {directory.failed ? (lang === 'zh' ? '取消' : 'Cancel') : (lang === 'zh' ? '正在加载邮箱，点击取消' : 'Loading mailboxes · Cancel')}
+          </button>
+        </div>
+      )}
+      {composeOpen && !directory.more && accountsLoaded && <Suspense fallback={<LoadingBlock />}>
       <ComposeModal
         open={composeOpen}
         onOpenChange={setComposeOpen}
@@ -3543,6 +3502,7 @@ export function Workspace({
           setMobileMenuOpen(false)
         }}
       />
+      </Suspense>}
 
       {addVerify.dialog}
     </div>

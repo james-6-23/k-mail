@@ -6,6 +6,7 @@ export interface RealtimeOptions {
   enabled: boolean
   onMail: (event: { accountId?: number; emailId?: number }) => void
   onStatusChange?: (connected: boolean) => void
+  onResume?: () => void
 }
 
 export function createRealtimeClient() {
@@ -14,6 +15,7 @@ export function createRealtimeClient() {
   let reconnectTimer: number | null = null
   let attempt = 0
   let stopped = true
+  let opened = false
   let opts: RealtimeOptions | null = null
 
   function getWsUrl() {
@@ -49,30 +51,39 @@ export function createRealtimeClient() {
       socket = ws
 
       ws.onopen = () => {
+        if (socket !== ws || stopped) return
+        const resume = opened || attempt > 0
+        opened = true
         attempt = 0
         opts?.onStatusChange?.(true)
+        if (resume) opts?.onResume?.()
+        let lastSeen = Date.now()
+        ws.onmessage = (e) => {
+          lastSeen = Date.now()
+          if (e.data === 'pong') return
+          try {
+            opts?.onMail(JSON.parse(e.data))
+          } catch {
+            opts?.onMail({})
+          }
+        }
         heartbeatTimer = window.setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
+            if (Date.now() - lastSeen > HEARTBEAT_MS * 2.5) {
+              ws.close()
+              return
+            }
             ws.send('ping')
           }
         }, HEARTBEAT_MS)
       }
 
-      ws.onmessage = (e) => {
-        if (e.data === 'pong') return
-        try {
-          const parsed = JSON.parse(e.data)
-          opts?.onMail(parsed)
-        } catch {
-          opts?.onMail({})
-        }
-      }
-
       ws.onclose = (e) => {
+        if (socket !== ws) return
         clearTimers()
         opts?.onStatusChange?.(false)
         if (stopped || e.code === CLOSE_UNAUTHORIZED) return
-        const delay = Math.min(1000 * Math.pow(2, attempt), RECONNECT_MAX_MS)
+        const delay = Math.min(1000 * Math.pow(2, attempt) + Math.random() * 500, RECONNECT_MAX_MS)
         attempt += 1
         reconnectTimer = window.setTimeout(connect, delay)
       }
@@ -85,15 +96,26 @@ export function createRealtimeClient() {
     }
   }
 
+  function resume() {
+    if (stopped || document.hidden) return
+    if (socket?.readyState === WebSocket.OPEN) opts?.onResume?.()
+    else connect()
+  }
+
   return {
     start(nextOpts: RealtimeOptions) {
       opts = nextOpts
       stopped = false
       attempt = 0
+      opened = false
+      window.addEventListener('online', resume)
+      document.addEventListener('visibilitychange', resume)
       connect()
     },
     stop() {
       stopped = true
+      window.removeEventListener('online', resume)
+      document.removeEventListener('visibilitychange', resume)
       clearTimers()
       if (socket) {
         socket.close()

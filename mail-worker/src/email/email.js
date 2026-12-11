@@ -2,7 +2,7 @@ import PostalMime from 'postal-mime';
 import emailService from '../service/email-service';
 import accountService from '../service/account-service';
 import settingService from '../service/setting-service';
-import attService from '../service/att-service';
+import { saveReceived } from '../service/receive-service';
 import constant from '../const/constant';
 import fileUtils from '../utils/file-utils';
 import { emailConst, isDel, settingConst } from '../const/entity-const';
@@ -54,7 +54,7 @@ export async function email(message, env, ctx) {
  * 被规则拒收时返回 { rejected: 原因 }，不入库；入库成功返回 { emailRow }。
  * forward 只有直接收到的邮件才有（Cloudflare 的 message.forward），子服务器拉回来的邮件不支持转发到其他邮箱。
  */
-export async function deliverEmail(env, ctx, { email, to, envelopeFrom = '', forward = null, setting = null }) {
+export async function deliverEmail(env, ctx, { email, to, envelopeFrom = '', forward = null, setting = null, source = null }) {
 
 	const {
 		tgChatId,
@@ -149,8 +149,9 @@ export async function deliverEmail(env, ctx, { email, to, envelopeFrom = '', for
 		messageId: email.messageId,
 		userId: account ? account.userId : 0,
 		accountId: account ? account.accountId : 0,
-		isDel: isDel.DELETE,
-		status: emailConst.status.SAVING
+		isDel: isDel.NORMAL,
+		type: emailConst.type.RECEIVE,
+		status: account ? emailConst.status.RECEIVE : emailConst.status.NOONE
 	};
 
 	const attachments = [];
@@ -166,23 +167,8 @@ export async function deliverEmail(env, ctx, { email, to, envelopeFrom = '', for
 		}
 	}
 
-	let emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
-
-	attachments.forEach(attachment => {
-		attachment.emailId = emailRow.emailId;
-		attachment.userId = emailRow.userId;
-		attachment.accountId = emailRow.accountId;
-	});
-
-	try {
-		if (attachments.length > 0) {
-			await attService.addAtt({ env }, attachments);
-		}
-	} catch (e) {
-		console.error(e);
-	}
-
-	emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
+	params.content = emailService.imgReplace(params.content, cidAttachments, r2Domain);
+	const emailRow = await saveReceived(env, params, attachments, source);
 
 	// 有账号才推个人收件箱；无人收件（无 account / userId=0）只推全部邮件。
 	notifyMailWs(env, ctx, emailRow);

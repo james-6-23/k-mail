@@ -1,7 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import emailService from '../src/service/email-service';
 import { dbInit } from '../src/init/init';
+import { recoverReceived, saveReceived } from '../src/service/receive-service';
+import accountService from '../src/service/account-service';
+import starService from '../src/service/star-service';
+import attService from '../src/service/att-service';
+import subWorkerStore from '../src/utils/sub-worker-store';
 
 function createFakeD1(db) {
 	const prepare = (sql, args = []) => {
@@ -16,13 +21,23 @@ function createFakeD1(db) {
 			},
 			first: async () => db.prepare(sql).get(...args) ?? null,
 			run: async () => ({ meta: db.prepare(sql).run(...args), success: true }),
-			_exec: () => db.prepare(sql).run(...args),
+			_exec: () => db.prepare(sql).all(...args),
 		};
 		return stmt;
 	};
 	return {
 		prepare,
-		batch: async (statements) => statements.map((s) => ({ meta: s._exec(), success: true })),
+		batch: async statements => {
+			db.exec('BEGIN');
+			try {
+				const rows = statements.map(s => ({ results: s._exec(), success: true }));
+				db.exec('COMMIT');
+				return rows;
+			} catch (e) {
+				db.exec('ROLLBACK');
+				throw e;
+			}
+		},
 	};
 }
 
@@ -129,7 +144,87 @@ beforeEach(async () => {
 	insertEmail.run(17, 1, 'sent-mail', 1, 0, 0);
 });
 
-afterEach(() => db.close());
+afterEach(() => {
+	vi.restoreAllMocks();
+	db.close();
+});
+
+describe('mailbox paging, summary and delivery', () => {
+	it('keeps the legacy array and restores a mailbox outside the first page only for its owner', async () => {
+		db.exec("INSERT INTO account (account_id, email, user_id) VALUES (4, 'private@example.com', 2)");
+		expect((await accountService.list(c, { size: 30 }, 1)).map(a => a.accountId)).toEqual([1, 2]);
+		const page = await accountService.list(c, { paged: 1, size: 1, focus: 2 }, 1);
+		expect(page).toMatchObject({ more: true, counts: { all: 2, temp: 0 }, selected: { accountId: 2 } });
+		expect((await accountService.list(c, { paged: 1, size: 1, focus: 4 }, 1)).selected).toBeFalsy();
+		const next = await accountService.list(c, { paged: 1, size: 1, accountId: 1, lastSort: 0 }, 1);
+		expect(next).toMatchObject({ more: false, list: [{ accountId: 2 }] });
+	});
+
+	it('omits bodies and attachment keys in summaries, retaining links, stars and attachment counts', async () => {
+		const html = '<a href="https://test.com/verify?id=123">Verify email</a>';
+		db.prepare('UPDATE email SET content = ? WHERE email_id = 10').run(html);
+		db.exec(`INSERT INTO attachments(user_id, email_id, account_id, key) VALUES (1, 10, 1, 'key');
+			INSERT INTO star(user_id, email_id) VALUES (1, 10)`);
+		const page = await emailService.list(c, { accountId: 1, size: 1, summary: 1 }, 1);
+		const starred = await starService.list(c, { size: 10, summary: 1 }, 1);
+		for (const row of [page.list[0], starred.list[0]]) {
+			expect(row).toMatchObject({ isStar: 1, accountId: 1, attCount: 1, listText: 'Verify email', actionLink: { kind: 'verify' } });
+			expect(row).not.toHaveProperty('content');
+			expect(row).not.toHaveProperty('text');
+			expect(row).not.toHaveProperty('attList');
+		}
+		expect(page.latestEmail.emailId).toBe(10);
+		expect(await emailService.detail(c, 10, 1)).toMatchObject({ content: html, attList: [{ key: 'key' }] });
+		await expect(emailService.detail(c, 10, 2)).rejects.toThrow();
+		await expect(emailService.detail(c, 15, 1)).rejects.toThrow();
+		await expect(emailService.detail(c, 16, 1)).rejects.toThrow();
+	});
+
+	it('drains more than 50 new emails in order without skipping any; legacy latest remains descending', async () => {
+		for (let i = 0; i < 65; i++) db.exec('INSERT INTO email(user_id, account_id) VALUES (1,1)');
+		const params = { accountId: 1, allReceive: 0, emailId: 17 };
+		expect((await emailService.latest(c, params, 1))[0].emailId).toBe(82);
+		const first = await emailService.latest(c, { ...params, forward: 1, summary: 1 }, 1);
+		const second = await emailService.latest(c, { ...params, forward: 1, summary: 1, emailId: first.at(-1).emailId }, 1);
+		expect([...first, ...second].map(m => m.emailId)).toEqual(Array.from({ length: 65 }, (_, i) => 18 + i));
+	});
+
+	it('recovers interrupted deliveries without resurrecting deletions or touching recent writes', async () => {
+		db.exec(`UPDATE email SET is_del = 1, status = 6 WHERE email_id IN (1,2);
+			UPDATE email SET create_time = datetime('now', '-1 hour') WHERE email_id = 1`);
+		await recoverReceived(c);
+		expect(db.prepare('SELECT status, is_del FROM email WHERE email_id IN (1,2,15) ORDER BY email_id').all())
+			.toEqual([{ status: 0, is_del: 0 }, { status: 6, is_del: 1 }, { status: 0, is_del: 1 }]);
+	});
+
+	it('commits attachments, message and sub-worker progress once and rolls back a bad batch', async () => {
+		await subWorkerStore.ensure(c);
+		db.exec("INSERT INTO sub_worker (id, url, api_token, last_sync_at, created_at) VALUES (1, 'example', 'test', 10, 1)");
+		const params = { accountId: 1, userId: 1, content: 'body' };
+		const source = { id: 1, cursor: 7, owner: 10 };
+		vi.spyOn(attService, 'uploadReceived').mockResolvedValue(new Set());
+		await expect(saveReceived(c.env, params, [{ key: null }], source)).rejects.toThrow();
+		expect((await subWorkerStore.get(c, 1)).cursor).toBe(0);
+		const saved = await saveReceived(c.env, params, Array.from({ length: 7 }, (_, i) => ({ key: `file-${i}` })), source);
+		expect((await emailService.detail(c, saved.emailId, 1)).attList).toHaveLength(7);
+		await expect(saveReceived(c.env, params, [], source)).rejects.toThrow();
+		await expect(saveReceived(c.env, params, [], { ...source, owner: 9, cursor: 8 })).rejects.toThrow();
+		expect(await subWorkerStore.get(c, 1)).toMatchObject({ cursor: 7, syncedTotal: 1 });
+		expect(db.prepare("SELECT COUNT(*) AS n FROM email WHERE content = 'body'").get().n).toBe(1);
+	});
+
+	it('keeps good attachments on direct delivery but leaves the source copy pending on sync failure', async () => {
+		const attachments = [{ key: 'ok' }, { key: 'missing' }];
+		const params = { accountId: 1, userId: 1, content: 'partial' };
+		vi.spyOn(attService, 'uploadReceived').mockResolvedValue(new Set(['missing']));
+		await expect(saveReceived(c.env, params, attachments, { id: 1, owner: 1, cursor: 1 })).rejects.toThrow('Attachment');
+		const saved = await saveReceived(c.env, params, attachments);
+		expect(await emailService.detail(c, saved.emailId, 1)).toMatchObject({
+			message: 'attachment_upload_failed', content: 'partial', attList: [{ key: 'ok' }]
+		});
+		expect(db.prepare("SELECT COUNT(*) AS n FROM email WHERE content = 'partial'").get().n).toBe(1);
+	});
+});
 
 describe('emailService.list unread total & unread filter', () => {
 	it('returns full unreadTotal across all pages for unified inbox even when page 1 only has part of them', async () => {

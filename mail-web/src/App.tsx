@@ -1,16 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Toaster } from 'sonner'
-import { api, setUnauthorizedHandler, type UserInfo, type WebsiteConfig } from '@/lib/api'
+import { api, ApiError, setUnauthorizedHandler, type UserInfo, type WebsiteConfig } from '@/lib/api'
 import { type Lang } from '@/lib/i18n'
 import { ThemeProvider, useTheme } from '@/lib/theme'
 import { LoginScreen } from '@/components/LoginScreen'
-import { Workspace } from '@/components/Workspace'
-import { SharedInboxPage } from '@/components/SharedInboxPage'
 import { SiteNoticeHost, showSiteNotice } from '@/components/auth/SiteNotice'
 import { discardOAuthCallback } from '@/components/auth/oauth'
 import { MAIL_TOASTER_ID } from '@/lib/toast'
 import { LinkConfirmHost } from '@/components/LinkConfirm'
+
+const Workspace = lazy(() => import('@/components/Workspace').then(m => ({ default: m.Workspace })))
+const SharedInboxPage = lazy(() => import('@/components/SharedInboxPage').then(m => ({ default: m.SharedInboxPage })))
+
+function Spinner() {
+  return <div className="app-frame flex h-full w-full items-center justify-center">
+    <Loader2 className="h-6 w-6 animate-spin text-accent" />
+  </div>
+}
 
 function useLang() {
   const [lang, setLangState] = useState<Lang>(() => {
@@ -32,13 +39,18 @@ function AppShell() {
   const [lang, handleChangeLang] = useLang()
 
   const [booting, setBooting] = useState(true)
+  const [bootFailed, setBootFailed] = useState(false)
+  const bootId = useRef(0)
   const [config, setConfig] = useState<WebsiteConfig | null>(null)
   const [user, setUser] = useState<UserInfo | null>(null)
 
   const bootstrap = useCallback(async () => {
+    const id = ++bootId.current
     setBooting(true)
+    setBootFailed(false)
     try {
       const cfg = await api.getWebsiteConfig()
+      if (id !== bootId.current) return
       setConfig(cfg)
       document.title = cfg.title || 'K-Mail'
 
@@ -46,18 +58,20 @@ function AppShell() {
       if (token) {
         try {
           const info = await api.getUserInfo()
-          setUser(info)
-        } catch {
-          localStorage.removeItem('token')
+          if (id === bootId.current && token === localStorage.getItem('token')) setUser(info)
+        } catch (error) {
+          if (id !== bootId.current) return
+          if (!(error instanceof ApiError && error.code === 401)) throw error
           setUser(null)
         }
       } else {
         setUser(null)
       }
     } catch (err) {
+      if (id === bootId.current) setBootFailed(true)
       console.error('Bootstrap failed:', err)
     } finally {
-      setBooting(false)
+      if (id === bootId.current) setBooting(false)
     }
   }, [])
 
@@ -127,10 +141,13 @@ function AppShell() {
       <SiteNoticeHost lang={lang} />
       <LinkConfirmHost lang={lang} />
 
-      {booting || !config ? (
-        <div className="app-frame flex h-full w-full items-center justify-center">
-          <Loader2 className="h-6 w-6 animate-spin text-accent" />
+      {bootFailed ? (
+        <div className="app-frame flex h-full flex-col items-center justify-center gap-4 text-fg">
+          <p role="alert">{lang === 'zh' ? '暂时无法连接邮箱服务，请检查网络后重试。' : 'Unable to connect. Check your connection and try again.'}</p>
+          <button className="rc-pill-btn px-4 py-2" onClick={() => void bootstrap()}>{lang === 'zh' ? '重试' : 'Retry'}</button>
         </div>
+      ) : booting || !config ? (
+        <Spinner />
       ) : user ? (
         <Workspace
           config={config}
@@ -168,5 +185,5 @@ function ShareShell() {
 
 export default function App() {
   const isSharePage = window.location.pathname.replace(/\/+$/, '') === '/share'
-  return <ThemeProvider>{isSharePage ? <ShareShell /> : <AppShell />}</ThemeProvider>
+  return <ThemeProvider><Suspense fallback={<Spinner />}>{isSharePage ? <ShareShell /> : <AppShell />}</Suspense></ThemeProvider>
 }

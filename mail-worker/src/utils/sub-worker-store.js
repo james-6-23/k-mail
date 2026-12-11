@@ -95,9 +95,10 @@ const subWorkerStore = {
 	},
 
 	/** 同步进度：每导入一封就前移，中途失败下次从这里接着拉 */
-	async advance(c, id, cursor, imported) {
-		await c.env.db.prepare('UPDATE sub_worker SET cursor = ?, synced_total = synced_total + ? WHERE id = ? AND cursor < ?')
-			.bind(cursor, imported, id, cursor).run();
+	async advance(c, id, cursor, owner) {
+		const res = await c.env.db.prepare('UPDATE sub_worker SET cursor = ? WHERE id = ? AND cursor < ? AND last_sync_at = ?')
+			.bind(cursor, id, cursor, owner).run();
+		if (!res.meta?.changes) throw new Error('Sync lease lost');
 	},
 
 	/**
@@ -111,7 +112,7 @@ const subWorkerStore = {
 			`UPDATE sub_worker SET lock_until = ?, last_sync_at = ?
 			 WHERE id = ? AND status = 1 AND lock_until < ? AND last_sync_at <= ?`
 		).bind(now + ttl, now, id, now, now - minInterval).run();
-		return (res.meta?.changes || 0) > 0;
+		return res.meta?.changes ? now : null;
 	},
 
 	/** 子服务器通知有新邮件：标记一下，正在进行的同步跑完这一轮后会再拉一次 */
@@ -125,8 +126,8 @@ const subWorkerStore = {
 		return (res.meta?.changes || 0) > 0;
 	},
 
-	async unlock(c, id) {
-		await c.env.db.prepare('UPDATE sub_worker SET lock_until = 0 WHERE id = ?').bind(id).run();
+	async unlock(c, id, owner) {
+		await c.env.db.prepare('UPDATE sub_worker SET lock_until = 0 WHERE id = ? AND last_sync_at = ?').bind(id, owner).run();
 	}
 };
 

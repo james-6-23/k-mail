@@ -123,7 +123,7 @@ const accountService = {
 		return orm(c).select().from(account).where(sql`${account.email} COLLATE NOCASE = ${email}`).get();
 	},
 
-	list(c, params, userId) {
+	async list(c, params, userId) {
 
 		let { accountId, size, lastSort } = params;
 
@@ -131,9 +131,8 @@ const accountService = {
 		size = Number(size);
 		lastSort = Number(lastSort);
 
-		if (size > 30) {
-			size = 30;
-		}
+		const paged = Number(params.paged) === 1;
+		size = Math.min(paged ? 200 : 30, Math.max(1, Math.trunc(size) || 30));
 
 		if (!accountId) {
 			accountId = 0;
@@ -143,7 +142,7 @@ const accountService = {
 			lastSort = 9999999999;
 		}
 
-		return orm(c).select().from(account).where(
+		const rows = await orm(c).select().from(account).where(
 			and(
 				eq(account.userId, userId),
 				eq(account.isDel, isDel.NORMAL),
@@ -156,8 +155,24 @@ const accountService = {
 					))
 				)
 			.orderBy(desc(account.sort), asc(account.accountId))
-			.limit(size)
+			.limit(size + Number(paged))
 			.all();
+		if (!paged) return rows;
+
+		const list = rows.slice(0, size);
+		const page = { list, more: rows.length > size };
+		if (!accountId && page.more) {
+			const own = and(eq(account.userId, userId), eq(account.isDel, isDel.NORMAL));
+			const focus = Number(params.focus);
+			const [counts, selected] = await Promise.all([
+				orm(c).select({ all: count(), temp: count(account.expireTime) }).from(account).where(own).get(),
+				focus && !list.some(item => item.accountId === focus)
+					? orm(c).select().from(account).where(and(own, eq(account.accountId, focus))).get()
+					: null
+			]);
+			return { ...page, counts, selected };
+		}
+		return page;
 	},
 
 	async delete(c, params, userId) {
