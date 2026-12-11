@@ -3,13 +3,12 @@ import { ArrowDown, Check, KeyRound, Link2, Loader2, Paperclip, Star, Trash2 } f
 import type { EmailItem } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { ACTION_LINK_LABEL_KEY, getMailInsight, type ActionLink } from '@/lib/mail-insight'
+import { SenderAvatar } from '@/components/SenderAvatar'
 import { guardLinkClick, linkSourceOf, type LinkSource } from '@/lib/link-guard'
 import {
   cn,
   formatClockTime,
   formatFullDate,
-  getAvatarTone,
-  getInitials,
   getMailDayGroup,
   getMailboxMonogram,
   getMailboxSquircleTone,
@@ -396,14 +395,11 @@ export function MailTable({
             )
 
             const avatar = (
-              <div
-                className={cn(
-                  'flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-lg text-[10.5px] font-bold',
-                  getAvatarTone(item.sendEmail)
-                )}
-              >
-                {getInitials(item.name, item.sendEmail)}
-              </div>
+              <SenderAvatar
+                name={item.name}
+                email={item.sendEmail}
+                className="h-6.5 w-6.5 rounded-lg text-[10.5px] font-bold"
+              />
             )
 
             return (

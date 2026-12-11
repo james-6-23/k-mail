@@ -62,8 +62,6 @@ import {
   formatEmailTime,
   formatRemainingTime,
   fuzzyMatch,
-  getAvatarTone,
-  getInitials,
   getMailboxMonogram,
   getMailboxSquircleTone,
   getRemainingProgress,
@@ -101,6 +99,7 @@ import { ShareInboxModal } from '@/components/ShareInboxModal'
 import { buildReplyPreset, type ComposePreset } from '@/lib/reply'
 import { SenderFilter, senderKey, type SenderFilterValue } from '@/components/SenderFilter'
 import { DiceIcon } from '@/components/DiceIcon'
+import { SenderAvatar } from '@/components/SenderAvatar'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
 import { Checkbox, LoadingBlock } from '@/components/admin/kit'
@@ -2530,14 +2529,11 @@ export function Workspace({
                     </div>
                   )}
 
-                  <div
-                    className={cn(
-                      'flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold',
-                      getAvatarTone(item.sendEmail)
-                    )}
-                  >
-                    {getInitials(item.name, item.sendEmail)}
-                  </div>
+                  <SenderAvatar
+                    name={item.name}
+                    email={item.sendEmail}
+                    className="h-7.5 w-7.5 rounded-lg text-[11px] font-bold"
+                  />
 
                   <div className="min-w-0 flex-1">
                     <div className="relative flex items-center justify-between gap-2">

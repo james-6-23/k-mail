@@ -3,7 +3,8 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { motion } from 'motion/react'
 import { Check, ChevronDown, Loader2, Search, UserRound, X } from 'lucide-react'
 import type { MailSender } from '@/lib/api'
-import { cn, getAvatarTone, getInitials } from '@/lib/utils'
+import { cn } from '@/lib/utils'
+import { SenderAvatar } from '@/components/SenderAvatar'
 
 export interface SenderFilterValue {
   name: string
@@ -190,14 +191,12 @@ export function SenderFilter({
                         active && 'bg-accent-soft'
                       )}
                     >
-                      <span
-                        className={cn(
-                          'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-semibold',
-                          getAvatarTone(s.domain)
-                        )}
-                      >
-                        {getInitials(display, s.sendEmail)}
-                      </span>
+                      <SenderAvatar
+                        name={display}
+                        email={s.sendEmail}
+                        toneSeed={s.domain}
+                        className="h-7 w-7 rounded-lg text-[11px] font-semibold"
+                      />
                       <span className="min-w-0 flex-1">
                         <span
                           className={cn(

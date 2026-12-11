@@ -4,9 +4,10 @@ import { toast } from 'sonner'
 import type { EmailItem } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
 import { ACTION_LINK_LABEL_KEY, getMailInsight } from '@/lib/mail-insight'
-import { cn, copyToClipboard, getAvatarTone, getInitials } from '@/lib/utils'
+import { cn, copyToClipboard } from '@/lib/utils'
 import { MAIL_TOASTER_ID } from '@/lib/toast'
 import { guardLinkClick, linkSourceOf } from '@/lib/link-guard'
+import { SenderAvatar } from '@/components/SenderAvatar'
 
 interface MailToastProps {
   id: string | number
@@ -39,14 +40,11 @@ function MailToast({ id, email, lang, onCodeCopied }: MailToastProps) {
   const body = (
     <>
       <div className="flex items-center gap-2.5 pr-6">
-        <div
-          className={cn(
-            'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[12px] font-bold',
-            getAvatarTone(email.sendEmail)
-          )}
-        >
-          {getInitials(email.name, email.sendEmail)}
-        </div>
+        <SenderAvatar
+          name={email.name}
+          email={email.sendEmail}
+          className="h-8 w-8 rounded-lg text-[12px] font-bold"
+        />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[12.5px] font-semibold leading-4.5 text-fg">
             {email.name || email.sendEmail}

@@ -42,8 +42,6 @@ import {
   cn,
   copyToClipboard,
   formatEmailTime,
-  getAvatarTone,
-  getInitials,
   getMailDayGroup,
   getMailboxMonogram,
   getMailboxSquircleTone,
@@ -54,6 +52,7 @@ import { EmailDetail } from '@/components/EmailDetail'
 import { shareTranslator } from '@/lib/translate'
 import { linkSourceOf } from '@/lib/link-guard'
 import { CodeChip, LinkChip, MailListFooter, MailListSkeleton } from '@/components/MailTable'
+import { SenderAvatar } from '@/components/SenderAvatar'
 
 const TOKEN_RE = /^[a-f0-9]{64}$/
 const POLL_MS = 10_000
@@ -786,14 +785,11 @@ function MailRow({
       />
 
       <div className="flex items-start gap-2.5 pl-1">
-        <div
-          className={cn(
-            'flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-[11px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]',
-            getAvatarTone(item.sendEmail)
-          )}
-        >
-          {getInitials(item.name, item.sendEmail)}
-        </div>
+        <SenderAvatar
+          name={item.name}
+          email={item.sendEmail}
+          className="h-8 w-8 rounded-[10px] text-[11px] font-bold"
+        />
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">

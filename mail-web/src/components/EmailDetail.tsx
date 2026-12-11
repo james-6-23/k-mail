@@ -42,12 +42,11 @@ import {
   decodeHtmlEntities,
   formatBytes,
   formatFullDate,
-  getAvatarTone,
-  getInitials,
   htmlToPlainText,
 } from '@/lib/utils'
 import { Button, Modal } from '@/components/ui'
 import { ShadowHtml } from '@/components/ShadowHtml'
+import { SenderAvatar } from '@/components/SenderAvatar'
 
 const ROUNDED_STAR_PATH =
   'M11.48 3.12 A0.58 0.58 0 0 1 12.52 3.12 L14.62 7.56 A1.75 1.75 0 0 0 15.98 8.55 L20.86 9.17 A0.58 0.58 0 0 1 21.18 10.17 L17.6 13.53 A1.75 1.75 0 0 0 17.08 15.14 L18 19.96 A0.58 0.58 0 0 1 17.15 20.58 L12.84 18.21 A1.75 1.75 0 0 0 11.16 18.21 L6.85 20.58 A0.58 0.58 0 0 1 6 19.96 L6.92 15.14 A1.75 1.75 0 0 0 6.4 13.53 L2.82 10.17 A0.58 0.58 0 0 1 3.14 9.17 L8.02 8.55 A1.75 1.75 0 0 0 9.38 7.56 Z'
@@ -407,14 +406,11 @@ export function EmailDetail({
                 </Button>
               )}
 
-              <div
-                className={cn(
-                  'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold shadow-sm',
-                  getAvatarTone(email.sendEmail)
-                )}
-              >
-                {getInitials(email.name, email.sendEmail)}
-              </div>
+              <SenderAvatar
+                name={email.name}
+                email={email.sendEmail}
+                className="h-10 w-10 rounded-xl text-xs font-bold shadow-sm"
+              />
 
               <div className="min-w-0 flex-1">
                 <h1 className="break-words text-[16px] font-semibold leading-snug tracking-tight text-fg">
