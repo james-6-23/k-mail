@@ -65,7 +65,7 @@ export const SYS_SETTING_SECTIONS: readonly SysSettingSectionMeta[] = [
     squircleClass: 'bg-gradient-to-b from-[#34D399] to-[#0D9488]',
     label: { zh: '邮件推送', en: 'Forward & Push' },
     shortLabel: { zh: '邮件推送', en: 'Mail Push' },
-    desc: { zh: '将新收到的邮件实时转发至 Telegram 机器人、外部邮箱或 Webhook', en: 'Forward incoming mail in real time to Telegram bots, external addresses, or Webhooks' },
+    desc: { zh: '将新收到的邮件实时转发至外部邮箱或 Webhook', en: 'Forward incoming mail in real time to external addresses or Webhooks' },
   },
   {
     id: 'storage',

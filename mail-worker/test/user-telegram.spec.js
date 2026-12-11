@@ -254,6 +254,35 @@ describe('机器人命令与按钮', () => {
 	});
 });
 
+describe('绑定弹窗里的机器人名片', () => {
+	it('返回名称、用户名和头像 data URL，头像缓存一天', async () => {
+		fetchMock.mockImplementation(async (url, init) => {
+			const method = url.split('/').pop();
+			telegramCalls.push({ method, body: init?.body ? JSON.parse(init.body) : {} });
+			if (url.includes('/file/bot')) return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/jpeg' } });
+			const result = {
+				getMe: { id: 42, username: 'kmail_bot', first_name: 'K-Mail' },
+				getUserProfilePhotos: { photos: [[{ file_id: 's', width: 160 }, { file_id: 'b', width: 640 }]] },
+				getFile: { file_path: 'photos/a.jpg' },
+			}[method];
+			return new Response(JSON.stringify({ ok: true, result }));
+		});
+		const card = await userTelegramService.botCard(c);
+		expect(card).toEqual({ username: 'kmail_bot', name: 'K-Mail', avatar: 'data:image/jpeg;base64,AQID' });
+		expect(calls('getUserProfilePhotos')[0].body.user_id).toBe(42);
+		expect(calls('getFile')[0].body.file_id).toBe('s');
+
+		await userTelegramService.botCard(c);
+		expect(calls('getUserProfilePhotos')).toHaveLength(1);
+	});
+
+	it('没有头像时返回空字符串；没配置机器人时报错', async () => {
+		expect((await userTelegramService.botCard(c)).avatar).toBe('');
+		setting.tgBotToken = '';
+		await expect(userTelegramService.botCard(c)).rejects.toThrow();
+	});
+});
+
 describe('机器人资料', () => {
 	it('只提交改动的字段，改名后清掉机器人信息缓存', async () => {
 		await userTelegramService.status(c, 1);

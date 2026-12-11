@@ -124,11 +124,11 @@ const zh = {
   autoCleanExcludeDesc: '输入用户邮箱，这些用户的邮件不会被清理',
 
   tgBot: 'Telegram 机器人',
-  tgBotDesc: '可以将接收的邮件转发到 Telegram 机器人',
+  tgBotDesc: '机器人 Token、全站推送的 Chat ID 和消息显示方式',
   tgBotToken: '机器人 Token',
   tgBotTokenKeep: '留空则保持当前 Token 不变',
   tgPersonalHint:
-    '个人推送：角色里勾选了「Telegram 推送」的用户，可以在个人设置里一键绑定自己的 Telegram，只接收发给自己的邮件。下面的开关和 Chat ID 只管全站推送。首次有人绑定时，这个机器人的 Webhook 会自动指向本站；如果它在别处设置过 Webhook，会被替换。',
+    '角色里勾选了「Telegram 推送」的用户，可以在「设置 → Telegram 推送」里绑定自己的 Telegram，只接收自己的邮件。下面的 Chat ID 和左下角开关只管全站推送。首次有人绑定时，这个机器人的 Webhook 会自动指向本站；如果它在别处设置过 Webhook，会被替换。',
   tgBotProfile: '机器人资料',
   tgBotProfileDesc: '修改机器人在 Telegram 里显示的名字和介绍',
   tgBotProfileFresh: '机器人已连接。起个好认的名字吧，用户在 Telegram 里看到的就是它',
@@ -470,11 +470,11 @@ const en: Record<DictKey, string> = {
   autoCleanExcludeDesc: 'Enter user emails that should not be cleaned up',
 
   tgBot: 'Telegram bot',
-  tgBotDesc: 'Forward received emails to a Telegram bot',
+  tgBotDesc: 'Bot token, site-wide push Chat IDs and message display',
   tgBotToken: 'Bot token',
   tgBotTokenKeep: 'Leave empty to keep the current token',
   tgPersonalHint:
-    'Personal notifications: users whose role includes "Telegram 推送" can link their own Telegram in Settings and receive only their own mail. The switch and Chat IDs below only control site-wide pushes. When someone links for the first time, this bot\'s webhook is pointed at this site, replacing any webhook set elsewhere.',
+    'Users whose role includes "Telegram 推送" can link their own Telegram under Settings → Telegram and receive only their own mail. The Chat IDs and the switch at the bottom left only control site-wide pushes. When someone links for the first time, this bot\'s webhook is pointed at this site, replacing any webhook set elsewhere.',
   tgBotProfile: 'Bot profile',
   tgBotProfileDesc: 'Change the name and descriptions people see in Telegram',
   tgBotProfileFresh: 'The bot is connected. Give it a recognizable name — this is what people see in Telegram',

@@ -33,6 +33,8 @@ export const PUSH_MODES = MODES;
 const BIND_TTL = 600;
 const BIND_PREFIX = 'tg_bind:';
 const BOT_PREFIX = 'tg_bot:';
+const AVATAR_PREFIX = 'tg_avatar:';
+const AVATAR_MAX_BYTES = 200_000;
 const WEBHOOK_PREFIX = 'tg_webhook:';
 const ORIGIN_KEY = 'tg_origin';
 // Webhook 订阅的更新类型、命令菜单有变化时加一，已部署的站点会在下一次收到消息时自动重新设置
@@ -134,9 +136,54 @@ const userTelegramService = {
 		const cached = await c.env.kv.get(key, { type: 'json' });
 		if (cached?.username) return cached;
 		const me = await callBot(token, 'getMe');
-		const info = { username: me.username, name: me.first_name || '' };
+		const info = { id: me.id, username: me.username, name: me.first_name || '' };
 		await c.env.kv.put(key, JSON.stringify(info), { expirationTtl: 86400 });
 		return info;
+	},
+
+	/** 绑定弹窗里展示的机器人名片：名称、用户名和头像 */
+	async botCard(c) {
+		const { tgBotToken } = await settingService.query(c);
+		if (!tgBotToken) throw new BizError(t('tgBotNotConfigured'));
+		let info;
+		try {
+			info = await this.botInfo(c, tgBotToken);
+		} catch (e) {
+			console.error('Telegram bot info failed:', e.message);
+			throw new BizError(t('tgBotUnavailable'));
+		}
+		return { username: info.username, name: info.name, avatar: await this.botAvatar(c, tgBotToken, info) };
+	},
+
+	/** 机器人头像转成 data URL 缓存一天（下载地址里带 token，不能直接给前端）；没有头像时返回空字符串 */
+	async botAvatar(c, token, info) {
+		const key = await tokenKey(AVATAR_PREFIX, token);
+		const cached = await c.env.kv.get(key);
+		if (cached !== null) return cached;
+		try {
+			const id = info.id ?? (await callBot(token, 'getMe')).id;
+			const photos = await callBot(token, 'getUserProfilePhotos', { user_id: id, limit: 1 });
+			const sizes = photos?.photos?.[0] || [];
+			const size = sizes.find(item => item.width >= 160) || sizes.at(-1);
+			let avatar = '';
+			if (size) {
+				const file = await callBot(token, 'getFile', { file_id: size.file_id });
+				const res = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`, { signal: AbortSignal.timeout(10_000) });
+				const bytes = res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+				if (bytes && bytes.length <= AVATAR_MAX_BYTES) {
+					const type = res.headers.get('content-type') || '';
+					let binary = '';
+					for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+					avatar = `data:${type.startsWith('image/') ? type : 'image/jpeg'};base64,${btoa(binary)}`;
+				}
+			}
+			await c.env.kv.put(key, avatar, { expirationTtl: 86400 });
+			return avatar;
+		} catch (e) {
+			// 临时失败不缓存，下次打开弹窗再试
+			console.error('Telegram bot avatar failed:', e.message);
+			return '';
+		}
 	},
 
 	/** 确保机器人的 Webhook 指向本站并设置好命令菜单；地址、token 或 SETUP_VERSION 变了才重新设置 */

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ExternalLink, Loader2, Unlink } from 'lucide-react'
+import { Loader2, Unlink } from 'lucide-react'
 import { toast } from 'sonner'
-import { siTelegram } from 'simple-icons'
 import { http } from '@/lib/api'
 import type { Lang } from '@/lib/i18n'
 import { Button } from '@/components/ui'
 import { pick } from '../kit'
+import { TelegramBindDialog } from './TelegramBindDialog'
+import { TelegramIcon } from './TelegramIcon'
 
 const DICT = {
   zh: {
@@ -14,16 +15,11 @@ const DICT = {
     unboundTitle: '绑定 Telegram',
     unboundDesc: '绑定后，发到你邮箱的新邮件会推送到你的 Telegram',
     bind: '绑定',
-    waiting: '已打开 Telegram，请在与 {bot} 的对话里点击「Start / 开始」',
-    openAgain: '没有跳转？点这里打开',
-    cancel: '取消',
-    linkExpired: '绑定链接已过期，请重新绑定',
     bound: '已绑定',
     boundSince: '{date} 绑定 · 在 Telegram 里发送 /status 可以管理推送，/latest 查看最近邮件',
     unbind: '解绑',
     unbindConfirm: '解绑 Telegram？',
     unbindDesc: '解绑后不会再收到新邮件推送，可以随时重新绑定。',
-    bindSuccess: 'Telegram 绑定成功',
     unbindSuccess: '已解绑 Telegram',
     modeTitle: '推送内容',
     modeDesc: '选择哪些新邮件推送到 Telegram',
@@ -38,16 +34,11 @@ const DICT = {
     unboundTitle: 'Link Telegram',
     unboundDesc: 'New emails to your mailboxes will be pushed to your Telegram',
     bind: 'Link',
-    waiting: 'Telegram is open. Tap "Start" in the chat with {bot}',
-    openAgain: 'Nothing happened? Open it here',
-    cancel: 'Cancel',
-    linkExpired: 'The link expired. Please try again',
     bound: 'Linked',
     boundSince: 'Linked on {date} · Send /status in Telegram to manage pushes, /latest for recent mail',
     unbind: 'Unlink',
     unbindConfirm: 'Unlink Telegram?',
     unbindDesc: 'You will stop receiving new email notifications. You can link again anytime.',
-    bindSuccess: 'Telegram linked',
     unbindSuccess: 'Telegram unlinked',
     modeTitle: 'What to push',
     modeDesc: 'Choose which new emails are sent to Telegram',
@@ -66,16 +57,6 @@ interface Status {
   binding: { username: string; firstName: string; mode: Mode; createdAt: number } | null
 }
 
-const POLL_MS = 3000
-
-export function TelegramIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className={className}>
-      <path d={siTelegram.path} fill="currentColor" />
-    </svg>
-  )
-}
-
 export function TelegramPush({
   lang,
   confirm,
@@ -87,8 +68,7 @@ export function TelegramPush({
   const [status, setStatus] = useState<Status | null>(null)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
-  /** 等待用户在 Telegram 里按 Start：记下链接与过期时间 */
-  const [waiting, setWaiting] = useState<{ url: string; until: number } | null>(null)
+  const [bindOpen, setBindOpen] = useState(false)
   const mounted = useRef(true)
 
   const load = useCallback(async () => {
@@ -112,39 +92,12 @@ export function TelegramPush({
     }
   }, [load])
 
-  // 打开 Telegram 后轮询绑定状态，绑定成功或链接过期时停止
-  useEffect(() => {
-    if (!waiting) return
-    const timer = window.setInterval(async () => {
-      if (Date.now() > waiting.until) {
-        setWaiting(null)
-        toast.error(tt('linkExpired'))
-        return
-      }
-      const data = await load()
-      if (data?.binding) {
-        setWaiting(null)
-        toast.success(tt('bindSuccess'))
-      }
-    }, POLL_MS)
-    return () => window.clearInterval(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting, load])
+  const checkBound = useCallback(async () => Boolean((await load())?.binding), [load])
 
-  const bind = async () => {
-    // 先同步打开窗口，避免异步请求后被浏览器当成弹窗拦截
-    const win = window.open('', '_blank')
-    setBusy(true)
-    try {
-      const { url, expiresIn } = await http.post<{ url: string; expiresIn: number }>('/my/telegram/bind')
-      if (win) win.location.href = url
-      setWaiting({ url, until: Date.now() + expiresIn * 1000 })
-    } catch (err) {
-      win?.close()
-      toast.error((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+  // 关掉弹窗时再查一次：用户可能已经在 Telegram 里点了 Start
+  const changeBindOpen = (open: boolean) => {
+    setBindOpen(open)
+    if (!open) void load()
   }
 
   const setMode = async (mode: Mode) => {
@@ -175,7 +128,6 @@ export function TelegramPush({
   }
 
   const binding = status?.binding
-  const bot = status?.botUsername ? `@${status.botUsername}` : 'Telegram'
 
   return (
     <div>
@@ -246,37 +198,16 @@ export function TelegramPush({
           <div className="rc-row flex-wrap">
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium text-fg">{tt('unboundTitle')}</div>
-              {waiting ? (
-                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-fg-2">
-                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
-                  <span>{tt('waiting').replace('{bot}', bot)}</span>
-                  <a
-                    href={waiting.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 text-accent hover:underline"
-                  >
-                    {tt('openAgain')}
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                </p>
-              ) : (
-                <p className="mt-0.5 text-[12px] text-fg-3">{tt('unboundDesc')}</p>
-              )}
+              <p className="mt-0.5 text-[12px] text-fg-3">{tt('unboundDesc')}</p>
             </div>
-            {waiting ? (
-              <Button variant="ghost" size="sm" onClick={() => setWaiting(null)}>
-                {tt('cancel')}
-              </Button>
-            ) : (
-              <Button variant="primary" size="sm" onClick={() => void bind()} disabled={busy}>
-                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <TelegramIcon className="h-3.5 w-3.5" />}
-                {tt('bind')}
-              </Button>
-            )}
+            <Button variant="primary" size="sm" onClick={() => setBindOpen(true)}>
+              <TelegramIcon className="h-3.5 w-3.5" />
+              {tt('bind')}
+            </Button>
           </div>
         )}
       </div>
+      <TelegramBindDialog open={bindOpen} onOpenChange={changeBindOpen} lang={lang} checkBound={checkBound} />
     </div>
   )
 }

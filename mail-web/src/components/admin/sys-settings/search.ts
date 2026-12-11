@@ -50,7 +50,6 @@ export const SEARCH_ENTRIES: SearchEntry[] = [
   { id: 'blacklist', section: 'email', group: 'governance', label: 'blackList', hint: 'blackListDesc', keywords: 'blacklist spam 垃圾 拦截' },
   { id: 'autoClean', section: 'email', group: 'governance', label: 'autoClean', hint: 'autoCleanDesc', keywords: 'cleanup retention 清理' },
 
-  { id: 'telegram', section: 'push', group: 'pushChannels', label: 'tgBot', hint: 'tgBotDesc', keywords: 'telegram tg bot' },
   { id: 'forwardEmail', section: 'push', group: 'pushChannels', label: 'otherEmail', hint: 'otherEmailDesc', keywords: 'forward 转发' },
   { id: 'webhook', section: 'push', group: 'pushChannels', label: 'webhook', hint: 'webhookDesc' },
   { id: 'forwardRules', section: 'push', group: 'pushScope', label: 'forwardingRules', hint: 'forwardingRulesDesc' },

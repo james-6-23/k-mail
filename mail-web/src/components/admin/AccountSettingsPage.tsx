@@ -38,7 +38,9 @@ import {
 } from '@/lib/preferences'
 import { cn, getAvatarTone, getInitials } from '@/lib/utils'
 import { Button, Input, Modal } from '@/components/ui'
-import { TelegramIcon, TelegramPush } from './account-settings/TelegramPush'
+import { TelegramPush } from './account-settings/TelegramPush'
+import { TelegramBotAdmin } from './account-settings/TelegramBotAdmin'
+import { TelegramIcon } from './account-settings/TelegramIcon'
 import { MaterialArtwork } from '@/components/AppearancePopover'
 import { Badge, Field, Switch, pick, useConfirm, type AdminPageProps } from './kit'
 
@@ -50,6 +52,13 @@ function readTabFromHash(canTelegram: boolean): StudioSection {
   if (tab === 'profile' || tab === 'reading' || tab === 'appearance') return tab
   if (tab === 'telegram' && canTelegram) return tab
   return 'appearance'
+}
+
+/** 把当前分组写进地址（不新增历史记录），刷新后停留在同一分组 */
+function writeTabToHash(tab: StudioSection) {
+  const hash = `#/account?tab=${tab}`
+  if (window.location.hash === hash) return
+  history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
 }
 
 const DICT = {
@@ -277,12 +286,21 @@ export default function AccountSettingsPage({
   const uiPrefs = useUiPreferences()
   const { confirm, confirmElement } = useConfirm(lang)
 
-  const canTelegram = hasPerm('my:telegram')
-  const [section, setSection] = useState<StudioSection>(() => readTabFromHash(canTelegram))
+  // 个人绑定看「Telegram 推送」权限；机器人 Token 与全站推送只有能改系统设置的管理员可见
+  const canBindTelegram = hasPerm('my:telegram')
+  const canManageBot = hasPerm('setting:query') && hasPerm('setting:set')
+  const canTelegram = canBindTelegram || canManageBot
+  const [telegramVersion, setTelegramVersion] = useState(0)
+  const [section, setSectionState] = useState<StudioSection>(() => readTabFromHash(canTelegram))
   const [searchQuery, setSearchQuery] = useState('')
 
+  const setSection = (next: StudioSection) => {
+    setSectionState(next)
+    writeTabToHash(next)
+  }
+
   useEffect(() => {
-    const onHash = () => setSection(readTabFromHash(canTelegram))
+    const onHash = () => setSectionState(readTabFromHash(canTelegram))
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [canTelegram])
@@ -446,7 +464,7 @@ export default function AccountSettingsPage({
             subtitle: tt('secTelegramDesc'),
             icon: TelegramIcon,
             squircleClass: 'bg-gradient-to-b from-[#37BBFE] to-[#007DBB]',
-            keywords: 'telegram tg bot notification push 推送 机器人 通知 绑定',
+            keywords: 'telegram tg bot token chat id notification push 推送 机器人 通知 绑定 全站推送',
           },
         ]
       : []),
@@ -1076,7 +1094,10 @@ export default function AccountSettingsPage({
 
             {section === 'telegram' && canTelegram && (
               <div className="flex flex-col gap-6">
-                <TelegramPush lang={lang} confirm={confirm} />
+                {canBindTelegram && <TelegramPush key={telegramVersion} lang={lang} confirm={confirm} />}
+                {canManageBot && (
+                  <TelegramBotAdmin lang={lang} onChanged={() => setTelegramVersion((v) => v + 1)} />
+                )}
               </div>
             )}
           </div>

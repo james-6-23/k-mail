@@ -39,6 +39,10 @@ app.get('/my/telegram', async (c) => {
 	return c.json(result.ok(await userTelegramService.status(c, userContext.getUserId(c))));
 });
 
+app.get('/my/telegram/bot', async (c) => {
+	return c.json(result.ok(await userTelegramService.botCard(c)));
+});
+
 app.post('/my/telegram/bind', async (c) => {
 	return c.json(result.ok(await userTelegramService.createBindLink(c, userContext.getUserId(c))));
 });

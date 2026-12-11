@@ -75,8 +75,6 @@ import {
   ResendForm,
   ResendList,
   S3Form,
-  TelegramForm,
-  TgBotProfileForm,
   TitleForm,
   TranslateLimitForm,
   TurnstileForm,
@@ -95,7 +93,6 @@ type DialogState =
         | 'resendList'
         | 'blacklist'
         | 'autoClean'
-        | 'telegram'
         | 'forwardEmail'
         | 'webhook'
         | 'forwardRules'
@@ -108,7 +105,6 @@ type DialogState =
   | { type: 'resend'; domain?: string }
   | { type: 'verify'; field: VerifyCountField }
   | { type: 'oauth'; platform: OAuthKey }
-  | { type: 'tgBotProfile'; fresh?: boolean }
 
 type NumberKey = {
   [K in keyof SettingData]-?: SettingData[K] extends number ? K : never
@@ -187,8 +183,6 @@ function dialogRowId(d: DialogState): string {
       return 'siteKey'
     case 'notice':
       return 'noticePopup'
-    case 'tgBotProfile':
-      return 'telegram'
     default:
       return d.type
   }
@@ -374,16 +368,6 @@ export default function SystemSettingsPage({
     },
     [save, markRow]
   )
-
-  // 换了新 Token 时保存后直接进入机器人资料，方便给机器人起名字
-  const saveTelegram = async (form: Record<string, unknown>) => {
-    const fresh = Boolean(form.tgBotToken)
-    const ok = await save(form, { close: !fresh })
-    if (!ok) return false
-    markRow('telegram', 'saved')
-    if (fresh) setDialog({ type: 'tgBotProfile', fresh: true })
-    return true
-  }
 
   /** 高风险开关：切换前二次确认 */
   const dangerConfirm = (key: NumberKey, value: number) => {
@@ -665,34 +649,6 @@ export default function SystemSettingsPage({
           desc: tt('autoCleanDesc'),
           width: 'max-w-lg',
           body: <AutoCleanForm {...base} />,
-        }
-      case 'telegram':
-        return {
-          title: tt('tgBot'),
-          desc: tt('tgBotDesc'),
-          width: 'max-w-lg',
-          body: (
-            <TelegramForm
-              {...base}
-              onSave={saveTelegram}
-              onEditProfile={() => setDialog({ type: 'tgBotProfile' })}
-            />
-          ),
-        }
-      case 'tgBotProfile':
-        return {
-          title: tt('tgBotProfile'),
-          desc: tt('tgBotProfileDesc'),
-          width: 'max-w-lg',
-          body: (
-            <TgBotProfileForm
-              key={dialog.fresh ? 'fresh' : 'edit'}
-              tt={tt}
-              canSet={canSet}
-              fresh={dialog.fresh}
-              onDone={() => setDialogOpen(false)}
-            />
-          ),
         }
       case 'forwardEmail':
         return {
@@ -1154,10 +1110,6 @@ export default function SystemSettingsPage({
           {activeSection === 'push' && (
             <>
               <SettingGroup id="pushChannels" title={sg.pushChannels}>
-                <SysRow id="telegram" label={tt('tgBot')} hint={tt('tgBotDesc')}>
-                  <StatusText on={s.tgBotStatus === 0} tt={tt} />
-                  {configBtn(() => openDialog({ type: 'telegram' }))}
-                </SysRow>
                 <SysRow id="forwardEmail" label={tt('otherEmail')} hint={tt('otherEmailDesc')}>
                   <StatusText on={s.forwardStatus === 0} tt={tt} />
                   {configBtn(() => openDialog({ type: 'forwardEmail' }))}
