@@ -100,6 +100,7 @@ import { buildReplyPreset, type ComposePreset } from '@/lib/reply'
 import { SenderFilter, senderKey, type SenderFilterValue } from '@/components/SenderFilter'
 import { DiceIcon } from '@/components/DiceIcon'
 import { SenderAvatar } from '@/components/SenderAvatar'
+import { isSentEmail, parseAddressList, SEND_STATUS } from '@/lib/mail-recipients'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
 import { Checkbox, LoadingBlock } from '@/components/admin/kit'
@@ -2484,6 +2485,10 @@ export function Workspace({
             const { summary, link } = getMailInsight(item)
             const attCount = item.attList?.length ?? 0
             const batchChecked = batchIds.has(item.emailId)
+            // 已发送邮件显示收件人，而不是自己
+            const sentTo = isSentEmail(item) ? parseAddressList(item.recipient) : null
+            const firstRecipient = sentTo?.[0]
+            const sentStatus = sentTo ? SEND_STATUS[Number(item.status)] : undefined
 
             return (
               <motion.div
@@ -2530,14 +2535,17 @@ export function Workspace({
                   )}
 
                   <SenderAvatar
-                    name={item.name}
-                    email={item.sendEmail}
+                    name={sentTo ? firstRecipient?.name : item.name}
+                    email={sentTo ? firstRecipient?.address ?? item.sendEmail : item.sendEmail}
                     className="h-7.5 w-7.5 rounded-lg text-[11px] font-bold"
                   />
 
                   <div className="min-w-0 flex-1">
                     <div className="relative flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
+                        {sentTo && (
+                          <span className="shrink-0 text-[11px] font-medium text-fg-3">{t('sentTo')}</span>
+                        )}
                         <span
                           className={cn(
                             'truncate text-[12.5px] leading-4.5',
@@ -2545,9 +2553,32 @@ export function Workspace({
                               ? 'font-semibold text-fg'
                               : 'font-medium text-fg-2'
                           )}
+                          title={sentTo ? sentTo.map((r) => r.address).join(', ') : undefined}
                         >
-                          {item.name || item.sendEmail}
+                          {sentTo
+                            ? firstRecipient
+                              ? firstRecipient.name || firstRecipient.address
+                              : item.sendEmail
+                            : item.name || item.sendEmail}
                         </span>
+                        {sentTo && sentTo.length > 1 && (
+                          <span className="shrink-0 text-[11px] text-fg-3">
+                            {t('moreRecipients').replace('{n}', String(sentTo.length - 1))}
+                          </span>
+                        )}
+                        {sentStatus && sentStatus.tone !== 'neutral' && sentStatus.tone !== 'success' && (
+                          <span
+                            title={item.message || undefined}
+                            className={cn(
+                              'shrink-0 rounded px-1 py-px text-[10px] font-semibold',
+                              sentStatus.tone === 'danger'
+                                ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+                                : 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                            )}
+                          >
+                            {t(sentStatus.key)}
+                          </span>
+                        )}
                       </div>
 
                       <div className="relative flex shrink-0 items-center gap-1.5">

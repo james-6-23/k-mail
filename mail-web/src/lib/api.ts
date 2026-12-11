@@ -79,10 +79,15 @@ export interface EmailItem {
   text: string
   content: string
   recipient: string
+  /** 已发送邮件的抄送 / 密送，JSON 数组 */
+  cc?: string | null
+  bcc?: string | null
   toEmail: string
   toName?: string
   type: number
   status: number
+  /** 发送失败或退信时的原因 */
+  message?: string | null
   unread: number
   isStar?: number
   createTime: string

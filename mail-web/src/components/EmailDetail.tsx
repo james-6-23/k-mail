@@ -20,6 +20,7 @@ import {
   Moon,
   Paperclip,
   Reply,
+  Send,
   Sun,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -47,6 +48,77 @@ import {
 import { Button, Modal } from '@/components/ui'
 import { ShadowHtml } from '@/components/ShadowHtml'
 import { SenderAvatar } from '@/components/SenderAvatar'
+import { isSentEmail, SEND_STATUS, sentRecipients, type MailAddress, type SendStatusTone } from '@/lib/mail-recipients'
+
+const RECIPIENT_PREVIEW = 3
+
+/** 收件人地址胶囊：点击复制地址，超过 3 个时折叠 */
+function RecipientChips({
+  label,
+  list,
+  expanded,
+  onToggle,
+  t,
+}: {
+  label: string
+  list: MailAddress[]
+  expanded: boolean
+  onToggle: () => void
+  t: (key: Parameters<typeof getText>[1]) => string
+}) {
+  const [copied, setCopied] = useState<string | null>(null)
+  if (!list.length) return null
+  const shown = expanded ? list : list.slice(0, RECIPIENT_PREVIEW)
+  const hidden = list.length - shown.length
+
+  const copy = async (address: string) => {
+    if (!(await copyToClipboard(address))) return
+    setCopied(address)
+    toastCopied(`${t('copied')}: ${address}`)
+    window.setTimeout(() => setCopied((current) => (current === address ? null : current)), 1600)
+  }
+
+  return (
+    <div className="flex min-w-0 items-start gap-1.5 text-[12.5px]">
+      <span className="min-w-[2rem] shrink-0 pt-[3px] text-[11.5px] font-medium text-fg-3">{label}</span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        {shown.map((item) => (
+          <button
+            key={item.address}
+            type="button"
+            onClick={() => void copy(item.address)}
+            title={`${t('copyAddress')}: ${item.address}`}
+            className="group inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-surface-2/80 px-1.5 py-0.5 text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer"
+          >
+            {item.name && <span className="truncate font-medium text-fg">{item.name}</span>}
+            <span className="truncate font-mono text-[11px]">{item.address}</span>
+            {copied === item.address ? (
+              <Check className="h-3 w-3 shrink-0 text-emerald-500" />
+            ) : (
+              <Copy className="h-2.5 w-2.5 shrink-0 opacity-60 group-hover:opacity-100" />
+            )}
+          </button>
+        ))}
+        {(hidden > 0 || (expanded && list.length > RECIPIENT_PREVIEW)) && (
+          <button
+            type="button"
+            onClick={onToggle}
+            className="rounded-md px-1 py-0.5 text-[11.5px] font-medium text-accent transition-colors hover:bg-accent-soft cursor-pointer"
+          >
+            {hidden > 0 ? t('moreRecipients').replace('{n}', String(hidden)) : t('collapseRecipients')}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const SEND_STATUS_TONE: Record<SendStatusTone, string> = {
+  neutral: 'bg-surface-2 text-fg-2',
+  success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  warning: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+  danger: 'bg-red-500/10 text-red-600 dark:text-red-400',
+}
 
 const ROUNDED_STAR_PATH =
   'M11.48 3.12 A0.58 0.58 0 0 1 12.52 3.12 L14.62 7.56 A1.75 1.75 0 0 0 15.98 8.55 L20.86 9.17 A0.58 0.58 0 0 1 21.18 10.17 L17.6 13.53 A1.75 1.75 0 0 0 17.08 15.14 L18 19.96 A0.58 0.58 0 0 1 17.15 20.58 L12.84 18.21 A1.75 1.75 0 0 0 11.16 18.21 L6.85 20.58 A0.58 0.58 0 0 1 6 19.96 L6.92 15.14 A1.75 1.75 0 0 0 6.4 13.53 L2.82 10.17 A0.58 0.58 0 0 1 3.14 9.17 L8.02 8.55 A1.75 1.75 0 0 0 9.38 7.56 Z'
@@ -170,6 +242,7 @@ export function EmailDetail({
   const [copiedSender, setCopiedSender] = useState(false)
   const [copiedBody, setCopiedBody] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
+  const [recipientsExpanded, setRecipientsExpanded] = useState(false)
   const [expanded, setExpanded] = useState(false)
   // 按请求的格式分别保存译文；html 请求可能因无法按段落翻译而得到 text 结果
   const [translations, setTranslations] = useState<Partial<Record<TranslateFormat, TranslateResult>>>({})
@@ -183,6 +256,7 @@ export function EmailDetail({
     setCopiedSender(false)
     setCopiedBody(false)
     setCopiedLink(false)
+    setRecipientsExpanded(false)
     setExpanded(false)
     setPaperOverride(null)
   }, [email?.emailId])
@@ -200,6 +274,11 @@ export function EmailDetail({
     paperOverride ?? (uiPrefs.readerTheme === 'lightPaper' ? 'light' : 'auto')
 
   const actionLink = useMemo(() => (email ? getMailInsight(email).link : null), [email])
+  // 已发送邮件：头部改为以收件人为中心，并显示投递状态
+  const sent = Boolean(email && isSentEmail(email))
+  const recipients = useMemo(() => (email && isSentEmail(email) ? sentRecipients(email) : null), [email])
+  const primaryRecipient = recipients?.to[0] ?? recipients?.cc[0] ?? recipients?.bcc[0]
+  const sendStatus = sent && email ? SEND_STATUS[Number(email.status)] : undefined
   // 没有 text/plain 部分的邮件，由 HTML 正文转出纯文本
   const plainText = useMemo(
     () => (email ? decodeHtmlEntities(email.text).trim() || htmlToPlainText(email.content) : ''),
@@ -421,8 +500,8 @@ export function EmailDetail({
               )}
 
               <SenderAvatar
-                name={email.name}
-                email={email.sendEmail}
+                name={sent ? primaryRecipient?.name : email.name}
+                email={sent ? primaryRecipient?.address ?? email.sendEmail : email.sendEmail}
                 className="h-10 w-10 rounded-xl text-xs font-bold shadow-sm"
               />
 
@@ -436,32 +515,79 @@ export function EmailDetail({
                     <span>{translation.subject}</span>
                   </p>
                 )}
-                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
-                  {email.name && <span className="font-medium text-fg">{email.name}</span>}
-                  <button
-                    type="button"
-                    onClick={handleCopySender}
-                    title={t('copyAddress')}
-                    className="group inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-surface-2/80 px-1.5 py-0.5 font-mono text-[11px] text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer"
-                  >
-                    <span className="truncate">{email.sendEmail}</span>
-                    {copiedSender ? (
-                      <Check className="h-3 w-3 shrink-0 text-emerald-500" />
-                    ) : (
-                      <Copy className="h-2.5 w-2.5 shrink-0 opacity-60 group-hover:opacity-100" />
-                    )}
-                  </button>
-                </div>
+                {sent && recipients ? (
+                  <div className="mt-1.5 flex min-w-0 flex-col gap-1">
+                    <RecipientChips
+                      label={t('sentTo')}
+                      list={recipients.to}
+                      expanded={recipientsExpanded}
+                      onToggle={() => setRecipientsExpanded((v) => !v)}
+                      t={t}
+                    />
+                    <RecipientChips
+                      label={t('ccLabel')}
+                      list={recipients.cc}
+                      expanded={recipientsExpanded}
+                      onToggle={() => setRecipientsExpanded((v) => !v)}
+                      t={t}
+                    />
+                    <RecipientChips
+                      label={t('bccLabel')}
+                      list={recipients.bcc}
+                      expanded={recipientsExpanded}
+                      onToggle={() => setRecipientsExpanded((v) => !v)}
+                      t={t}
+                    />
+                  </div>
+                ) : (
+                  <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
+                    {email.name && <span className="font-medium text-fg">{email.name}</span>}
+                    <button
+                      type="button"
+                      onClick={handleCopySender}
+                      title={t('copyAddress')}
+                      className="group inline-flex min-w-0 max-w-full items-center gap-1 rounded-md bg-surface-2/80 px-1.5 py-0.5 font-mono text-[11px] text-fg-2 transition-colors hover:bg-surface-3 hover:text-fg cursor-pointer"
+                    >
+                      <span className="truncate">{email.sendEmail}</span>
+                      {copiedSender ? (
+                        <Check className="h-3 w-3 shrink-0 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-2.5 w-2.5 shrink-0 opacity-60 group-hover:opacity-100" />
+                      )}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-line pt-3">
               <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-fg-3">
-                <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <Inbox className="h-3.5 w-3.5 shrink-0" />
-                  <span className="shrink-0">{t('to')}</span>
-                  <span className="truncate font-mono text-fg-2">{email.toEmail}</span>
-                </span>
+                {sent ? (
+                  <>
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <Send className="h-3.5 w-3.5 shrink-0" />
+                      <span className="shrink-0">{t('sentFrom')}</span>
+                      <span className="truncate font-mono text-fg-2">{email.sendEmail}</span>
+                    </span>
+                    {sendStatus && (
+                      <span
+                        title={email.message || undefined}
+                        className={cn(
+                          'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium',
+                          SEND_STATUS_TONE[sendStatus.tone]
+                        )}
+                      >
+                        {t(sendStatus.key)}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <Inbox className="h-3.5 w-3.5 shrink-0" />
+                    <span className="shrink-0">{t('to')}</span>
+                    <span className="truncate font-mono text-fg-2">{email.toEmail}</span>
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1.5">
                   <Clock className="h-3.5 w-3.5 shrink-0" />
                   <span className="font-mono tabular-nums">{formatFullDate(email.createTime)}</span>
@@ -534,6 +660,13 @@ export function EmailDetail({
                 )}
               </div>
             </div>
+
+            {/* 退信、发送失败时直接给出原因 */}
+            {sendStatus?.tone === 'danger' && email.message && (
+              <div className="mt-3 rounded-lg border border-red-500/15 bg-red-500/[0.06] px-3 py-2 text-[12px] leading-relaxed text-red-600 dark:text-red-400">
+                {email.message}
+              </div>
+            )}
           </div>
 
           {/* 2. 验证码与确认链接高光指标条 (ModelProbe 绿色通过率指标卡同款) */}
