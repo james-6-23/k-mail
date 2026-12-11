@@ -3,6 +3,7 @@ import result from '../model/result';
 import settingService from '../service/setting-service';
 import userContext from "../security/user-context";
 import mailDomainService from '../service/mail-domain-service';
+import subWorkerService from '../service/sub-worker-service';
 
 app.put('/setting/set', async (c) => {
 	await settingService.set(c, await c.req.json());
@@ -56,5 +57,37 @@ app.post('/setting/domainAdd', async (c) => {
 
 app.delete('/setting/domainDelete', async (c) => {
 	await mailDomainService.remove(c, c.req.query('domain'));
+	return c.json(result.ok());
+});
+
+// 收信子服务器：其他 Worker 上的 mail-sub-worker 收信暂存，主站增量拉取
+app.get('/setting/subWorkerList', async (c) => {
+	return c.json(result.ok(await subWorkerService.list(c)));
+});
+
+app.post('/setting/subWorkerTest', async (c) => {
+	return c.json(result.ok(await subWorkerService.test(c, await c.req.json().catch(() => ({})))));
+});
+
+app.post('/setting/subWorkerAdd', async (c) => {
+	return c.json(result.ok(await subWorkerService.add(c, await c.req.json().catch(() => ({})))));
+});
+
+app.put('/setting/subWorkerUpdate', async (c) => {
+	return c.json(result.ok(await subWorkerService.update(c, await c.req.json().catch(() => ({})))));
+});
+
+app.post('/setting/subWorkerRefresh', async (c) => {
+	const { id } = await c.req.json().catch(() => ({}));
+	return c.json(result.ok(await subWorkerService.refreshDomains(c, id)));
+});
+
+app.post('/setting/subWorkerSync', async (c) => {
+	const { id } = await c.req.json().catch(() => ({}));
+	return c.json(result.ok(await subWorkerService.syncNow(c, id)));
+});
+
+app.delete('/setting/subWorkerDelete', async (c) => {
+	await subWorkerService.remove(c, c.req.query('id'));
 	return c.json(result.ok());
 });

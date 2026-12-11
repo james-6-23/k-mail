@@ -35,7 +35,8 @@ export const SEARCH_ENTRIES: SearchEntry[] = [
   { id: 'addEmail', section: 'general', group: 'mailboxPolicy', label: 'addAccount', hint: 'addAccountHint' },
   { id: 'manyEmail', section: 'general', group: 'mailboxPolicy', label: 'multipleEmail', hint: 'multipleEmailDesc' },
   { id: 'syncDelete', section: 'general', group: 'mailboxPolicy', label: 'syncDelete', hint: 'syncDeleteDesc', keywords: 'purge 永久删除' },
-  { id: 'mailDomains', section: 'general', group: 'mailboxPolicy', label: 'mailDomains', hint: 'mailDomainsHint', keywords: 'domain 域名 cloudflare email routing mx' },
+  { id: 'mailDomains', section: 'domains', group: 'mailDomains', label: 'mailDomains', hint: 'mailDomainsHint', keywords: 'domain 域名 cloudflare email routing mx' },
+  { id: 'subWorkers', section: 'domains', group: 'subWorkers', label: 'subWorkers', hint: 'subWorkersHint', keywords: 'sub worker sub-server 子服务器 子 worker 多账号 收信 分流 mail-sub-worker' },
   { id: 'emailPrefix', section: 'general', group: 'mailboxPolicy', label: 'emailPrefix', hint: 'emailPrefixHint' },
 
   { id: 'title', section: 'custom', group: 'brand', label: 'websiteTitle', hint: 'websiteTitleHint', keywords: 'title 标题' },

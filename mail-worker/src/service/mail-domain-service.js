@@ -34,6 +34,12 @@ const mailDomainService = {
 			...envDomains.map(domain => ({ domain, source: 'env', createdAt: 0 })),
 			...extra.filter(row => !envDomains.includes(row.domain)).map(row => ({ ...row, source: 'admin' }))
 		];
+		// 收信子服务器提供的域名：只读，随子服务器的 domain 变量变化
+		for (const sub of setting.subWorkers || []) {
+			for (const domain of sub.domains || []) {
+				if (!rows.some(row => row.domain === domain)) rows.push({ domain, source: 'sub', subName: sub.name, createdAt: 0 });
+			}
+		}
 		const counts = await Promise.all(rows.map(row => c.env.db
 			.prepare(`SELECT COUNT(*) AS n FROM account WHERE email LIKE ? AND is_del = 0`)
 			.bind(`%@${row.domain}`).first()
@@ -53,8 +59,11 @@ const mailDomainService = {
 
 	async remove(c, input) {
 		const domain = normalizeDomain(input);
-		const { envDomains = [] } = await settingService.query(c);
+		const { envDomains = [], extraDomains = [], subWorkers = [] } = await settingService.query(c);
 		if (envDomains.includes(domain)) throw new BizError(t('domainFromEnv'));
+		if (!extraDomains.includes(domain) && subWorkers.some(sub => (sub.domains || []).includes(domain))) {
+			throw new BizError(t('domainFromSub'));
+		}
 		const remaining = (await settingService.domains(c)).filter(item => item !== domain);
 		if (remaining.length === 0) throw new BizError(t('domainLastOne'));
 		await mailDomainStore.remove(c, domain);

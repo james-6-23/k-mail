@@ -1,0 +1,24 @@
+name = "k-mail-sub"
+main = "src/index.js"
+compatibility_date = "2025-06-04"
+# 让 fetch 按公网请求处理：通知主站时不会因为和主站在同一个 Cloudflare 区域而被拦截（错误 1042）
+compatibility_flags = ["global_fetch_strictly_public"]
+keep_vars = true
+
+[observability]
+enabled = true
+
+# 首次部署无需填写 database_id，Wrangler 会自动创建并绑定 D1；
+# 更新已有的子服务器时，把原来的 database_id 写进被 Git 忽略的 wrangler.local.toml。
+[[d1_databases]]
+binding = "db"
+
+[triggers]
+crons = ["0 3 * * *"]	# 每天清理一次超过保留天数还没被主站拉走的邮件
+
+[vars]
+# api_token 是密钥，请用 npx wrangler secret put api_token 设置（至少 32 位），不要写在这里
+#domain = ["sub.example.com"]			# 这台子服务器收信的域名，JSON 数组或 a.com,b.com
+#main_url = "https://mail.example.com"	# 主站地址；填了之后收到新邮件会通知主站马上来拉
+#retention_days = 7					# 主站多少天没拉走的邮件会被删除，默认 7
+#name = "备用收信"					# 在主站后台显示的名称

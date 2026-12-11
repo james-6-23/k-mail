@@ -13,6 +13,7 @@ import domainUtils from '../utils/domain-uitls';
 import { parseProviders, translateAvailable } from '../utils/translate-utils';
 import translateCacheService, { normalizeCacheDays } from './translate-cache-service';
 import mailDomainStore from '../utils/mail-domain-store';
+import subWorkerStore from '../utils/sub-worker-store';
 
 const normalizeDomain = domain => String(domain || '').trim().replace(/^@/, '').toLowerCase();
 
@@ -32,11 +33,12 @@ function parseEnvDomains(raw) {
 
 const maskKey = key => (key ? `${key.slice(0, 6)}******` : '');
 
-/** 邮箱域名 = 部署变量 domain + 后台添加的域名 */
+/** 邮箱域名 = 部署变量 domain + 后台添加的域名 + 已启用的收信子服务器的域名 */
 function mergeDomains(c, setting) {
 	const envDomains = parseEnvDomains(c.env.domain);
 	const extraDomains = (setting.extraDomains || []).map(normalizeDomain).filter(Boolean);
-	return { envDomains, domains: [...new Set([...envDomains, ...extraDomains])] };
+	const subDomains = (setting.subWorkers || []).flatMap(item => item.domains || []).map(normalizeDomain).filter(Boolean);
+	return { envDomains, domains: [...new Set([...envDomains, ...extraDomains, ...subDomains])] };
 }
 
 const settingService = {
@@ -48,7 +50,11 @@ const settingService = {
 		settingRow.r2Domain = '';
 		// 后台添加的邮箱域名一起放进设置缓存，读设置时不用再查表
 		settingRow.extraDomains = (await mailDomainStore.list(c)).map(row => row.domain);
-		c.set('setting', settingRow);
+		// 启用的收信子服务器（不含密钥）：合并域名、判断要不要同步时直接用
+		settingRow.subWorkers = (await subWorkerStore.list(c))
+			.filter(row => row.status === 1)
+			.map(({ id, name, domains }) => ({ id, name, domains }));
+		c.set?.('setting', settingRow);
 		await c.env.kv.put(KvConst.SETTING, JSON.stringify(settingRow));
 	},
 

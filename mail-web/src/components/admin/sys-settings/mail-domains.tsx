@@ -13,7 +13,9 @@ type Filter = 'all' | 'ok' | 'issue'
 
 interface DomainRow {
   domain: string
-  source: 'env' | 'admin'
+  source: 'env' | 'admin' | 'sub'
+  /** source 为 sub 时：提供这个域名的收信子服务器 */
+  subName?: string
   accounts: number
 }
 
@@ -33,11 +35,14 @@ export function MailDomainsPanel({
   tt,
   canSet,
   onChanged,
+  listClassName = 'max-h-[46vh]',
 }: {
   lang: Lang
   tt: Tt
   canSet: boolean
   onChanged: () => void
+  /** 列表的最大高度：独立页面里可以更高 */
+  listClassName?: string
 }) {
   const { confirm, confirmElement } = useConfirm(lang)
   const [rows, setRows] = useState<DomainRow[] | null>(null)
@@ -165,7 +170,7 @@ export function MailDomainsPanel({
       return (
         <span className="inline-flex items-center gap-1.5 text-[12px] text-fg-3">
           <Loader2 className="h-3 w-3 animate-spin" />
-          {tt('mxChecking')}
+          <span className="max-sm:sr-only">{tt('mxChecking')}</span>
         </span>
       )
     }
@@ -178,7 +183,8 @@ export function MailDomainsPanel({
         className={cn('inline-flex items-center gap-1.5 text-[12px]', ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400')}
       >
         <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', ok ? 'bg-emerald-500' : 'bg-amber-500')} />
-        {short}
+        {/* 小屏只留状态圆点，完整说明在 title 里 */}
+        <span className="max-sm:sr-only">{short}</span>
       </span>
     )
   }
@@ -283,7 +289,7 @@ export function MailDomainsPanel({
       </div>
 
       {/* 域名列表：一行一个，域名多时在框内滚动 */}
-      <div className="max-h-[46vh] overflow-y-auto rounded-xl border border-line">
+      <div className={cn('overflow-y-auto rounded-xl border border-line', listClassName)}>
         {!rows ? (
           <div className="flex justify-center py-6 text-fg-3">
             <Loader2 className="h-5 w-5 animate-spin" />
@@ -294,29 +300,37 @@ export function MailDomainsPanel({
           visible.map((row) => (
             <div
               key={row.domain}
-              className="group grid grid-cols-[minmax(0,1fr)_auto_4.5rem_3.5rem] items-center gap-3 border-b border-line px-3 py-2 last:border-b-0 hover:bg-surface-2/50"
+              className="group grid grid-cols-[minmax(0,1fr)_auto_3.5rem] items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto_4.5rem_3.5rem] border-b border-line px-3 py-2 last:border-b-0 hover:bg-surface-2/50"
             >
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate font-mono text-[13px] text-fg">{row.domain}</span>
                 <span
-                  title={row.source === 'env' ? tt('envLockedHint') : undefined}
+                  title={
+                    row.source === 'env'
+                      ? tt('envLockedHint')
+                      : row.source === 'sub'
+                        ? fmt(tt('subLockedHint'), { name: row.subName || '' })
+                        : undefined
+                  }
                   className={cn(
                     'inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-px text-[10.5px] font-medium',
-                    row.source === 'env' ? 'bg-surface-3 text-fg-3' : 'bg-accent-soft text-accent-ink'
+                    row.source === 'env' && 'bg-surface-3 text-fg-3',
+                    row.source === 'admin' && 'bg-accent-soft text-accent-ink',
+                    row.source === 'sub' && 'bg-violet-500/12 text-violet-600 dark:text-violet-300'
                   )}
                 >
-                  {row.source === 'env' && <Lock className="h-2.5 w-2.5" />}
-                  {row.source === 'env' ? tt('sourceEnvShort') : tt('sourceAdminShort')}
+                  {row.source !== 'admin' && <Lock className="h-2.5 w-2.5" />}
+                  {row.source === 'env' ? tt('sourceEnvShort') : row.source === 'sub' ? tt('sourceSubShort') : tt('sourceAdminShort')}
                 </span>
               </div>
               {statusCell(row.domain)}
-              <span className="text-right text-[12px] tabular-nums text-fg-3">{fmt(tt('domainAccounts'), { n: row.accounts })}</span>
+              <span className="hidden text-right text-[12px] tabular-nums text-fg-3 sm:block">{fmt(tt('domainAccounts'), { n: row.accounts })}</span>
               <div className="flex items-center justify-end gap-0.5">
                 <button
                   type="button"
                   title={tt('recheck')}
                   onClick={() => void checkOne(row.domain)}
-                  className="rounded-md p-1.5 text-fg-3 opacity-0 transition hover:bg-surface-3 hover:text-fg group-hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
+                  className="rounded-md p-1.5 text-fg-3 transition hover:bg-surface-3 hover:text-fg sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                 </button>

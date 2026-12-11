@@ -39,7 +39,7 @@ K-Mail 基于开源项目 [cloud-mail](https://github.com/maillab/cloud-mail) �
 | 全部邮件 | 全站邮件多条件与日期范围检索、实时新邮件、详情抽屉、批量删除与按条件清理 |
 | 权限控制 | 角色身份管理：权限树、发件配额限制、邮箱数量上限、可用域名白名单、邮件黑名单拦截 |
 | 注册密钥 | 邀请码生成、复制、删除、使用记录查看与失效清理 |
-| 系统设置 | 侧栏二级独立配置页：基本设置、站点个性化（自定义标题 / 背景）、邮件收发、Telegram / Webhook / 转发推送、对象存储、Turnstile 人机验证、系统公告、AI 翻译、OAuth2 登录、关于系统 |
+| 系统设置 | 侧栏二级独立配置页：基本设置、邮箱域名与收信子服务器、站点个性化（自定义标题 / 背景）、邮件收发、Telegram / Webhook / 转发推送、对象存储、Turnstile 人机验证、系统公告、AI 翻译、OAuth2 登录、关于系统 |
 
 ### 安全机制
 - 强制登录访问，关闭未授权匿名入口。
@@ -187,6 +187,14 @@ K-Mail 完全兼容原版 `cloud-mail` 的 D1 数据库与密码格式，无需�
   - **Cloudflare Email Sending**：在 `wrangler.toml` 中取消 `[[send_email]] name = "email"` 注释（或 GitHub Actions 中设置 `EMAIL=true`）并按 Cloudflare 文档验证发信域。
 - **更多功能**：Turnstile 人机验证、GitHub / Google / LinuxDo OAuth2 登录（回调地址填 `https://你的站点域名/login`）、Telegram 机器人推送、Webhook 转发、S3 / R2 附件存储、站点名称与公告等，均可在后台 **系统设置** 中可视化配置。
 
+#### 3. 收信子服务器（可选）
+需要把收信分摊到**另一个 Cloudflare 账号**，或接入不在主站账号下的域名时，可以部署仓库里的 [`mail-sub-worker`](mail-sub-worker/README.md)：它只负责收信并暂存，主站按顺序拉取后按本站的收信规则投递（验证码、附件、实时推送都和直接收到的邮件一样）。
+
+1. 按 [`mail-sub-worker/README.md`](mail-sub-worker/README.md) 部署子服务器，设置 `api_token`、`domain`、`main_url`（本站地址），并把子服务器域名的 Catch-all 指向子服务器。
+2. 后台 **系统设置 → 邮箱域名 → 收信子服务器** 添加子服务器地址和密钥，测试连接后保存，它的域名就能用来创建邮箱。
+
+> 和主站在同一个 Cloudflare 账号时，请给子服务器绑定自定义域名（`workers.dev` 地址之间的请求会被 Cloudflare 拦截）。主站平时靠子服务器的通知、打开收件箱和每小时的定时任务拉取；如果子服务器通知不到主站，可以在主站的 `crons` 里加一项 `"* * * * *"`，每分钟只做子服务器同步。
+
 ---
 
 ## 本地开发
@@ -246,6 +254,7 @@ k-mail
 │   ├── wrangler.toml           # 命令行生产部署通用模板（不含私密 ID，自动创建 D1/KV）
 │   ├── wrangler.local.toml     # [Git 已忽略] 个人线上站点私密绑定配置（可选）
 │   └── wrangler-dev.toml       # 本地开发配置
+├── mail-sub-worker/            # 收信子服务器（可选）：只收信暂存，由主站增量拉取
 ├── mail-web/                   # React 19 液态玻璃新前端（构建输出至 mail-worker/dist）
 │   ├── public/                 # 应用图标与 Favicon 静态资源
 │   └── src/

@@ -21,7 +21,8 @@ const exclude = [
 	'/mail-share/translate',
 	'/telegram',
 	'/test',
-	'/oauth'
+	'/oauth',
+	'/subWorker/notify'
 ];
 
 const requirePerms = [
@@ -63,6 +64,7 @@ const requirePerms = [
 	'/setting/domainCheck',
 	'/setting/domainAdd',
 	'/setting/domainDelete',
+	'/setting/subWorker',
 	'/user/delete',
 	'/user/setPwd',
 	'/user/setStatus',
@@ -102,8 +104,8 @@ const premKey = {
 	'user:delete': ['/user/delete','/user/deleteAccount'],
 	'all-email:query': ['/allEmail/list','/allEmail/latest','/allEmail/translate'],
 	'all-email:delete': ['/allEmail/delete','/allEmail/batchDelete'],
-	'setting:query': ['/setting/query', '/setting/runtime', '/setting/translateCacheStats', '/setting/domainList', '/setting/domainCheck'],
-	'setting:set': ['/setting/set', '/setting/setBackground','/setting/deleteBackground','/setting/setBlacklist','/setting/translateTest','/setting/translateModels','/setting/translateCacheClear','/setting/translateProvider/','/setting/tgBot','/setting/domainAdd','/setting/domainDelete'],
+	'setting:query': ['/setting/query', '/setting/runtime', '/setting/translateCacheStats', '/setting/domainList', '/setting/domainCheck', '/setting/subWorkerList'],
+	'setting:set': ['/setting/set', '/setting/setBackground','/setting/deleteBackground','/setting/setBlacklist','/setting/translateTest','/setting/translateModels','/setting/translateCacheClear','/setting/translateProvider/','/setting/tgBot','/setting/domainAdd','/setting/domainDelete','/setting/subWorkerTest','/setting/subWorkerAdd','/setting/subWorkerUpdate','/setting/subWorkerRefresh','/setting/subWorkerSync','/setting/subWorkerDelete'],
 	'analysis:query': ['/analysis/echarts'],
 	'reg-key:add': ['/regKey/add'],
 	'reg-key:query': ['/regKey/list','/regKey/history'],

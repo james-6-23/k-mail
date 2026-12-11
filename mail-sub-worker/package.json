@@ -1,0 +1,13 @@
+{
+	"name": "mail-sub-worker",
+	"version": "1.0.0",
+	"private": true,
+	"description": "K-Mail 收信子服务器：只收信并暂存，由主站增量拉取",
+	"scripts": {
+		"dev": "wrangler dev",
+		"deploy": "sh -c 'if [ -f wrangler.local.toml ]; then exec wrangler deploy -c wrangler.local.toml; else exec wrangler deploy; fi'"
+	},
+	"devDependencies": {
+		"wrangler": "^4.90.0"
+	}
+}

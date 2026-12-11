@@ -1,5 +1,6 @@
 packages:
   - "mail-worker"
+  - "mail-sub-worker"
   - "mail-web"
   - "mail-vue"
 allowBuilds:

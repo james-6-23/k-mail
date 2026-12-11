@@ -13,6 +13,7 @@ import securityRateLimit from './service/security-rate-limit-service';
 import mailShareService from './service/mail-share-service';
 import codeBackfillService from './service/code-backfill-service';
 import translateService from './service/translate-service';
+import subWorkerService from './service/sub-worker-service';
 import { secureResponse } from './security/response-headers';
 export { MailHub } from './websocket/hub'; // Durable Object 必须从 Worker 入口导出
 export default {
@@ -53,6 +54,12 @@ export default {
 	},
 	email: email,
 	async scheduled(c, env, ctx) {
+		// 可选的每分钟定时任务：只从收信子服务器拉新邮件（子服务器通知不到主站时的兜底）
+		if (c.cron === '* * * * *') {
+			await subWorkerService.syncAll({ env }, { ctx }).catch(e => console.warn('sub worker sync skip:', e.message));
+			return;
+		}
+
 		if (c.cron === '*/30 * * * *') {
 			await analysisService.refreshEchartsCache({ env })
 			return;
@@ -69,5 +76,6 @@ export default {
 		await mailShareService.cleanup({ env })
 		await translateService.cleanupCache({ env }).catch(e => console.warn('translate cache cleanup skip:', e.message))
 		await codeBackfillService.run({ env }, { limit: 200, maxBatches: 3 }).catch(e => console.warn('code backfill skip:', e.message))
+		await subWorkerService.syncAll({ env }, { ctx, maxPages: 10 }).catch(e => console.warn('sub worker sync skip:', e.message))
 	},
 };

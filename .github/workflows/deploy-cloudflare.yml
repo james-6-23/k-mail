@@ -160,6 +160,7 @@ jobs:
               f"name = {json.dumps(name)}",
               'main = "src/index.js"',
               'compatibility_date = "2025-06-04"',
+              'compatibility_flags = ["global_fetch_strictly_public"]',
               "keep_vars = true",
           ]
           if custom_domain:

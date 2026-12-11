@@ -23,7 +23,6 @@ import {
   Layers,
   LayoutList,
   Link2,
-  Moon,
   MoreHorizontal,
   Palette,
   PanelLeftClose,
@@ -37,7 +36,6 @@ import {
   Settings,
   ShieldCheck,
   Star,
-  Sun,
   Trash2,
   X,
 } from 'lucide-react'
@@ -52,7 +50,6 @@ import {
   type WebsiteConfig,
 } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
-import { useTheme } from '@/lib/theme'
 import { updateUiPreferences, useUiPreferences } from '@/lib/preferences'
 import { createRealtimeClient } from '@/lib/ws'
 import { getMailInsight } from '@/lib/mail-insight'
@@ -102,6 +99,7 @@ import { DiceIcon } from '@/components/DiceIcon'
 import { SenderAvatar } from '@/components/SenderAvatar'
 import { describeSendFailure, isSentEmail, parseAddressList, SEND_STATUS } from '@/lib/mail-recipients'
 import { WorkspaceTopBar, type TopNavDest } from '@/components/WorkspaceTopBar'
+import { ThemeModeSwitch } from '@/components/ThemeModeSwitch'
 import { useAddMailboxVerify } from '@/components/auth/useAddMailboxVerify'
 import { Checkbox, LoadingBlock } from '@/components/admin/kit'
 import { ADMIN_VIEWS, isAdminView, type AdminView } from '@/components/admin/registry'
@@ -270,7 +268,6 @@ export function Workspace({
   onRefreshConfig,
 }: WorkspaceProps) {
   const t = useCallback((k: Parameters<typeof getText>[1]) => getText(lang, k), [lang])
-  const { isDark, toggleQuick } = useTheme()
   const uiPrefs = useUiPreferences()
 
   const permSet = useMemo(() => new Set(user.permKeys || []), [user.permKeys])
@@ -3448,13 +3445,7 @@ export function Workspace({
                 {expandedVibrancySidebar}
               </div>
               <div className="flex shrink-0 items-center gap-1 border-t border-line px-4 py-2.5">
-                <Button variant="ghost" size="icon" onClick={toggleQuick}>
-                  {isDark ? (
-                    <Sun className="h-4 w-4" />
-                  ) : (
-                    <Moon className="h-4 w-4" />
-                  )}
-                </Button>
+                <ThemeModeSwitch lang={lang} size="md" />
                 <Button
                   variant="ghost"
                   size="icon"

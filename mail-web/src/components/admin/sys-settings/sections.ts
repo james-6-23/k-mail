@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react'
 import {
+  Globe,
   HardDrive,
   Info,
   KeyRound,
@@ -15,6 +16,7 @@ import type { Lang } from '@/lib/i18n'
 
 export type SysSettingSectionId =
   | 'general'
+  | 'domains'
   | 'custom'
   | 'email'
   | 'push'
@@ -42,6 +44,14 @@ export const SYS_SETTING_SECTIONS: readonly SysSettingSectionMeta[] = [
     label: { zh: '基本设置', en: 'General' },
     shortLabel: { zh: '基本设置', en: 'General' },
     desc: { zh: '管理用户注册、登录域名隐藏、注册码及多邮箱地址规则', en: 'User registration, sign-in domain visibility, invite codes, and mailbox rules' },
+  },
+  {
+    id: 'domains',
+    icon: Globe,
+    squircleClass: 'bg-gradient-to-b from-[#22D3EE] to-[#0891B2]',
+    label: { zh: '邮箱域名', en: 'Mail Domains' },
+    shortLabel: { zh: '邮箱域名', en: 'Domains' },
+    desc: { zh: '管理可以创建邮箱的域名与收信子服务器；在 Cloudflare 配好邮件路由后直接添加', en: 'Manage mailbox domains and receiving sub-servers; add domains once Cloudflare Email Routing is set up' },
   },
   {
     id: 'custom',
@@ -122,6 +132,8 @@ export const SYS_SUBGROUP_LABELS = {
   zh: {
     access: '注册与登录准入',
     mailboxPolicy: '邮箱创建与数据生命周期',
+    mailDomains: '域名列表',
+    subWorkers: '收信子服务器',
     brand: '站点品牌标识',
     loginCard: '登录页卡片与背景壁纸',
     mailCore: '收发信核心服务',
@@ -143,6 +155,8 @@ export const SYS_SUBGROUP_LABELS = {
   en: {
     access: 'Registration & Sign-in Access',
     mailboxPolicy: 'Mailbox Rules & Data Lifecycle',
+    mailDomains: 'Domain List',
+    subWorkers: 'Receiving Sub-servers',
     brand: 'Brand Identity',
     loginCard: 'Sign-in Card & Backdrop',
     mailCore: 'Core Receiving & Sending',

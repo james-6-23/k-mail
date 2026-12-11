@@ -22,4 +22,5 @@ import '../api/telegram-api'
 import '../api/oauth-api'
 import '../api/mail-share-api'
 import '../api/translate-api'
+import '../api/sub-worker-api'
 export default app;

@@ -5,16 +5,14 @@ import {
   Languages,
   LogOut,
   Menu,
-  Moon,
   Palette,
   PenSquare,
   Settings,
-  Sun,
   UserCog,
 } from 'lucide-react'
 import type { UserInfo } from '@/lib/api'
 import { getText, type Lang } from '@/lib/i18n'
-import { useTheme } from '@/lib/theme'
+import { ThemeModeSwitch } from '@/components/ThemeModeSwitch'
 import { cn, getAvatarTone, getInitials } from '@/lib/utils'
 import {
   Button,
@@ -70,7 +68,6 @@ export function WorkspaceTopBar({
   onLogout,
 }: WorkspaceTopBarProps) {
   const t = useCallback((k: Parameters<typeof getText>[1]) => getText(lang, k), [lang])
-  const { isDark, toggleQuick } = useTheme()
 
   const navItems = [
     { id: 'mail' as TopNavDest, label: t('navMail'), Icon: Inbox, badge: unreadCount },
@@ -265,14 +262,7 @@ export function WorkspaceTopBar({
             <span className="font-mono text-[10.5px]">{lang === 'zh' ? '中' : 'EN'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={toggleQuick}
-            title={t('theme')}
-            className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-full text-fg-2 transition-colors hover:bg-surface-3/80 hover:text-fg cursor-pointer"
-          >
-            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
+          <ThemeModeSwitch lang={lang} />
         </div>
 
         {/* 用户头像下拉 */}
