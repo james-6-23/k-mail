@@ -284,6 +284,13 @@ export const api = {
       keepalive: opts?.keepalive,
     }),
 
+  batchDeleteAccounts: (accountIds: number[], opts?: { keepalive?: boolean }) =>
+    request<{ deleted: number }>('/account/batchDelete', {
+      method: 'DELETE',
+      params: { accountIds: accountIds.join(',') },
+      keepalive: opts?.keepalive,
+    }),
+
   listMailShares: (accountId: number) =>
     request<MailShareLink[]>('/mail-share/list', { params: { accountId } }),
 

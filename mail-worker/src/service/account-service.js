@@ -187,6 +187,50 @@ const accountService = {
 			.run();
 	},
 
+	/** 批量删除自己的邮箱，自动跳过主邮箱与不属于自己的邮箱，返回实际删除数 */
+	async batchDelete(c, params, userId) {
+
+		const ids = [...new Set(String(params.accountIds || '')
+			.split(',')
+			.map(Number)
+			.filter(id => Number.isInteger(id) && id > 0))]
+			// D1 单条语句最多 100 个绑定参数，留出其他条件的余量
+			.slice(0, 90);
+
+		if (ids.length === 0) {
+			return { deleted: 0 };
+		}
+
+		const user = await userService.selectById(c, userId);
+		const rows = await orm(c).select().from(account).where(
+			and(inArray(account.accountId, ids),
+				eq(account.userId, userId),
+				eq(account.isDel, isDel.NORMAL)))
+			.all();
+
+		const targetIds = rows
+			.filter(row => row.email.toLowerCase() !== user.email.toLowerCase())
+			.map(row => row.accountId);
+
+		if (targetIds.length === 0) {
+			return { deleted: 0 };
+		}
+
+		const { syncDelete } = await settingService.query(c);
+		if (syncDelete === settingConst.syncDelete.OPEN) {
+			for (const accountId of targetIds) {
+				await this.physicsDelete(c, { accountId });
+			}
+		} else {
+			await orm(c).update(account).set({ isDel: isDel.DELETE }).where(
+				and(eq(account.userId, userId),
+					inArray(account.accountId, targetIds)))
+				.run();
+		}
+
+		return { deleted: targetIds.length };
+	},
+
 	selectById(c, accountId) {
 		return orm(c).select().from(account).where(
 			and(eq(account.accountId, accountId),

@@ -2203,6 +2203,14 @@ html[data-style='crispStudio'] .mailbox-card[data-active='true'] {
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
+/* 批量管理中被勾选的邮箱 */
+html .mailbox-card[data-checked='true'],
+html .mailbox-card[data-checked='true']:hover {
+  background: var(--c-accent-soft);
+  border-color: color-mix(in oklab, var(--c-accent) 45%, transparent);
+  box-shadow: none;
+}
+
 /* 纵向半透明侧栏渐隐滚动提示 (Scroll-driven Fade Mask) */
 @property --mb-fade-top {
   syntax: '<length>';

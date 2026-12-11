@@ -341,6 +341,9 @@ export function Workspace({
   const [mailboxQuery, setMailboxQuery] = useState('')
   const [mailboxSearchOpen, setMailboxSearchOpen] = useState(false)
   const [mailboxFilter, setMailboxFilter] = useState<MailboxKindFilter>('all')
+  // 邮箱批量管理：多选后批量删除
+  const [mailboxSelecting, setMailboxSelecting] = useState(false)
+  const [selectedAccountIds, setSelectedAccountIds] = useState<Set<number>>(() => new Set())
   const latestEmailIdRef = useRef<number>(0)
   const emailRequestRef = useRef(0)
   const listPendingRef = useRef(true)
@@ -1163,6 +1166,77 @@ export function Workspace({
     })
   }
 
+  const commitAccountBatchDelete = async (ids: number[]) => {
+    const pending = pendingAccountDeletesRef.current
+    const entries = ids.flatMap((id) => {
+      const entry = pending.get(id)
+      return entry ? [entry] : []
+    })
+    if (entries.length === 0) return
+    for (const entry of entries) pending.delete(entry.acc.accountId)
+    // 接口单次最多处理 90 个，分批提交；失败的批次放回列表
+    for (let i = 0; i < entries.length; i += 90) {
+      const chunk = entries.slice(i, i + 90)
+      try {
+        await api.batchDeleteAccounts(chunk.map((e) => e.acc.accountId))
+      } catch (err: any) {
+        for (const entry of [...chunk].sort((a, b) => a.index - b.index)) {
+          reinsertAccount(entry.acc, entry.index)
+        }
+        toast.error(err?.message || 'Failed')
+      }
+    }
+  }
+
+  /** 批量删除邮箱：与单个删除一样先从列表移除，Toast 关闭后才提交，期间可撤销 */
+  const handleBatchDeleteAccounts = (ids: Iterable<number>) => {
+    const idSet = new Set(ids)
+    const pending = pendingAccountDeletesRef.current
+    const targets = accounts
+      .map((acc, index) => ({ acc, index }))
+      .filter(
+        ({ acc }) =>
+          idSet.has(acc.accountId) && !isPrimaryAccount(acc) && !pending.has(acc.accountId)
+      )
+    if (targets.length === 0) return
+
+    const targetIds = new Set(targets.map((item) => item.acc.accountId))
+    for (const item of targets) pending.set(item.acc.accountId, item)
+    const prevActiveId = targetIds.has(activeAccountId) ? activeAccountId : null
+    const remaining = accounts.filter((a) => !targetIds.has(a.accountId))
+    setAccounts((prev) => prev.filter((a) => !targetIds.has(a.accountId)))
+    if (prevActiveId !== null && remaining.length > 0) {
+      setActiveAccountId(remaining[0].accountId)
+    }
+    setSelectedAccountIds(new Set())
+    setMailboxSelecting(false)
+
+    const commit = () => void commitAccountBatchDelete([...targetIds])
+    toast.success(t('mailboxBatchDeleted').replace('{n}', String(targets.length)), {
+      duration: UNDO_TOAST_MS,
+      action: {
+        label: t('undo'),
+        onClick: () => {
+          // targets 按原顺序排列，依次插回原位置即可还原顺序
+          const restored = targets.filter((item) => pending.delete(item.acc.accountId))
+          for (const item of restored) reinsertAccount(item.acc, item.index)
+          if (prevActiveId !== null && restored.length > 0) setActiveAccountId(prevActiveId)
+        },
+      },
+      onAutoClose: commit,
+      onDismiss: commit,
+    })
+  }
+
+  const toggleAccountSelected = (accountId: number) => {
+    setSelectedAccountIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(accountId)) next.delete(accountId)
+      else next.add(accountId)
+      return next
+    })
+  }
+
   const handleToggleStar = async (item: EmailItem) => {
     const nextStar = item.isStar ? 0 : 1
     setEmails((prev) =>
@@ -1500,6 +1574,21 @@ export function Workspace({
     const showFilterPills =
       accounts.length >= 2 && mailboxCounts.temp > 0 && mailboxCounts.perm > 0
     const filterScope = standaloneScroll ? 'rail' : 'drawer'
+    const canManageMailboxes = canDeleteAccount && accounts.length > 1
+    const selecting = canManageMailboxes && mailboxSelecting
+    const expiredIds = accounts
+      .filter((a) => !isPrimaryAccount(a) && isExpired(a.expireTime))
+      .map((a) => a.accountId)
+    const selectableIds = filteredAccounts
+      .filter(({ acc }) => !isPrimaryAccount(acc))
+      .map(({ acc }) => acc.accountId)
+    const selectedCount = accounts.filter((a) => selectedAccountIds.has(a.accountId)).length
+    const allSelected =
+      selectableIds.length > 0 && selectableIds.every((id) => selectedAccountIds.has(id))
+    const exitSelecting = () => {
+      setMailboxSelecting(false)
+      setSelectedAccountIds(new Set())
+    }
 
     return (
       <div className={cn('flex flex-col', standaloneScroll && 'min-h-0 flex-1')}>
@@ -1522,6 +1611,22 @@ export function Workspace({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {canManageMailboxes && (
+              <button
+                type="button"
+                onClick={() => (selecting ? exitSelecting() : setMailboxSelecting(true))}
+                title={selecting ? t('mailboxManageDone') : t('mailboxManage')}
+                aria-pressed={selecting}
+                className={cn(
+                  'inline-flex h-6.5 w-6.5 items-center justify-center rounded-lg border transition-all cursor-pointer',
+                  selecting
+                    ? 'border-accent/35 bg-accent-soft text-accent'
+                    : 'border-transparent text-fg-3 hover:border-line hover:bg-surface/70 hover:text-fg'
+                )}
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+              </button>
+            )}
             {accounts.length > 1 && accounts.length < 4 && (
               <button
                 type="button"
@@ -1653,6 +1758,83 @@ export function Workspace({
           </div>
         )}
 
+        {/* 批量管理操作条 */}
+        {selecting && (
+          <div className="mx-2.5 mb-2 shrink-0 rounded-[10px] border border-line bg-surface/70 p-1.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-[11.5px] font-medium tabular-nums text-fg-2">
+                {t('mailboxSelected').replace('{n}', String(selectedCount))}
+              </span>
+              <button
+                type="button"
+                onClick={exitSelecting}
+                className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-fg-3 transition-colors hover:bg-surface-2 hover:text-fg cursor-pointer"
+              >
+                {t('mailboxManageDone')}
+              </button>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                disabled={selectableIds.length === 0}
+                onClick={() =>
+                  setSelectedAccountIds((prev) => {
+                    const next = new Set(prev)
+                    for (const id of selectableIds) {
+                      if (allSelected) next.delete(id)
+                      else next.add(id)
+                    }
+                    return next
+                  })
+                }
+                className="inline-flex h-6 items-center rounded-md border border-line px-2 text-[11px] font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-40 cursor-pointer"
+              >
+                {allSelected ? t('mailboxSelectNone') : t('mailboxSelectAll')}
+              </button>
+              {expiredIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedAccountIds(new Set(expiredIds))}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-line px-2 text-[11px] font-medium text-fg-2 transition-colors hover:bg-surface-2 hover:text-fg cursor-pointer"
+                >
+                  <Clock className="h-3 w-3" />
+                  {t('mailboxSelectExpired')}
+                  <span className="font-mono text-[10px] tabular-nums text-red-500">{expiredIds.length}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={selectedCount === 0}
+                onClick={() => handleBatchDeleteAccounts(selectedAccountIds)}
+                className="ml-auto inline-flex h-6 items-center gap-1 rounded-md bg-red-500/10 px-2 text-[11px] font-semibold text-red-600 transition-colors hover:bg-red-500/18 disabled:opacity-40 dark:text-red-400 cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" />
+                {t('mailboxDeleteSelected')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 过期邮箱提示：一键清理 */}
+        {!selecting && canDeleteAccount && expiredIds.length > 0 && (
+          <div className="mx-2.5 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-[10px] border border-red-500/15 bg-red-500/[0.06] py-1 pl-2.5 pr-1">
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium text-red-600 dark:text-red-400">
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {t('mailboxExpiredHint').replace('{n}', String(expiredIds.length))}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => handleBatchDeleteAccounts(expiredIds)}
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-red-500/12 px-2 text-[11px] font-semibold text-red-600 transition-colors hover:bg-red-500/20 dark:text-red-400 cursor-pointer"
+            >
+              <Trash2 className="h-3 w-3" />
+              {t('mailboxCleanExpired')}
+            </button>
+          </div>
+        )}
+
         {/* 4. 邮箱卡片滚动列表（带纵向边缘渐隐遮罩） */}
         <div
           className={cn(
@@ -1663,7 +1845,7 @@ export function Workspace({
           )}
         >
           {/* 移动端抽屉顶部的导航里已有“全部收件”，这里只在独立邮箱轨道中再放一个入口 */}
-          {standaloneScroll && accounts.length > 1 && !mailboxQuery.trim() && (
+          {standaloneScroll && accounts.length > 1 && !mailboxQuery.trim() && !selecting && (
             <div
               data-active={view === 'mail' && tab === 'all'}
               onClick={() => selectTab('all')}
@@ -1723,21 +1905,33 @@ export function Workspace({
             const ttlProg = getRemainingProgress(acc.expireTime, acc.createTime)
             const isCopied = copiedAccountId === acc.accountId
             const parts = splitEmailAddress(acc.email)
+            const isChecked = selecting && selectedAccountIds.has(acc.accountId)
             void tick
 
             return (
               <div
                 key={acc.accountId}
-                data-active={isCurrent}
-                onClick={() => selectAccount(acc.accountId)}
-                className="mailbox-card group cursor-pointer overflow-hidden px-2.5 py-2"
+                data-active={!selecting && isCurrent}
+                role={selecting ? 'checkbox' : undefined}
+                aria-checked={selecting ? isChecked : undefined}
+                aria-disabled={selecting && isPrimary ? true : undefined}
+                title={selecting && isPrimary ? t('mailboxPrimaryLocked') : undefined}
+                onClick={() => {
+                  if (!selecting) selectAccount(acc.accountId)
+                  else if (!isPrimary) toggleAccountSelected(acc.accountId)
+                }}
+                className={cn(
+                  'mailbox-card group overflow-hidden px-2.5 py-2',
+                  selecting && isPrimary ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'
+                )}
+                data-checked={isChecked || undefined}
               >
                 {/* 贴边流光选中指示条 */}
                 <span
                   aria-hidden
                   className={cn(
                     'pointer-events-none absolute bottom-2.5 left-0 top-2.5 w-[3px] rounded-r-full transition-all duration-200',
-                    isCurrent
+                    isCurrent && !selecting
                       ? 'bg-accent opacity-100 shadow-[0_0_8px_var(--c-accent)]'
                       : 'bg-fg-3/35 opacity-0 group-hover:opacity-55'
                   )}
@@ -1746,28 +1940,42 @@ export function Workspace({
                 <div className="flex items-center gap-2.5">
                   {/* 双字母 / 语义图标精致圆角徽章 */}
                   <div className="relative shrink-0">
-                    <div
-                      className={cn(
-                        'flex h-8 w-8 items-center justify-center rounded-[10px] text-[10.5px] font-bold tracking-tight transition-transform duration-150 group-hover:scale-[1.03]',
-                        isUnified
-                          ? 'bg-gradient-to-br from-indigo-500 to-cyan-500 text-white shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.45),0_2px_6px_-1px_rgba(99,102,241,0.4)]'
-                          : isPrimary
-                            ? 'bg-gradient-to-br from-indigo-500/22 via-violet-500/16 to-blue-500/22 text-indigo-700 ring-1 ring-indigo-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:from-indigo-400/25 dark:to-violet-500/28 dark:text-indigo-200 dark:ring-indigo-400/30 dark:shadow-none'
-                            : cn(
-                                getMailboxSquircleTone(acc.email),
-                                'shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                              )
-                      )}
-                    >
-                      {isUnified ? (
-                        <Layers className="h-3.5 w-3.5" />
-                      ) : isPrimary ? (
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                      ) : (
-                        getMailboxMonogram(parts.local)
-                      )}
-                    </div>
-                    {isCurrent && (
+                    {selecting && !isPrimary ? (
+                      <div
+                        aria-hidden
+                        className={cn(
+                          'flex h-8 w-8 items-center justify-center rounded-[10px] border transition-colors',
+                          isChecked
+                            ? 'border-accent bg-accent text-white'
+                            : 'border-line-strong bg-surface-2/60 text-transparent group-hover:border-accent/50'
+                        )}
+                      >
+                        <Check className="h-4 w-4" strokeWidth={2.6} />
+                      </div>
+                    ) : (
+                      <div
+                        className={cn(
+                          'flex h-8 w-8 items-center justify-center rounded-[10px] text-[10.5px] font-bold tracking-tight transition-transform duration-150 group-hover:scale-[1.03]',
+                          isUnified
+                            ? 'bg-gradient-to-br from-indigo-500 to-cyan-500 text-white shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.45),0_2px_6px_-1px_rgba(99,102,241,0.4)]'
+                            : isPrimary
+                              ? 'bg-gradient-to-br from-indigo-500/22 via-violet-500/16 to-blue-500/22 text-indigo-700 ring-1 ring-indigo-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:from-indigo-400/25 dark:to-violet-500/28 dark:text-indigo-200 dark:ring-indigo-400/30 dark:shadow-none'
+                              : cn(
+                                  getMailboxSquircleTone(acc.email),
+                                  'shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                                )
+                        )}
+                      >
+                        {isUnified ? (
+                          <Layers className="h-3.5 w-3.5" />
+                        ) : isPrimary ? (
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                        ) : (
+                          getMailboxMonogram(parts.local)
+                        )}
+                      </div>
+                    )}
+                    {isCurrent && !selecting && (
                       <span
                         aria-hidden
                         className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-slate-900"
@@ -1805,9 +2013,11 @@ export function Workspace({
                       <div
                         className={cn(
                           'shrink-0 items-center',
-                          isCopied
-                            ? 'hidden'
-                            : 'inline-flex group-hover:hidden group-focus-within:hidden group-has-[[data-state=open]]:hidden'
+                          selecting
+                            ? 'inline-flex'
+                            : isCopied
+                              ? 'hidden'
+                              : 'inline-flex group-hover:hidden group-focus-within:hidden group-has-[[data-state=open]]:hidden'
                         )}
                       >
                         {rem ? (
@@ -1838,9 +2048,11 @@ export function Workspace({
                         onClick={(e) => e.stopPropagation()}
                         className={cn(
                           'shrink-0 items-center gap-0.5',
-                          isCopied
-                            ? 'inline-flex'
-                            : 'hidden group-hover:inline-flex group-focus-within:inline-flex group-has-[[data-state=open]]:inline-flex'
+                          selecting
+                            ? 'hidden'
+                            : isCopied
+                              ? 'inline-flex'
+                              : 'hidden group-hover:inline-flex group-focus-within:inline-flex group-has-[[data-state=open]]:inline-flex'
                         )}
                       >
                         <button
@@ -1943,7 +2155,8 @@ export function Workspace({
                       {rem && (
                         <span
                           className={cn(
-                            'hidden shrink-0 text-[10px] tabular-nums group-hover:inline group-has-[[data-state=open]]:inline',
+                            'hidden shrink-0 text-[10px] tabular-nums',
+                            !selecting && 'group-hover:inline group-has-[[data-state=open]]:inline',
                             exp ? 'text-red-500' : 'text-fg-3/85'
                           )}
                         >
