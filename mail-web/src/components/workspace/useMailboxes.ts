@@ -2,6 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api, type AccountItem } from '@/lib/api'
 
+// 与后端 /account/list 的排序保持一致：sort DESC, accountId ASC。
+const compareAccounts = (a: AccountItem, b: AccountItem) =>
+  (b.sort ?? 0) - (a.sort ?? 0) || a.accountId - b.accountId
+
+/** 把新建的邮箱按服务端顺序插入本地列表（新邮箱 sort=0、id 最大，通常落在末尾）。 */
+export function insertAccountInOrder(prev: AccountItem[], created: AccountItem) {
+  const rest = prev.filter(a => a.accountId !== created.accountId)
+  const index = rest.findIndex(a => compareAccounts(created, a) < 0)
+  return index === -1 ? [...rest, created] : [...rest.slice(0, index), created, ...rest.slice(index)]
+}
+
 export function useMailboxes(primary: AccountItem, activeId: number, enabled: boolean, kind: string, search: string) {
   const [query, setQuery] = useState('')
   useEffect(() => {
@@ -57,8 +68,9 @@ export function useMailboxes(primary: AccountItem, activeId: number, enabled: bo
       const visible = added.filter(a => !pendingAccountDeletesRef.current.has(a.accountId))
       setAccounts(prev => {
         if (!append) return visible.length || counts ? visible : [primary]
-        const known = new Set(prev.map(a => a.accountId))
-        return [...prev, ...visible.filter(a => !known.has(a.accountId))]
+        // 本地先插入的条目（如刚新建的邮箱）在后续页出现时，移到服务端给出的位置。
+        const incoming = new Set(visible.map(a => a.accountId))
+        return [...prev.filter(a => !incoming.has(a.accountId)), ...visible]
       })
       setMore(page.more)
       setAccountsLoaded(true)

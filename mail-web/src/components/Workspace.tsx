@@ -54,7 +54,7 @@ import {
 import { getText, type Lang } from '@/lib/i18n'
 import { updateUiPreferences, useUiPreferences } from '@/lib/preferences'
 import { useRealtimeMail } from './workspace/useRealtimeMail'
-import { useMailboxes } from './workspace/useMailboxes'
+import { insertAccountInOrder, useMailboxes } from './workspace/useMailboxes'
 import { MailboxList } from './workspace/MailboxList'
 import { splitEmailAddress } from './workspace/mailbox-groups'
 import { creationDomains, sendingQuota } from './workspace/limits'
@@ -1164,10 +1164,7 @@ export function Workspace({
       )
       if (!created) return
       publish({ type: 'accounts' })
-      setAccounts((prev) => [
-        created,
-        ...prev.filter((a) => a.accountId !== created.accountId),
-      ])
+      setAccounts((prev) => insertAccountInOrder(prev, created))
       setActiveAccountId(created.accountId)
       setSelectedEmailId(null)
       setTab('inbox')
@@ -3197,10 +3194,7 @@ export function Workspace({
         verify={addVerify}
         onCreated={(created) => {
           publish({ type: 'accounts' })
-          setAccounts((prev) => [
-            created,
-            ...prev.filter((a) => a.accountId !== created.accountId),
-          ])
+          setAccounts((prev) => insertAccountInOrder(prev, created))
           setActiveAccountId(created.accountId)
           setSelectedEmailId(null)
           setTab('inbox')
