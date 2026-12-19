@@ -230,7 +230,7 @@ jobs:
               'binding = "assets"',
               'directory = "./dist"',
               'not_found_handling = "none"',
-              'run_worker_first = [ "/api/*", "/oss/*", "/static/*", "/attachments/*", "/proxy", "/realtime" ]',
+              'run_worker_first = true',
               "",
               "[triggers]",
               'crons = ["0 * * * *"]',
@@ -289,7 +289,7 @@ jobs:
           pnpm wrangler deploy -c wrangler-action.toml 2>&1 \
             | tee deploy.log \
             | grep -v "https://.*\.workers\.dev" \
-            | sed -E 's/env\.(domain|admin|password|jwt_secret|init_secret) .*/env.\1 (***)/' \
+            | sed -E 's/env\.(domain|admin|password|jwt_secret|init_secret|ip_whitelist) .*/env.\1 (***)/' \
             || true
 
           DEPLOY_EXIT_CODE=${PIPESTATUS[0]}
@@ -360,6 +360,9 @@ jobs:
             sleep 5
           done
 
+          if [ "$HTTP_CODE" = "403" ] && [ "$RESPONSE_BODY" = "Forbidden" ]; then
+            echo "::error::Worker deployed but database initialization was denied. Check ip_whitelist in Cloudflare and run initialization from an allowed network."
+          fi
           echo "❌ Database initialization failed after 3 attempts. HTTP: $HTTP_CODE, Response: $RESPONSE_BODY"
           rm -f response.txt
           exit 1

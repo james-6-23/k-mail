@@ -56,6 +56,19 @@
 
 Sendflare 使用发件邮箱作为回复地址。K-Mail 保留本地回复关联，收件方可能把回复显示为新会话。「已发送」表示服务商已受理，实际送达情况请在 Sendflare 查看。
 
+### 可选的全站 IP 白名单
+
+仅在 **Cloudflare 控制台 → Workers 和 Pages → 主站 Worker → 设置 → 变量和机密** 中添加 `ip_whitelist`，选择 **JSON** 类型。填入允许访问的公网出口 IP，保存并部署。请先把示例地址替换为自己的实际地址。
+
+```json
+["192.0.2.42", "2001:db8::a"]
+```
+
+- 未设置时不限制来源。仅支持精确的 IPv4、IPv6 地址。空数组、格式错误、含无效项或请求缺少 `CF-Connecting-IP` 时，主站返回 HTTP 403。误锁时在 Cloudflare 控制台修正或删除变量并重新部署。
+- 白名单覆盖网页、静态文件、附件、图片代理、分享链接、所有 API 和 WebSocket。通过检查后仍需正常鉴权。旧实时连接在下一次心跳或推送前复核。
+- 外部回调、子站通知和 GitHub Actions 的初始化请求同样受限。若部署后自动初始化返回 403，请从允许的网络[手动初始化或升级](https://k-mail-docs.kyx03.org/guide/deploy#init)。Cloudflare Email Routing 收信事件和定时任务照常运行。
+- 邮箱后台不提供此设置。白名单只限制到达主站 Worker 的请求，无法限制 Cloudflare 管理 API 对 D1 的直接访问。
+
 ## 更新与迁移
 
 ### 安全更新与旧接口迁移
@@ -266,7 +279,7 @@ MAIL
 | `pnpm run build` | 将 React 前端构建到 `mail-worker/dist/` |
 | `pnpm run deploy` | 发布主站，优先使用 `mail-worker/wrangler.local.toml`，详见[命令行部署](https://k-mail-docs.kyx03.org/guide/cli) |
 
-如果沿用旧的 `wrangler.local.toml`，请把 `[assets]` 下的 `not_found_handling` 改为 `"none"`。登录回调和分享页由构建产物中的 `_redirects` 转到首页。失效的 `/assets/` 脚本和样式应返回 404，避免浏览器把首页当成脚本加载。
+如果沿用旧的 `wrangler.local.toml`，请保留顶层 `keep_vars = true`，并将 `[assets]` 下的 `run_worker_first` 设为 `true`，让静态文件也经过白名单检查。将 `not_found_handling` 设为 `"none"`。登录回调和分享页由构建产物中的 `_redirects` 转到首页。失效的 `/assets/` 脚本和样式应返回 404，避免浏览器把首页当成脚本加载。
 
 ## 项目结构
 

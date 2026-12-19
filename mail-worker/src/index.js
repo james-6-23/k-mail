@@ -18,12 +18,16 @@ import mailShareService from './service/mail-share-service';
 import codeBackfillService from './service/code-backfill-service';
 import translateService from './service/translate-service';
 import subWorkerService from './service/sub-worker-service';
+import { ipAllowed } from './security/ip-whitelist';
 import { secureResponse } from './security/response-headers';
 export { MailHub } from './websocket/hub'; // Durable Object 必须从 Worker 入口导出
 export default {
-	 async fetch(req, env, ctx) {
-
-		const url = new URL(req.url)
+	async fetch(req, env, ctx) {
+		const url = new URL(req.url);
+		// 在分派任何 HTTP 请求前检查，包括静态资源、外部回调和 WebSocket 握手。
+		if (!ipAllowed(env.ip_whitelist, req.headers.get('CF-Connecting-IP'))) {
+			return secureResponse(new Response('Forbidden', { status: 403 }), url, { api: true });
+		}
 
 		// WebSocket：浏览器连 /realtime，转到 MailHub Durable Object
 		if (url.pathname === '/realtime') {

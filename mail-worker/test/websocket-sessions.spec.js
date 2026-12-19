@@ -8,7 +8,7 @@ import { disconnectSessions, sessionTag } from '../src/websocket/notify';
 const wranglerRequire = createRequire(createRequire(import.meta.url).resolve('wrangler'));
 const { build } = wranglerRequire('esbuild');
 const { Miniflare, convertV4MiniflareOptions } = wranglerRequire('miniflare');
-const env = { admin: 'admin@example.com', jwt_secret: crypto.randomUUID() };
+const env = { admin: 'admin@example.com', jwt_secret: crypto.randomUUID(), ip_whitelist: ['192.0.2.42'] };
 let worker;
 
 beforeAll(async () => {
@@ -26,6 +26,15 @@ beforeAll(async () => {
 
 				export class TestHub extends MailHub {
 					async fetch(request) {
+						// 模拟启用或收紧白名单前已休眠的有效会话。
+						if (request.url.endsWith('/previous-ip') || request.url.endsWith('/no-ip')) {
+							const pair = new WebSocketPair();
+							this.ctx.acceptWebSocket(pair[1], [sessionTag(1, await sessionId('local'))]);
+							const state = { expiresAt: Date.now() + 60000 };
+							if (request.url.endsWith('/previous-ip')) state.clientIp = '192.0.2.43';
+							pair[1].serializeAttachment(state);
+							return new Response(null, { status: 101, webSocket: pair[0] });
+						}
 						if (request.url.endsWith('/legacy') || request.url.endsWith('/old-tag')) {
 							const pair = new WebSocketPair();
 							const tags = request.url.endsWith('/old-tag') ? ['1:' + await sessionId('remote')] : [];
@@ -59,10 +68,29 @@ beforeAll(async () => {
 						const connect = async (token, scope = 'inbox') => {
 							const jwt = await jwtUtils.generateToken({ env }, { userId: 1, gen: constant.AUTH_GEN, token });
 							const request = new Request('https://mail.example.com/realtime?scope=' + scope, {
-								headers: { Upgrade: 'websocket', Authorization: jwt, [SESSION_HEADER]: '1:' + await sessionId('local') }
+								headers: {
+									Upgrade: 'websocket', Authorization: jwt, [SESSION_HEADER]: '1:' + await sessionId('local'),
+									'CF-Connecting-IP': '192.0.2.42', 'X-Mail-Client-IP': '192.0.2.43'
+								}
 							});
 							return listen(await handleWsUpgrade(request, env));
 						};
+						if (req.url.endsWith('/whitelist')) {
+							const hub = env.ws.getByName('all-email');
+							const openOld = async path => listen(await hub.fetch('https://mail-ws/' + path, {
+								headers: { Upgrade: 'websocket' }
+							}));
+							const missing = await openOld('no-ip');
+							const heartbeat = await Promise.race([missing.closed, missing.ping()]);
+							const removed = await openOld('previous-ip');
+							const first = Promise.race([removed.closed, removed.message()]);
+							const current = await connect('local', 'all-email');
+							const received = current.message();
+							await hub.notify({ type: 'test' });
+							const result = [heartbeat, await first, await received];
+							current.socket.close();
+							return Response.json(result);
+						}
 						if (req.url.endsWith('/race')) {
 							return Response.json([await (await connect('racing')).closed, await (await connect('racing')).closed]);
 						}
@@ -132,6 +160,11 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => { await worker?.dispose(); });
+
+it('白名单变更后按连接复核 IP，旧连接无法继续心跳或接收推送', async () => {
+	const response = await worker.dispatchFetch('https://mail.example.com/whitelist');
+	expect(await response.json()).toEqual([1008, 1008, JSON.stringify({ type: 'test' })]);
+});
 
 it('只关闭同一账号目标会话的个人和全部邮件连接，未标记的旧连接重新鉴权', async () => {
 	const response = await worker.dispatchFetch('https://mail.example.com/revoke');

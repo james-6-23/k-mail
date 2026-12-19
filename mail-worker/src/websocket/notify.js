@@ -4,6 +4,7 @@ import constant from '../const/constant';
 export const ALL_EMAIL_HUB = 'all-email';
 export const SESSION_HEADER = 'X-Mail-Session';
 export const EXPIRY_HEADER = 'X-Mail-Session-Expires';
+export const CLIENT_IP_HEADER = 'X-Mail-Client-IP';
 export const CLOSE_REVOKED = 4403;
 export const SESSION_PREFIX = `d1-v${constant.AUTH_GEN}:`;
 export const sessionTag = (userId, id) => `${SESSION_PREFIX}${userId}:${id}`;

@@ -1,14 +1,20 @@
 import { DurableObject } from 'cloudflare:workers';
+import { ipAllowed } from '../security/ip-whitelist';
 import { liveConnections, readSession } from '../security/session-revocation';
-import { CLOSE_REVOKED, EXPIRY_HEADER, SESSION_HEADER, SESSION_PREFIX, sessionTag } from './notify';
+import { CLIENT_IP_HEADER, CLOSE_REVOKED, EXPIRY_HEADER, SESSION_HEADER, SESSION_PREFIX, sessionTag } from './notify';
 
 // 休眠连接可能跨版本保留。旧会话在下一次活动时关闭，不再接收邮件通知。
-function currentTag(ctx, socket, includePending = false) {
+function currentTag({ ctx, env }, socket, includePending = false) {
 	const [tag] = ctx.getTags(socket);
 	if (tag?.startsWith(SESSION_PREFIX)) {
 		const state = socket.deserializeAttachment();
 		// 正在等待握手复核的连接可以被撤销，但不能收到通知。
 		if (!state) return includePending ? tag : null;
+		// 收紧白名单后，休眠中的旧连接也必须在心跳和推送前重新检查。
+		if (!ipAllowed(env.ip_whitelist, state.clientIp)) {
+			socket.close(1008, 'Forbidden');
+			return null;
+		}
 		if (state.expiresAt > Date.now()) return tag;
 		closeSession(socket);
 		return null;
@@ -38,7 +44,9 @@ export class MailHub extends DurableObject {
 
 		const tag = request.headers.get(SESSION_HEADER);
 		const expiresAt = Number(request.headers.get(EXPIRY_HEADER));
-		if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() ||
+		const clientIp = request.headers.get(CLIENT_IP_HEADER);
+		if (!ipAllowed(this.env.ip_whitelist, clientIp) ||
+			!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now() ||
 			!tag?.startsWith(SESSION_PREFIX) || !/^[1-9]\d*:[0-9a-f]{64}$/.test(tag.slice(SESSION_PREFIX.length))) {
 			return new Response(null, { status: 403 });
 		}
@@ -52,7 +60,7 @@ export class MailHub extends DurableObject {
 				pair[1].close(CLOSE_REVOKED, 'Signed out');
 				return new Response(null, { status: 403 });
 			}
-			pair[1].serializeAttachment({ expiresAt: Math.min(expiresAt, session.expiresAt) });
+			pair[1].serializeAttachment({ expiresAt: Math.min(expiresAt, session.expiresAt), clientIp });
 		} catch (error) {
 			pair[1].close(1011, 'Session check failed');
 			throw error;
@@ -73,7 +81,7 @@ export class MailHub extends DurableObject {
 	#closeMatching(matches) {
 		for (const socket of this.ctx.getWebSockets()) {
 			if (socket.readyState !== WebSocket.OPEN) continue;
-			const tag = currentTag(this.ctx, socket, true);
+			const tag = currentTag(this, socket, true);
 			if (tag && matches(tag)) closeSession(socket);
 		}
 	}
@@ -84,7 +92,7 @@ export class MailHub extends DurableObject {
 		const groups = new Map();
 		for (const socket of this.ctx.getWebSockets()) {
 			if (socket.readyState !== WebSocket.OPEN) continue;
-			const tag = currentTag(this.ctx, socket);
+			const tag = currentTag(this, socket);
 			if (!tag) continue;
 			if (!groups.has(tag)) groups.set(tag, []);
 			groups.get(tag).push(socket);
@@ -115,7 +123,7 @@ export class MailHub extends DurableObject {
 
 	// 处理客户端心跳：ping / { type: 'ping' } 回 pong，避免中间代理掐线。
 	async webSocketMessage(socket, message) {
-		if (!currentTag(this.ctx, socket)) return;
+		if (!currentTag(this, socket)) return;
 		if (message === 'ping') {
 			socket.send('pong');
 			return;

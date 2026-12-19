@@ -1,5 +1,5 @@
 import { canWatchAllEmail, getWsSession, hasValidWsOrigin } from './auth';
-import { ALL_EMAIL_HUB, CLOSE_REVOKED, EXPIRY_HEADER, SESSION_HEADER, sessionTag } from './notify';
+import { ALL_EMAIL_HUB, CLIENT_IP_HEADER, CLOSE_REVOKED, EXPIRY_HEADER, SESSION_HEADER, sessionTag } from './notify';
 import constant from '../const/constant';
 
 // 鉴权失败用 WebSocket 关闭码 4401，前端可据此停止重连（浏览器读不到握手阶段的 HTTP 401）。
@@ -33,11 +33,11 @@ export async function handleWsUpgrade(request, env) {
 
 	const hubName = scope === 'all-email' ? ALL_EMAIL_HUB : String(user.userId);
 	const stub = env.ws.getByName(hubName);
-	// 只把已验证的会话标记传给 hub，客户端请求中的同名头、JWT 和查询参数不转发。
+	// 重新构造内部请求头，不转发客户端提供的同名头、JWT 和查询参数。
 	const tag = sessionTag(user.userId, session.id);
-	const response = await stub.fetch('https://mail-ws/connect', {
-		headers: { Upgrade: 'websocket', [SESSION_HEADER]: tag, [EXPIRY_HEADER]: String(session.expiresAt) }
-	});
+	const headers = { Upgrade: 'websocket', [SESSION_HEADER]: tag, [EXPIRY_HEADER]: String(session.expiresAt) };
+	if (env.ip_whitelist !== undefined) headers[CLIENT_IP_HEADER] = request.headers.get('CF-Connecting-IP') || '';
+	const response = await stub.fetch('https://mail-ws/connect', { headers });
 	return response.status === 403 ? rejectUnauthorized(CLOSE_REVOKED) : response;
 }
 
