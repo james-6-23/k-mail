@@ -22,9 +22,9 @@ function KeyStatus({ item, t }: { item: ApiKey; t: KeyText }) {
 }
 
 function KeyIcon({ item }: { item: ApiKey }) {
-  const scope = item.scopes[0]
-  const type = item.scopes.includes('email:send') ? 'send' : API_KEY_ROUTES[scope].group
-  const Icon = { mail: Inbox, allMail: Inbox, send: Send, invites: Ticket, users: Users }[type]
+  const scope = item.scopes.find(s => API_KEY_ROUTES[s])
+  const type = item.scopes.includes('email:send') ? 'send' : (scope ? API_KEY_ROUTES[scope].group : 'mail')
+  const Icon = { mail: Inbox, allMail: Inbox, send: Send, invites: Ticket, users: Users }[type] ?? Inbox
   return (
     <span className={cn('inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-current/10 max-[380px]:hidden',
       keyStatus(item) !== 'active' ? 'bg-surface-2 text-fg-3'
@@ -148,10 +148,13 @@ export function KeyDetails({ item, t, owner, onAction, onClose }: {
   onClose: () => void
 }) {
   const actions = keyActions(item)
-  const [group, setGroup] = useState(API_KEY_ROUTES[item.scopes[0]].group)
+  const [group, setGroup] = useState(() => {
+    const first = item.scopes.find(s => API_KEY_ROUTES[s])
+    return first ? API_KEY_ROUTES[first].group : 'mail'
+  })
   // 少量权限直接展示，长列表按编辑器的接口分组查看。
-  const grouped = item.scopes.length > 5 && item.scopes.some(s => API_KEY_ROUTES[s].group !== group)
-  const visible = grouped ? item.scopes.filter(s => API_KEY_ROUTES[s].group === group) : item.scopes
+  const grouped = item.scopes.length > 5 && item.scopes.some(s => API_KEY_ROUTES[s]?.group !== group)
+  const visible = grouped ? item.scopes.filter(s => API_KEY_ROUTES[s]?.group === group) : item.scopes
   const fields = [
     [t('owner'), owner], [t('created'), dateTime(item.createdAt)],
     [t('lastUsed'), item.lastUsedAt ? dateTime(item.lastUsedAt) : t('never')],

@@ -11,7 +11,7 @@ import { GuideDialog, IssuedDialog, PermissionCheck, type Preview } from './api-
 import { openAccountSecurity, useOwnerApproval, type IssueIntent } from './owner-passkey'
 import { dict } from './api-keys/text'
 import {
-  filters, keyStatus, ownerPasskeyState, type ApiKey, type ApiKeyScope, type IssuedKey, type KeyAction, type KeyFields, type KeyFilter,
+  filters, keyStatus, knownScopes, ownerPasskeyState, type ApiKey, type ApiKeyScope, type IssuedKey, type KeyAction, type KeyFields, type KeyFilter,
 } from './api-keys/model'
 
 const PAGE_SIZE = 12
@@ -60,7 +60,7 @@ export default function ApiKeysPage({ lang, user }: AdminPageProps) {
         http.get<PersonalPasskey[]>('/api-key/passkey/list'),
       ])
       if (id !== generation.current) return
-      setKeys(list)
+      setKeys(list.map(key => ({ ...key, scopes: knownScopes(key.scopes) })))
       setPasskeys(devices)
     } catch (err) {
       if (id !== generation.current) return

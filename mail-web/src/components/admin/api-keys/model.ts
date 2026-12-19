@@ -35,6 +35,11 @@ export const groups = Array.from(new Set(API_KEY_SCOPES.map(s => API_KEY_ROUTES[
   id, scopes: API_KEY_SCOPES.filter(s => API_KEY_ROUTES[s].group === id),
 }))
 
+// 忽略后端历史数据里已下线的权限项，避免页面因未知 scope 崩溃。
+export function knownScopes(scopes: readonly string[]): ApiKeyScope[] {
+  return scopes.filter((scope): scope is ApiKeyScope => Object.hasOwn(API_KEY_ROUTES, scope))
+}
+
 export const presets = {
   readOnly: ['account:query', 'email:query'],
   sendOnly: ['email:send'],

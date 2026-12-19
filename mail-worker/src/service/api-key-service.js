@@ -72,7 +72,13 @@ function fields(input) {
 }
 
 function metadata(row) {
-	return { ...row, scopes: JSON.parse(row.scopes), paused: Boolean(row.paused) };
+	let scopes = [];
+	try {
+		scopes = JSON.parse(row.scopes);
+	} catch {}
+	// 旧版本或异常写入可能残留已下线的 scope，返回给页面前只保留当前可识别的授权。
+	if (!Array.isArray(scopes)) scopes = [];
+	return { ...row, scopes: scopes.filter(scope => API_KEY_SCOPES.includes(scope)), paused: Boolean(row.paused) };
 }
 
 async function list(c) {

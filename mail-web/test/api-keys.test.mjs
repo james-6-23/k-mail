@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  API_KEY_SCOPES, applyPreset, changeScopes, curlExample, groups, keyActions, keyStatus, preflight, presets,
+  API_KEY_SCOPES, applyPreset, changeScopes, curlExample, groups, keyActions, keyStatus, knownScopes, preflight, presets,
 } from '../src/components/admin/api-keys/model.ts'
 
 test('跨组使用权限模板只替换目标组，保留其他组的模板及手动勾选', () => {
@@ -46,6 +46,11 @@ test('全选后单独排除全站邮件，预检仍允许读个人邮件，禁�
   key.revokedAt = Date.now()
   assert.equal(keyStatus(key), 'revoked')
   assert.ok(!keyActions(key).includes('rotate'))
+})
+
+test('过滤历史数据中已下线的权限项，保留当前可识别的权限', () => {
+  assert.deepEqual(knownScopes(['setting:set', 'my:query', 'all-email:query']), ['my:query', 'all-email:query'])
+  assert.deepEqual(knownScopes([]), [])
 })
 
 test('历史接口单独授权，接入示例使用 API 密钥且不指定角色', () => {
